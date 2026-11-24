@@ -258,7 +258,7 @@ namespace KingdomIdle.Balance
 
         public static object RunEconomyTransportRecovery()
         {
-            using var fixture = CreateFixture();
+            using var fixture = CreateFixture(activeNetworkHost: true);
             using var account = LocalProgression.BeginTestSession();
             Field(typeof(LocalProgression), "_opening").SetValue(null, false);
             LocalProgression.OpenTestAccount("economy-transport-" + Guid.NewGuid().ToString("N"));
@@ -458,7 +458,7 @@ namespace KingdomIdle.Balance
             finally { client.SetValue(null, previousClient); Time.timeScale = previousTime; }
         }
 
-        private static Fixture CreateFixture()
+        private static Fixture CreateFixture(bool activeNetworkHost = false)
         {
             if (!Application.isPlaying || LocalProgression.IsReady || NetworkManager.Instance != null || UserManager.Instance != null ||
                 StageManager.Instance != null || UIManager.Instance != null || MonsterSpawner.Instance != null || LoadManager.Instance != null ||
@@ -467,7 +467,7 @@ namespace KingdomIdle.Balance
             var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
             if (catalog == null || catalog.overlayGameplayLoading == null)
                 throw new InvalidOperationException("Stage loading acceptance requires the production circular overlay catalog reference.");
-            return new Fixture(catalog);
+            return new Fixture(catalog, activeNetworkHost);
         }
 
         private static IEnumerator Checkpoint(Fixture fixture, string name, float notBefore = 0f)
@@ -506,7 +506,7 @@ namespace KingdomIdle.Balance
             private readonly object _opening = Field(typeof(LocalProgression), "_opening").GetValue(null);
             private readonly ITransportPlugin _transport = PluginManager.GetPlugin<ITransportPlugin>(PluginContract.PlayFab_Transport);
             private readonly float _timeScale = Time.timeScale;
-            private readonly GameObject _owner, _canvas;
+            private readonly GameObject _owner, _canvas, _networkHost;
             private readonly NetworkManager _network;
             private readonly MonsterSpawner _spawner;
             private readonly UIManager _ui;
@@ -515,12 +515,18 @@ namespace KingdomIdle.Balance
             private UniTaskCompletionSource _resourceSource;
             private string _before;
 
-            public Fixture(UIViewCatalog catalog)
+            public Fixture(UIViewCatalog catalog, bool activeNetworkHost)
             {
                 PluginManager.SetPlugin(Transport, PluginContract.PlayFab_Transport);
                 _owner = new GameObject("GameplayStageLoadingAcceptance"); _owner.SetActive(false);
-                _network = _owner.AddComponent<NetworkManager>(); NetworkManager.Instance = _network;
-                Invoke(typeof(NetworkManager), _network, "Init");
+                _networkHost = activeNetworkHost ? new GameObject("GameplayStageLoadingAcceptance_Network") : _owner;
+                _network = _networkHost.AddComponent<NetworkManager>();
+                if (activeNetworkHost) _network.enabled = false;
+                else
+                {
+                    NetworkManager.Instance = _network;
+                    Invoke(typeof(NetworkManager), _network, "Init");
+                }
                 Field(typeof(NetworkManager), "_sessionGUID").SetValue(_network, "stage-loading-fixture");
                 Field(typeof(NetworkManager), "_context").SetValue(_network, new PlayFabAuthenticationContext { EntityToken = "stage-loading-fixture" });
                 typeof(NetworkManager).GetProperty("LoginState").SetValue(_network, GameLoginState.Ready);
@@ -615,6 +621,7 @@ namespace KingdomIdle.Balance
                 _resourceToken?.Cancel(); _resourceToken?.Dispose();
                 if (_loader != null) Field(typeof(LoadManager), "_loadStageToken").SetValue(_loader, null);
                 UnityEngine.Object.DestroyImmediate(_canvas); UnityEngine.Object.DestroyImmediate(_owner);
+                if (_networkHost != _owner) UnityEngine.Object.DestroyImmediate(_networkHost);
                 NetworkManager.Instance = null; UserManager.Instance = null; StageManager.Instance = null; LoadManager.Instance = null;
                 typeof(UIManager).GetProperty("Instance").SetValue(null, null);
                 Field(typeof(LocalProgression), "_state").SetValue(null, _state);
