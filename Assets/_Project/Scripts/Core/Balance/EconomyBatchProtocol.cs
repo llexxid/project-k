@@ -29,6 +29,12 @@ namespace KingdomIdle.Balance
             foreach (var command in request.Commands)
             {
                 if (command == null || !Enum.IsDefined(typeof(EconomyCommandKind), command.Kind)) Invalid("Invalid economy command.");
+                if (command.Kind == EconomyCommandKind.EquipmentEnhance)
+                {
+                    if (!ValidEquipmentCommand(command)) Invalid("Invalid equipment enhancement fields.");
+                    continue;
+                }
+                if (command.EquipmentInstanceId.HasValue) Invalid("Unexpected equipment ID on economy command.");
                 if (command.Kind == EconomyCommandKind.MageEnhance)
                 {
                     if (!ValidMageCommand(command)) Invalid("Invalid mage enhancement command fields.");
@@ -65,11 +71,27 @@ namespace KingdomIdle.Balance
         internal static bool ValidIdentity(string id, long generation, long sequence) =>
             MainWaveProgression.ValidId(id) && generation > 0 && sequence > 0 && sequence < long.MaxValue;
 
+        internal static bool ValidEquipmentCommand(EconomyCommandDTO command) =>
+            command.EquipmentInstanceId > 0 && !command.SkillId.HasValue && command.Mode == 1 && command.CountLimit == 1 &&
+            command.ExpectedLevel >= 0 && command.ExpectedLevel < 15 && command.SpendLimit > 0 &&
+            (long)command.Stage == 0 && command.MainRunId == null && command.BattleId == null && command.RewardEpoch == 0 && command.TotalKills == null;
+
         internal static bool ValidMageCommand(EconomyCommandDTO command) =>
             command.SkillId.HasValue && MageSkillRules.IsAvailable(command.SkillId.Value) &&
             command.Mode == 1 && command.CountLimit == 1 && command.ExpectedLevel >= 0 && command.ExpectedLevel < BalanceMath.MageCap &&
             command.SpendLimit > 0 && (long)command.Stage == 0 && command.MainRunId == null && command.BattleId == null &&
             command.RewardEpoch == 0 && command.TotalKills == null;
+
+        internal static bool IsIsolatedGrowthRejection(EconomyCommandResultDTO result) => result.Status == EconomyCommandStatus.Rejected &&
+            (result.Kind switch
+            {
+                EconomyCommandKind.GoldAttack or EconomyCommandKind.GoldHealth => result.ErrorCode is
+                    eErrorCode.EconomyExpectedLevelMismatch or eErrorCode.InvalidEnchantCount or eErrorCode.eNotEnoughGold,
+                EconomyCommandKind.RubyGold or EconomyCommandKind.RubyExperience => result.ErrorCode is
+                    eErrorCode.EconomyExpectedLevelMismatch or eErrorCode.RubyGrowthLocked or eErrorCode.RubyGrowthMaxLevel or
+                    eErrorCode.RubyExperienceMaxLevel or eErrorCode.NumericLimit or eErrorCode.InsufficientRuby,
+                _ => false
+            });
 
         internal static bool IsIsolatedMageRejection(EconomyCommandResultDTO result) =>
             result.Status == EconomyCommandStatus.Rejected && result.Kind == EconomyCommandKind.MageEnhance &&
@@ -121,13 +143,16 @@ namespace KingdomIdle.Balance
                 receipt.CommittedRevision < 1 || receipt.Results == null || receipt.Results.Count < 1 || receipt.Results.Count > MaxCommands)
                 Invalid("Invalid economy receipt.");
             bool stopped = false, mageRejected = false;
+            var rejectedGrowth = new HashSet<EconomyCommandKind>();
             for (int i = 0; i < receipt.Results.Count; i++)
             {
                 var result = receipt.Results[i];
                 if (result == null || result.Index != i || !Enum.IsDefined(typeof(EconomyCommandKind), result.Kind) ||
                     !Enum.IsDefined(typeof(EconomyCommandStatus), result.Status) || result.AppliedCount < 0 ||
-                    result.SpentGold < 0 || result.SpentRuby < 0 || result.SpentArcaneKnowledge < 0 || result.GrantedGold < 0 || result.GrantedExp < 0)
+                    result.SpentGold < 0 || result.SpentRuby < 0 || result.SpentArcaneKnowledge < 0 || result.SpentEquipmentStone < 0 || result.GrantedGold < 0 || result.GrantedExp < 0)
                     Invalid("Invalid economy command result.");
+                bool sameGrowth = rejectedGrowth.Contains(result.Kind);
+                if (sameGrowth && result.Status != EconomyCommandStatus.Unprocessed) Invalid("Rejected growth kind continued.");
                 if (result.Status == EconomyCommandStatus.Applied)
                 {
                     if (stopped || result.ErrorCode != null) Invalid("Invalid economy success prefix.");
@@ -135,26 +160,29 @@ namespace KingdomIdle.Balance
                     bool gold = result.Kind is EconomyCommandKind.GoldAttack or EconomyCommandKind.GoldHealth;
                     bool ruby = result.Kind is EconomyCommandKind.RubyGold or EconomyCommandKind.RubyExperience;
                     bool mage = result.Kind == EconomyCommandKind.MageEnhance;
-                    if (gold != (result.SpentGold > 0) || ruby != (result.SpentRuby > 0) || mage != (result.SpentArcaneKnowledge > 0) ||
+                    bool gear = result.Kind == EconomyCommandKind.EquipmentEnhance;
+                    if (gear != (result.SpentEquipmentStone > 0) || gold != (result.SpentGold > 0) || ruby != (result.SpentRuby > 0) || mage != (result.SpentArcaneKnowledge > 0) ||
                         !hunt && (result.AppliedCount < 1 || result.GrantedGold != 0 || result.GrantedExp != 0) ||
-                        (mage || ruby) && result.AppliedCount != 1)
+                        (mage || ruby || gear) && result.AppliedCount != 1)
                         Invalid("Invalid economy result amounts.");
                 }
                 else
                 {
-                    if (result.AppliedCount != 0 || result.SpentGold != 0 || result.SpentRuby != 0 || result.SpentArcaneKnowledge != 0 || result.GrantedGold != 0 || result.GrantedExp != 0)
+                    if (result.AppliedCount != 0 || result.SpentGold != 0 || result.SpentRuby != 0 || result.SpentArcaneKnowledge != 0 || result.SpentEquipmentStone != 0 || result.GrantedGold != 0 || result.GrantedExp != 0)
                         Invalid("Unapplied economy command has amounts.");
                     if (result.Status == EconomyCommandStatus.Rejected)
                     {
                         if (stopped || result.ErrorCode == null || !Enum.IsDefined(typeof(eErrorCode), result.ErrorCode.Value))
                             Invalid("Invalid economy rejection.");
                         if (IsIsolatedMageRejection(result)) mageRejected = true;
+                        else if (receipt.IndependentGrowthFailures && IsIsolatedGrowthRejection(result)) rejectedGrowth.Add(result.Kind);
                         else stopped = true;
                     }
-                    else if (result.ErrorCode != null || !stopped && (!mageRejected || result.Kind != EconomyCommandKind.MageEnhance))
+                    else if (result.ErrorCode != null || !stopped && !sameGrowth && (!mageRejected || result.Kind != EconomyCommandKind.MageEnhance))
                         Invalid("Invalid economy unprocessed suffix.");
                 }
             }
+            if (receipt.IndependentGrowthFailures != (rejectedGrowth.Count != 0)) Invalid("Independent failure marker disagrees with results.");
         }
 
         internal static void ValidateResponse(OnEconomyBatchResponseDTO response)
@@ -162,6 +190,9 @@ namespace KingdomIdle.Balance
             if (!MainWaveProgression.ValidId(response.RequestId) || !Enum.IsDefined(typeof(EconomyBatchStatus), response.Status) || response.CurrentState == null)
                 Invalid("Invalid economy batch response.");
             var state = response.CurrentState;
+            if (state.Equipment != null) NetworkManager.ValidateEquipment(state.Equipment);
+            if (response.Receipt?.Results.Any(x => x.Kind == EconomyCommandKind.EquipmentEnhance) == true && state.Equipment?.SchemaVersion != EquipmentManager.InstanceSchemaVersion)
+                Invalid("Missing instance inventory for equipment receipt.");
             ValidateMetadata(state.EconomyBatchState, response.EconomyRevision);
             NetworkManager.ValidateRubyGrowth(state.RubyGrowthState);
             var epoch = state.EconomyBatchState.RewardEpochs.Single(e => e.Id == state.EconomyBatchState.RewardEpoch);
@@ -212,25 +243,41 @@ namespace KingdomIdle.Balance
             if (response.Receipt == null) return;
             if (response.Receipt.PayloadHash != EconomyInputJournal.Hash(submitted)) Invalid("Economy receipt payload hash mismatch.");
             if (submitted.Commands.Count != response.Receipt.Results.Count) Invalid("Economy result count mismatch.");
+            if (response.Receipt.IndependentGrowthFailures && !submitted.IndependentGrowthFailures)
+                Invalid("Unexpected independent failure receipt.");
+            var rejectedGrowth = new HashSet<EconomyCommandKind>();
             var rejectedSkills = new HashSet<int>();
             Dictionary<int, int> appliedMageLevels = null;
+            Dictionary<long, int> appliedEquipmentLevels = null;
             bool stopped = false;
             for (int i = 0; i < submitted.Commands.Count; i++)
             {
                 var command = submitted.Commands[i]; var result = response.Receipt.Results[i];
                 if (command.Kind != result.Kind || command.Kind != EconomyCommandKind.Hunt && result.Status == EconomyCommandStatus.Applied &&
                     (result.AppliedCount > command.CountLimit || result.SpentGold > command.SpendLimit || result.SpentRuby > command.SpendLimit ||
-                     result.SpentArcaneKnowledge > command.SpendLimit))
+                     result.SpentArcaneKnowledge > command.SpendLimit || result.SpentEquipmentStone > command.SpendLimit))
                     Invalid("Economy result exceeds requested limits.");
-                bool skipped = stopped || command.SkillId.HasValue && rejectedSkills.Contains(command.SkillId.Value);
+                bool skipped = stopped || rejectedGrowth.Contains(command.Kind) || command.SkillId.HasValue && rejectedSkills.Contains(command.SkillId.Value);
                 if (skipped != (result.Status == EconomyCommandStatus.Unprocessed)) Invalid("Economy command dependency mismatch.");
+                if (command.Kind == EconomyCommandKind.EquipmentEnhance && result.Status == EconomyCommandStatus.Applied)
+                {
+                    appliedEquipmentLevels ??= new Dictionary<long,int>();
+                    appliedEquipmentLevels[command.EquipmentInstanceId.Value] = command.ExpectedLevel + 1;
+                }
                 if (IsIsolatedMageRejection(result)) rejectedSkills.Add(command.SkillId.Value);
+                else if (response.Receipt.IndependentGrowthFailures && IsIsolatedGrowthRejection(result)) rejectedGrowth.Add(command.Kind);
                 else if (result.Status == EconomyCommandStatus.Rejected) stopped = true;
                 else if (command.Kind == EconomyCommandKind.MageEnhance && result.Status == EconomyCommandStatus.Applied)
                 {
                     appliedMageLevels ??= new Dictionary<int, int>();
                     appliedMageLevels[command.SkillId.Value] = command.ExpectedLevel + 1;
                 }
+            }
+            if (appliedEquipmentLevels != null && response.EconomyRevision == response.Receipt.CommittedRevision)
+            {
+                foreach (var pair in appliedEquipmentLevels)
+                    if (!response.CurrentState.Equipment.Items.Any(i => i.ItemCode.InstanceId == pair.Key && i.EnhancementLevel == pair.Value))
+                        Invalid("Equipment state does not match the confirmed enhancement.");
             }
             if (appliedMageLevels == null) return;
             foreach (var applied in appliedMageLevels)

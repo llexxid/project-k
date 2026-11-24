@@ -5,7 +5,7 @@ using Protocol.Message.Data;
 namespace Protocol.Message.Dto
 {
     // 서버 Common/Dto/EconomyDTO.cs와 함께 변경한다. Version 1은 계산 규칙의 호환성도 포함한다.
-    public enum EconomyCommandKind { Hunt = 0, GoldAttack = 1, GoldHealth = 2, RubyGold = 3, RubyExperience = 4, MageEnhance = 5 }
+    public enum EconomyCommandKind { Hunt = 0, GoldAttack = 1, GoldHealth = 2, RubyGold = 3, RubyExperience = 4, MageEnhance = 5, EquipmentEnhance = 6 }
     public enum EconomyCommandStatus { Applied = 0, Rejected = 1, Unprocessed = 2 }
     public enum EconomyBatchStatus { Completed = 0, NotFound = 1, Conflict = 2, Retired = 3 }
     public enum MageEnhanceBatchMode { Unknown = 0, RecoveryOnly = 1, Active = 2 }
@@ -18,6 +18,7 @@ namespace Protocol.Message.Dto
         public long ExpectedEconomyRevision { get; set; }
         public long AppliedRewardEpoch { get; set; }
         public string AcknowledgedRequestId { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool IndependentGrowthFailures { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string QuestVersion { get; set; }
         public List<EconomyRewardEpochCutoffDTO> RewardEpochCutoffs { get; set; } = new();
         public List<EconomyCommandDTO> Commands { get; set; } = new();
@@ -44,6 +45,7 @@ namespace Protocol.Message.Dto
         public long RewardEpoch { get; set; }
         public List<HuntResult> TotalKills { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? SkillId { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? EquipmentInstanceId { get; set; }
     }
 
     public sealed class EconomyCommandResultDTO
@@ -55,6 +57,7 @@ namespace Protocol.Message.Dto
         [JsonProperty(Required = Required.Always)] public long SpentGold { get; set; }
         [JsonProperty(Required = Required.Always)] public long SpentRuby { get; set; }
         public long SpentArcaneKnowledge { get; set; }
+        public long SpentEquipmentStone { get; set; }
         [JsonProperty(Required = Required.Always)] public long GrantedGold { get; set; }
         [JsonProperty(Required = Required.Always)] public long GrantedExp { get; set; }
         [JsonProperty(Required = Required.AllowNull)] public eErrorCode? ErrorCode { get; set; }
@@ -67,6 +70,7 @@ namespace Protocol.Message.Dto
         [JsonProperty(Required = Required.Always)] public long Sequence { get; set; }
         [JsonProperty(Required = Required.Always)] public string PayloadHash { get; set; }
         [JsonProperty(Required = Required.Always)] public long CommittedRevision { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool IndependentGrowthFailures { get; set; }
         [JsonProperty(Required = Required.Always)] public List<EconomyCommandResultDTO> Results { get; set; }
     }
 
@@ -96,6 +100,7 @@ namespace Protocol.Message.Dto
         [JsonProperty(Required = Required.Always)] public long EnchantHPCount { get; set; }
         [JsonProperty(Required = Required.Always)] public RubyGrowthStateDTO RubyGrowthState { get; set; }
         public MageTowerStateDTO MageTowerState { get; set; }
+        public EquipmentInventoryDTO Equipment { get; set; }
         [JsonProperty(Required = Required.Always)] public int Level { get; set; }
         [JsonProperty(Required = Required.Always)] public long Exp { get; set; }
         [JsonProperty(Required = Required.Always)] public long KillScore { get; set; }
@@ -117,6 +122,8 @@ namespace Protocol.Message.Dto
     {
         [JsonProperty(Required = Required.Always)] public int Version { get; set; }
         public bool SupportsMageEnhance { get; set; }
+        public bool EquipmentEnhanceAvailable { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool IndependentGrowthFailures { get; set; }
         public MageEnhanceBatchMode MageEnhanceMode { get; set; }
         [JsonProperty(Required = Required.Always)] public string OwnerClientId { get; set; }
         [JsonProperty(Required = Required.Always)] public long Generation { get; set; }
