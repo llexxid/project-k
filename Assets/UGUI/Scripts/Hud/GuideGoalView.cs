@@ -1,9 +1,11 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using KingdomIdle.UI;
 using KingdomIdle.Balance;
+using KingdomIdle.Rewards;
 
 namespace KingdomIdle.UGUI
 {
@@ -12,6 +14,7 @@ namespace KingdomIdle.UGUI
     {
         public TMP_Text description, progress, actionLabel, stepLabel;
         public Image progressFill;
+        public Image claimBorder;
         public Button actionButton;
         public GameObject body;
         public bool hideWithPanels = true;
@@ -22,9 +25,11 @@ namespace KingdomIdle.UGUI
         private QuestDefinition _definition;
         // 표시한 계정·기간의 권리를 보관한다. 클릭할 때 현재 계정으로 토큰을 다시 만들지 않는다.
         private QuestClaimToken _claimToken;
+        private QuestClaimToken _requestedClaimToken;
         private bool _hasClaimToken, _claimable, _claimRequested;
+        private Scripts.Core.Utils.GameplayLoading.Scope _rewardScope;
         private Coroutine _connection;
-        private bool _breathing;
+        private bool _breathing, _wasBusy;
         /// <summary>전투 HUD 인스턴스만 던전에서 접는다. 재활성화 시 기존 구독으로 최신 목표를 복원한다.</summary>
         internal void SetStageVisible(bool visible)
         {
@@ -33,6 +38,7 @@ namespace KingdomIdle.UGUI
 
         private void OnEnable()
         {
+            ClearObsoleteClaim();
             if (actionButton != null) actionButton.onClick.AddListener(Act);
             _connection = StartCoroutine(ConnectWhenReady());
         }
@@ -46,7 +52,6 @@ namespace KingdomIdle.UGUI
             _manager.OnGuideQuestChanged += Refresh;
             NumberNotation.Changed += ReadCurrent;
             _manager.OnQuestProgressChanged += Refresh;
-            _manager.OnClaimCompleted += OnClaimCompleted;
             _manager.AddWatcher(false);
             _ui.PanelStackChanged += Visibility;
             ReadCurrent();
@@ -64,15 +69,27 @@ namespace KingdomIdle.UGUI
             {
                 _manager.OnGuideQuestChanged -= Refresh;
                 _manager.OnQuestProgressChanged -= Refresh;
-                _manager.OnClaimCompleted -= OnClaimCompleted;
                 _manager.RemoveWatcher(false);
             }
-            _claimRequested = false;
             StopBreathing();
             _manager = null;
             _ui = null;
             _hasClaimToken = false;
             _claimable = false;
+            _wasBusy = false;
+        }
+
+        private void Update()
+        {
+            if (ClearObsoleteClaim() && _manager != null) ReadCurrent();
+            // 일괄 수령은 가이드 내용이 같으면 변경 이벤트가 없다. 입력 잠금의 전환 때만 다시 읽는다.
+            if (_manager != null && _manager.IsBusy != _wasBusy) ReadCurrent();
+        }
+        private bool ClearObsoleteClaim()
+        {
+            if (_rewardScope == null || _rewardScope.IsCurrent) return false;
+            _rewardScope.Dispose(); _rewardScope = null; _claimRequested = false;
+            return true;
         }
 
         private void ReadCurrent()
@@ -84,6 +101,7 @@ namespace KingdomIdle.UGUI
         private void Refresh(QuestRuntimeState state, QuestDefinition definition)
         {
             if (definition != null && definition.Category != eQuestCategory.Guide) return;
+            _wasBusy = _manager != null && _manager.IsBusy;
             _state = state;
             _definition = definition;
             _hasClaimToken = false;
@@ -111,14 +129,15 @@ namespace KingdomIdle.UGUI
                 if (progressFill != null) progressFill.fillAmount = Mathf.Clamp01((float)state.CurrentProgress / required);
                 bool claimable = state.IsCompleted && _claimable;
                 bool canNavigate = QuestNavigation.CanNavigate(definition.ObjectiveType);
-                Set(actionLabel, claimable ? (definition.RewardGroupId == 0 ? "다음 목표  ›" : "보상 받기  ›")
+                Set(actionLabel, claimable ? (_manager.IsBusy || _claimRequested ? "수령 중…" : definition.RewardGroupId == 0 ? "완료 · 탭" : "수령 가능")
                     : state.IsCompleted ? "보상 대기" : canNavigate ? "이동  ›" : compact ? "자세히  ›" : "전투에서 진행");
                 if (compact && actionLabel != null)
                 {
-                    actionLabel.color = claimable ? UguiTheme.AccentGoldStrong : UguiTheme.AccentGold;
+                    actionLabel.color = claimable ? UguiTheme.InfoInk : UguiTheme.InfoMuted;
                     actionLabel.fontStyle = claimable ? FontStyles.Bold : FontStyles.Normal;
                 }
-                if (actionButton != null) actionButton.interactable = compact || claimable || (!state.IsCompleted && canNavigate);
+                if (actionButton != null) actionButton.interactable = !_manager.IsBusy && !_claimRequested &&
+                    (compact || claimable || (!state.IsCompleted && canNavigate));
             }
             else if (!hideWithPanels)
             {
@@ -133,13 +152,18 @@ namespace KingdomIdle.UGUI
         }
 
         /// <summary>서버 수령 결과. 이 HUD가 요청한 수령만 안내한다(패널에서 요청한 수령은 패널이 안내한다).</summary>
-        private void OnClaimCompleted(QuestClaimToken token, bool ok, string message)
+        private void OnClaimCompleted(QuestClaimToken token, bool ok, string message, IReadOnlyList<RewardGrant> rewards)
         {
-            if (!_claimRequested) return;
-            _claimRequested = false;
-            if (ok) UIManager.Instance?.ShowToast("가이드 완료");
-            else UIManager.Instance?.ShowToast(string.IsNullOrEmpty(message) ? "보상을 받지 못했습니다. 잠시 후 다시 시도해 주세요." : message);
-            if (_manager != null) ReadCurrent();
+            if (_claimRequested && token == _requestedClaimToken)
+            {
+                _claimRequested = false;
+                var host = UIManager.Instance;
+                var scope = _rewardScope; _rewardScope = null;
+                if (host != null) host.CompleteRewardRequest(scope, rewards);
+                else scope?.Dispose();
+                if (!ok) host?.ShowToast(string.IsNullOrEmpty(message) ? "보상을 받지 못했습니다. 잠시 후 다시 시도해 주세요." : message);
+            }
+            if (this != null && _manager != null) ReadCurrent();
         }
 
         private static void Set(TMP_Text label, string text)
@@ -153,35 +177,47 @@ namespace KingdomIdle.UGUI
                 (_ui == null || (!_ui.HasActiveTabPanel && !_ui.HasBlockingPanel)));
             if (body != null && body.activeSelf != show) body.SetActive(show);
             bool breathe = body != null && body.activeInHierarchy && _state != null && _state.IsCompleted &&
-                _manager != null && _claimable;
+                _manager != null && _claimable && !_manager.IsBusy && !_claimRequested;
             if (breathe == _breathing) return;
             StopBreathing();
-            if (breathe && actionLabel != null)
+            if (breathe && claimBorder != null)
             {
-                UITween.BreathScale(actionLabel.rectTransform, .018f, 2.8f);
+                UITween.PulseGraphic(claimBorder, UguiTheme.Bronze, UguiTheme.ActionGold, 1.8f);
                 _breathing = true;
             }
         }
 
         private void StopBreathing()
         {
-            if (actionLabel != null) UITween.StopBreathScale(actionLabel.rectTransform);
+            if (claimBorder != null)
+            {
+                UITween.StopGraphicPulse(claimBorder);
+                claimBorder.color = UguiTheme.Bronze;
+            }
             _breathing = false;
         }
 
         private void Act()
         {
-            if (_state == null || _manager == null) return;
+            if (_state == null || _manager == null || UIManager.Instance?.GameplayInputBlocked == true) return;
             if (_state.IsCompleted && _hasClaimToken && _claimable)
             {
                 // 서버(OnClaimQuestReward)에 요청한다. 결과는 OnClaimCompleted에서 알리고, 응답의 Quests로 다음 가이드가 바뀐다.
-                var result = _manager.TryClaim(_claimToken);
+                var token = _claimToken;
+                var manager = _manager;
+                _claimRequested = true; _requestedClaimToken = token;
+                _rewardScope = UIManager.Instance?.BeginRewardRequest("quest-input", () => manager != null && manager.IsBusy);
+                QuestClaimResult result;
+                try { result = manager.TryClaim(token, (ok, message, rewards) => OnClaimCompleted(token, ok, message, rewards)); }
+                catch { _rewardScope?.Dispose(); _rewardScope = null; _claimRequested = false; throw; }
                 if (result.Status == QuestClaimStatus.Pending)
                 {
-                    _claimRequested = true;
                     if (actionButton != null) actionButton.interactable = false;
+                    Set(actionLabel, "수령 중…");
+                    Visibility();
                     return;
                 }
+                _claimRequested = false; _rewardScope?.Dispose(); _rewardScope = null;
                 if (result.Status == QuestClaimStatus.Busy) UIManager.Instance?.ShowToast("이전 보상을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
                 else if (result.Status == QuestClaimStatus.NetworkNotReady) UIManager.Instance?.ShowToast("서버 로그인이 필요합니다.");
                 ReadCurrent();

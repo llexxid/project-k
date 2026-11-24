@@ -26,22 +26,23 @@ namespace KingdomIdle.UGUI
         public Image progressFill;
         public TMP_Text progressLabel, actionLabel, periodLabel;
         public Button actionButton;
+        public Image claimBorder;
         // 재활성화할 때도 같은 수령 가능 강조를 복구한다. 게임의 완료 상태를 별도 저장하지 않는다.
         private bool _claimable;
+        private Image _infoSurface;
+        private static readonly Color CompletedSurface = new Color32(221, 211, 186, 255);
 
-        /// <summary>패널 스택에서 돌아온 경우 수령 가능 버튼의 가벼운 강조를 복원한다.</summary>
+        /// <summary>패널 스택에서 돌아온 경우 수령 가능한 셀의 테두리 빛을 복원한다.</summary>
         private void OnEnable() { RefreshEmphasis(); }
 
         /// <summary>숨긴 카드의 연출을 정리한다. 다음 활성화에 축소된 버튼이 남지 않도록 복구한다.</summary>
         private void OnDisable()
         {
-            if (actionLabel == null) return;
-            UITween.StopBreathScale(actionLabel.rectTransform);
-            actionLabel.rectTransform.localScale = Vector3.one;
+            if (claimBorder != null) UITween.StopGraphicPulse(claimBorder);
         }
 
         /// <summary>데이터가 바뀌었을 때만 패널이 호출한다. 목표 달성과 보상 수령 완료를 구분한다.</summary>
-        public void SetQuest(QuestRowSnapshot snapshot, UIViewCatalog catalog, bool claimAll = false, bool claimBusy = false)
+        public void SetQuest(QuestRowSnapshot snapshot, UIViewCatalog catalog, bool claimBusy = false)
         {
             bool claimed = snapshot.State == QuestRowState.Claimed;
             bool locked = snapshot.State == QuestRowState.Locked;
@@ -52,8 +53,8 @@ namespace KingdomIdle.UGUI
                 eQuestCategory.Weekly => "주간", _ => "업적"
             };
             // Description에는 실제 조건/대상이 들어 있으므로 숫자를 문자열에서 억지로 제거하지 않는다.
-            titleLabel.text = $"<color=#B9AE9A>{category} ·</color> {snapshot.Description}";
-            titleLabel.color = claimed ? UguiTheme.NavMuted : UguiTheme.Parchment;
+            titleLabel.text = $"<color=#62513C>{category} ·</color> {snapshot.Description}";
+            titleLabel.color = claimed ? UguiTheme.InfoMuted : UguiTheme.InfoInk;
             // 완료 게이지는 항상 가득 채운다. 잠금 해제 전에는 실제 진행 수치와 잠금 버튼을 함께 표시한다.
             long count = snapshot.IsCompleted ? snapshot.RequiredCount : System.Math.Max(0, System.Math.Min(snapshot.Progress, snapshot.RequiredCount));
             progressFill.fillAmount = snapshot.RequiredCount > 0 ? Mathf.Clamp01((float)count / snapshot.RequiredCount) : 0;
@@ -61,15 +62,16 @@ namespace KingdomIdle.UGUI
             progressFill.rectTransform.anchorMax = new Vector2(progressFill.fillAmount, 1);
             progressFill.color = claimed ? new Color32(71, 83, 58, 255) : new Color32(44, 115, 56, 255);
             progressLabel.text = $"{NumberNotation.Format(count)} / {NumberNotation.Format(snapshot.RequiredCount)}";
-            // 글자와 게이지는 보존하고 톤만 낮춘다. SetActive(false)로 완료 행을 제거하지 않는다.
-            canvasGroup.alpha = claimed ? .72f : locked ? .65f : 1f;
+            // 전체 알파는 글자까지 배경에 섞어 대비를 잃게 한다. 완료는 정보면·라벨·게이지로 구분한다.
+            canvasGroup.alpha = 1f;
+            if (_infoSurface == null) _infoSurface = transform.Find("InfoSurface")?.GetComponent<Image>();
+            if (_infoSurface != null) _infoSurface.color = claimed ? CompletedSurface : UguiTheme.InfoSurface;
             bool canClaim = snapshot.CanClaim && !claimBusy;
             actionButton.interactable = canClaim || (!snapshot.CanClaim && !locked && !claimed && canMove);
-            string claimLabel = claimBusy ? "받는 중" : claimAll ? "모두 받기" : "받기";
-            actionLabel.text = claimed ? "완료" : snapshot.CanClaim ? claimLabel : locked ? "잠김" : canMove ? "이동 ›" : "진행 중";
-            actionLabel.color = snapshot.CanClaim ? UguiTheme.RusticPanelDeep : UguiTheme.Parchment;
+            actionLabel.text = claimed ? "완료" : snapshot.CanClaim ? (claimBusy ? "수령 중…" : "보상받기") : locked ? "잠김" : canMove ? "이동 ›" : "진행 중";
             if (actionButton.targetGraphic != null)
-                actionButton.targetGraphic.color = snapshot.CanClaim ? UguiTheme.BtnConfirm : UguiTheme.RusticSurface;
+                actionButton.targetGraphic.color = snapshot.CanClaim ? UguiTheme.ActionGold : UguiTheme.RusticSurface;
+            actionLabel.color = snapshot.CanClaim ? UguiTheme.InfoInk : UguiTheme.Parchment;
             // 이전 기간 보상은 원래 기간을 함께 표시해 현재 기간의 같은 퀘스트와 구분한다.
             periodLabel.gameObject.SetActive(snapshot.IsPending);
             periodLabel.text = snapshot.IsPending ? $"이전 기간 · {snapshot.Token.Period}" : "";
@@ -85,36 +87,78 @@ namespace KingdomIdle.UGUI
             secondaryRewardIcon.transform.parent.gameObject.SetActive(multiple);
             SetReward(0, rewardIcon, rewardAmountLabel);
             if (multiple) SetReward(1, secondaryRewardIcon, secondaryRewardAmountLabel);
-            // 두 보상은 세로로 쌓고, 한 보상은 큰 아이콘으로 표시한다. 오른쪽 내용 폭은 일정하다.
-            LayoutReward(rewardIcon, rewardAmountLabel, multiple ? 16 : 24, multiple ? 56 : 96, multiple ? 60 : 102);
-            if (multiple) LayoutReward(secondaryRewardIcon, secondaryRewardAmountLabel, 104, 56, 60);
+            // 보상은 하단에 가로로 놓고 진행도와 개별 행동의 폭을 따로 보존한다.
+            float rewardWidth = multiple ? 412f : 300f;
+            float slotWidth = multiple ? (rewardWidth - 12f) * .5f : rewardWidth;
+            LayoutReward(rewardIcon, rewardAmountLabel, 20f, slotWidth, multiple ? 48f : 64f,
+                multiple && !snapshot.Rewards[0].IsDynamic);
+            if (multiple) LayoutReward(secondaryRewardIcon, secondaryRewardAmountLabel, 32f + slotWidth, slotWidth, 48f,
+                !snapshot.Rewards[1].IsDynamic);
+            var track = (RectTransform)progressLabel.transform.parent;
+            track.anchorMin = Vector2.up; track.anchorMax = Vector2.one; track.pivot = Vector2.up;
+            track.anchoredPosition = new Vector2(rewardWidth + 16f, -136f);
+            track.sizeDelta = new Vector2(-rewardWidth - 264f, 96f);
+            var actionRect = (RectTransform)actionButton.transform;
+            actionRect.anchoredPosition = new Vector2(0, snapshot.IsPending ? -108f : -48f);
+            actionRect.sizeDelta = new Vector2(232f, 144f);
+            var rowLayout = GetComponent<LayoutElement>();
+            if (rowLayout != null) rowLayout.minHeight = rowLayout.preferredHeight = snapshot.IsPending ? 264f : 240f;
 
             void SetReward(int index, Image icon, TMP_Text amount)
             {
                 if (index >= snapshot.Rewards.Count) return;
                 var reward = snapshot.Rewards[index];
                 icon.sprite = RewardPresentation.Icon(reward.Currency, catalog);
-                amount.text = reward.IsDynamic ? "2분 골드" : $"×{NumberNotation.Format(reward.Amount)}";
-                amount.color = UguiTheme.Parchment;
+                amount.text = reward.IsDynamic ? "2분\n골드" : $"×{NumberNotation.Format(reward.Amount)}";
+                amount.color = UguiTheme.InfoInk;
+                amount.textWrappingMode = reward.IsDynamic ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
+                amount.overflowMode = TextOverflowModes.Overflow;
+                amount.maxVisibleLines = reward.IsDynamic ? 2 : 1;
+                amount.alignment = TextAlignmentOptions.MidlineLeft;
+                amount.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 96f);
             }
         }
 
         /// <summary>아이콘 개수에 따른 고정 영역만 배치한다. 새 레이아웃 그룹이나 매 프레임 갱신은 만들지 않는다.</summary>
-        private static void LayoutReward(Image icon, TMP_Text amount, float top, float size, float amountTop)
+        private static void LayoutReward(Image icon, TMP_Text amount, float left, float width, float size, bool stacked)
         {
             var root = (RectTransform)icon.transform.parent;
-            root.anchoredPosition = new Vector2(24, -top);
+            root.anchorMin = root.anchorMax = root.pivot = Vector2.up;
+            root.anchoredPosition = new Vector2(left, -136f);
+            root.sizeDelta = new Vector2(width, 96f);
             icon.rectTransform.sizeDelta = new Vector2(size, size);
-            amount.rectTransform.anchoredPosition = new Vector2(0, -amountTop);
+            if (stacked)
+            {
+                // 고정 수량은 아이콘 아래의 전체 폭을 사용해 숫자 토큰을 한 줄로 보존한다.
+                icon.rectTransform.anchorMin = icon.rectTransform.anchorMax = icon.rectTransform.pivot = new Vector2(.5f, 1);
+                icon.rectTransform.anchoredPosition = Vector2.zero;
+                amount.rectTransform.anchorMin = Vector2.zero; amount.rectTransform.anchorMax = Vector2.right;
+                amount.rectTransform.pivot = new Vector2(.5f, 0);
+                amount.rectTransform.anchoredPosition = Vector2.zero;
+                amount.rectTransform.sizeDelta = new Vector2(0, 48f);
+                amount.alignment = TextAlignmentOptions.Midline;
+            }
+            else
+            {
+                icon.rectTransform.anchorMin = icon.rectTransform.anchorMax = icon.rectTransform.pivot = new Vector2(0, .5f);
+                icon.rectTransform.anchoredPosition = Vector2.zero;
+                amount.rectTransform.anchorMin = Vector2.zero; amount.rectTransform.anchorMax = Vector2.one;
+                amount.rectTransform.offsetMin = new Vector2(size + 8f, 0);
+                amount.rectTransform.offsetMax = Vector2.zero;
+            }
         }
 
-        /// <summary>기존 unscaled UITween을 사용한다. 저사양 모드와 OnDisable 정리는 공용 트윈에 맡긴다.</summary>
+        /// <summary>셀의 위치와 글자를 움직이지 않고 테두리만 점등한다. 저사양 모드는 고정 점등한다.</summary>
         private void RefreshEmphasis()
         {
-            if (actionLabel == null || !Application.isPlaying) return;
-            UITween.StopBreathScale(actionLabel.rectTransform);
-            actionLabel.rectTransform.localScale = Vector3.one;
-            if (_claimable && isActiveAndEnabled) UITween.BreathScale(actionLabel.rectTransform, .018f, 2.8f);
+            if (claimBorder == null) return;
+            if (_claimable && isActiveAndEnabled && Application.isPlaying)
+                UITween.PulseGraphic(claimBorder, UguiTheme.Bronze, UguiTheme.ActionGold, 1.8f);
+            else
+            {
+                UITween.StopGraphicPulse(claimBorder);
+                claimBorder.color = _claimable ? UguiTheme.ActionGold : UguiTheme.Bronze;
+            }
         }
 
         // .guide-step-title / .guide-step-title-done (GameUI.uss guide-* 토큰)

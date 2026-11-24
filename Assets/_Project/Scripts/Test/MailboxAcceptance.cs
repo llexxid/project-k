@@ -30,9 +30,12 @@ namespace KingdomIdle.Mailbox.Testing
             internal readonly List<(int Start, int Count)> RequestedPages = new();
             internal MailboxService Service;
             internal MailClaimInfo Result;
+            private readonly bool _instanceInventory;
+            private string MailboxId => _instanceInventory ? "0123456789abcdef0123456789abcdef" : "box";
 
-            internal Fixture(int count)
+            internal Fixture(int count, bool instanceInventory = false)
             {
+                _instanceInventory = instanceInventory;
                 for (int i = 0; i < count; i++) Mails.Add(Mail(9000000000000L + i, Time));
                 CreateService();
             }
@@ -65,8 +68,11 @@ namespace KingdomIdle.Mailbox.Testing
                     var page = Mails.OrderByDescending(m => m.MailId).Skip(r.StartIndex).Take(r.Count).ToList();
                     if (r.StartIndex == 50 && (DuplicateOnce || DuplicateAlways) && page.Count > 0)
                     { page[0] = Mails.OrderByDescending(m => m.MailId).First(); DuplicateOnce = false; }
-                    ok(new OnGetMailListResponseDTO { MailboxId = "box", StartIndex = r.StartIndex,
-                        TotalCount = Mails.Count, Mails = page, ServerTimeUtc = Time });
+                    ok(new OnGetMailListResponseDTO { MailboxId = MailboxId, StartIndex = r.StartIndex,
+                        TotalCount = Mails.Count, Mails = page, ServerTimeUtc = Time,
+                        RegularMailboxId = _instanceInventory ? MailboxId : null,
+                        LatestRegularMailId = _instanceInventory ? (Mails.Count == 0 ? 0L : Mails.Max(mail => mail.MailId)) : (long?)null,
+                        LatestOverflowMailId = _instanceInventory ? 0L : (long?)null });
                 }
                 if (HoldLists) Lists.Enqueue(Respond); else Respond();
             }
@@ -90,13 +96,17 @@ namespace KingdomIdle.Mailbox.Testing
                         fail(NetworkManager.CreateError("Business", "Expected storage failure", details: new ErrorResponseDTO
                         { ErrorCode = Protocol.Message.Data.eErrorCode.StorageFailure, Message = "Storage write failed" })); return;
                     }
-                    ok(new OnClaimMailRewardResponseDTO { MailboxId = "box", ClaimedMailIds = WrongClaimId ? new List<long> { 123 } : r.MailIds.ToList(),
+                    ok(new OnClaimMailRewardResponseDTO { MailboxId = MailboxId, ClaimedMailIds = WrongClaimId ? new List<long> { 123 } : r.MailIds.ToList(),
                         RemainingCount = Mails.Count, Rewards = rewards, Currency = new CurrencyQueryDTO(InvalidClaim ? -1 : Gold, 0, 0, 0),
-                        Equipment = Inventory() });
+                        Equipment = Inventory(_instanceInventory) });
                 }
                 if (HoldClaims) Claims.Enqueue(Respond); else Respond();
             }
-            internal static EquipmentInventoryDTO Inventory() => new() { Items = new(), PendingItems = new(), ReserveStacks = new(), Capacity = 200, PendingCapacity = 100 };
+            internal static EquipmentInventoryDTO Inventory(bool instanceInventory = false) => new()
+            {
+                Items = new(), PendingItems = new(), ReserveStacks = new(), Capacity = instanceInventory ? 999 : 200, PendingCapacity = 100,
+                SchemaVersion = instanceInventory ? 2 : (int?)null, AutoLockFirstEnhancement = instanceInventory ? true : (bool?)null
+            };
             internal static MailDTO Mail(long id, long now) => new() { MailId = id, TitleKey = "mail.test.title", BodyKey = "mail.test.body",
                 Category = MailCategory.System, SentUtc = now - 60, ExpiresUtc = now + 86400,
                 Rewards = new() { new MailRewardDTO { Kind = RewardKind.Currency, CurrencyType = Protocol.Message.Data.eCurrency.Gold, Amount = 10 } } };
@@ -254,6 +264,31 @@ namespace KingdomIdle.Mailbox.Testing
                 f.Service.TryClaim(id); f.Service.TryClaim(id); Check(f.ClaimCalls == 1, "duplicate click blocked with long ID");
                 f.Service.Close(); f.Claims.Dequeue()();
                 Check(f.Applied == 1 && f.AppliedGold == 10 && f.Result == null && f.Service.Messages.Count == 0, "closed panel still applies reward without popup/cache");
+            }
+            {
+                var f = new Fixture(1) { HoldClaims = true }; f.Service.Open();
+                MailClaimInfo completed = null;
+                f.Service.TryClaimAll(result => completed = result);
+                f.Service.Close(); f.Claims.Dequeue()();
+                Check(completed != null && completed.Ok && completed.Rewards.Count > 0 && f.Applied == 1 && f.Result == null,
+                    "click-owned mail completion survives a closed view without changing the legacy view event");
+                var old = new Fixture(1) { HoldClaims = true }; old.Service.Open();
+                MailClaimInfo stale = null;
+                old.Service.TryClaimAll(result => stale = result);
+                old.Generation++; old.Service.CheckAccount(); old.Claims.Dequeue()();
+                Check(stale == null && old.Applied == 0, "old-account mail completion cannot enter the global result queue");
+            }
+            {
+                var f = new Fixture(100) { FailClaimAt = 2, HoldLists = true };
+                f.Service.Open(); f.Lists.Dequeue()();
+                while (f.Lists.Count > 0) f.Lists.Dequeue()();
+                MailClaimInfo completed = null; bool pendingAtCompletion = false;
+                f.Service.TryClaimAll(result => { completed = result; pendingAtCompletion = f.Service.IsBusy; });
+                Check(completed != null && completed.Rewards.Count > 0 && completed.MailIds.Length == 50 && pendingAtCompletion,
+                    "partial mail rewards are retained while the completion reports its pending follow-up list");
+                while (f.Lists.Count > 0) f.Lists.Dequeue()();
+                Check(!f.Service.IsBusy && f.AppliedGold == 500, "follow-up list ends without granting partial rewards twice");
+                f.Service.Close();
             }
             {
                 var f = new Fixture(1) { HoldClaims = true }; f.Service.Open(); f.Service.TryClaimAll(); f.Service.Close(); f.Service.Open();

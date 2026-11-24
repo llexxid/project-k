@@ -8,6 +8,7 @@ using PlayFab;
 using Protocol.Message.Dto;
 using Scripts.Core.Manager;
 using Scripts.Core;
+using Scripts.Core.Utils;
 using UnityEngine;
 
 namespace KingdomIdle.Mailbox
@@ -42,6 +43,9 @@ namespace KingdomIdle.Mailbox
         private ClaimRequest _claiming;
         private ListRequest _loading, _nextPage;
         private string _listLocale;
+        private GameplayLoading.Scope _claimLoading;
+
+        private void EndClaimLoading() { _claimLoading?.Dispose(); _claimLoading = null; }
 
         private sealed class ListRequest
         {
@@ -64,6 +68,7 @@ namespace KingdomIdle.Mailbox
             internal (long, long) Account;
             internal readonly List<long> Confirmed = new();
             internal readonly List<GachaRewardDTO> Rewards = new();
+            internal Action<MailClaimInfo> Completed;
         }
 
         public event Action Changed;
@@ -139,6 +144,7 @@ namespace KingdomIdle.Mailbox
             _loading = null; _readyDeadline = 0; LoadFailed = false;
             ClearList();
             if (State == MailboxState.Loading || State == MailboxState.Ready) State = MailboxState.Empty;
+            if (_claiming == null && State != MailboxState.Recovering) EndClaimLoading();
             Notify();
         }
         private void ClearList()
@@ -150,6 +156,7 @@ namespace KingdomIdle.Mailbox
         public void CheckAccount()
         {
             if (_account == _identity()) return;
+            EndClaimLoading();
             _account = _identity(); _loadVersion++; _viewVersion++; _claiming = null;
             _retryAt = 0; _lastExpiredUtc = 0; _refreshQueued = false; _serverUtc = 0;
             _loading = null; _listLocale = null; _readyDeadline = 0; LoadFailed = false; _loginChecked = false;
@@ -336,6 +343,7 @@ namespace KingdomIdle.Mailbox
             }
             ObserveLatest(request.RegularMailboxId ?? MailboxId, request.LatestRegular ?? newestId, MailboxId, request.LatestOverflow ?? 0);
             LastFailure = null; State = MailboxState.Ready;
+            EndClaimLoading();
             Debug.Log($"[Mail] list server={request.Total} cached={Messages.Count} recovery={request.Recovery}");
             Notify();
         }
@@ -355,19 +363,24 @@ namespace KingdomIdle.Mailbox
             _loading = null; _loadVersion++; _retryAt = 0; _readyDeadline = 0; LoadFailed = true;
             LastFailure = error; HasSnapshot = false;
             State = recovery ? MailboxState.RecoveryRequired : MailboxState.Empty;
+            EndClaimLoading();
             Debug.LogWarning($"[Mail] list rejected kind={NetworkManager.GetFailureKind(error)} message={error?.ErrorMessage}");
             Notify();
         }
 
         public RewardResult TryClaim(long id)
+            => TryClaim(id, null);
+
+        internal RewardResult TryClaim(long id, Action<MailClaimInfo> completed)
         {
             var mail = Messages.FirstOrDefault(m => m.MailId == id);
             if (mail != null && mail.IsEquipmentOverflow && MailboxProtocol.RequiredEquipmentSlots(mail) > FreeEquipmentSlots)
                 return new(RewardStatus.NothingAvailable);
-            return Claim(new[] { id });
+            return Claim(new[] { id }, completed);
         }
 
         public RewardResult TryClaimAll() => Claim(ReceivableMailIds().ToArray());
+        internal RewardResult TryClaimAll(Action<MailClaimInfo> completed) => Claim(ReceivableMailIds().ToArray(), completed);
 
         private List<long> ReceivableMailIds()
         {
@@ -390,7 +403,7 @@ namespace KingdomIdle.Mailbox
             return ids;
         }
 
-        private RewardResult Claim(long[] ids)
+        private RewardResult Claim(long[] ids, Action<MailClaimInfo> completed = null)
         {
             CheckAccount();
             if (!CanClaim) return new(IsBusy ? RewardStatus.Pending : RewardStatus.NotReady);
@@ -399,7 +412,8 @@ namespace KingdomIdle.Mailbox
             var active = Messages.Where(m => MailboxProtocol.IsAvailable(m, now)).Select(m => m.MailId).ToHashSet();
             if (ids.Distinct().Count() != ids.Length || ids.Any(id => !active.Contains(id)))
             { RequestRefresh("stale-claim"); return new(RewardStatus.Stale); }
-            var request = new ClaimRequest { Ids = ids, MailboxId = MailboxId, Account = _account, View = _viewVersion };
+            var request = new ClaimRequest { Ids = ids, MailboxId = MailboxId, Account = _account, View = _viewVersion, Completed = completed };
+            _claimLoading = GameplayLoading.Begin("mail-claim");
             _claiming = request; LastFailure = null; State = MailboxState.Claiming; Notify();
             ClaimNextBatch(request);
             return new(RewardStatus.Pending);
@@ -447,20 +461,24 @@ namespace KingdomIdle.Mailbox
             if (!Current(request)) return;
             _claiming = null; LastFailure = error;
             State = recover ? MailboxState.RecoveryRequired : MailboxState.Empty;
-            // 화면 재진입은 지급 완료를 취소하지 않지만 이전 화면의 팝업을 다시 열지는 않는다.
-            if (_open && request.View == _viewVersion)
-                NotifyClaim(new MailClaimInfo { Ok = error == null, MailIds = request.Confirmed.ToArray(),
+            var result = new MailClaimInfo { Ok = error == null, MailIds = request.Confirmed.ToArray(),
                     Rewards = RewardGrants.FromServer(request.Rewards), Message = Error,
-                    ErrorCode = NetworkManager.TryGetBusinessError(error, out var business) ? (int)business.ErrorCode : 0 });
+                    ErrorCode = NetworkManager.TryGetBusinessError(error, out var business) ? (int)business.ErrorCode : 0 };
+            if (_open && request.View == _viewVersion) NotifyClaim(result);
             if (request.Account != _identity()) return;
             if (recover) RecoverState();
             else if (_open) Load();
             else
             {
+                EndClaimLoading();
                 if (request.Rewards.Any(reward => reward.Disposition == EquipmentDisposition.Mail))
                     RefreshAfterDelivery("mail-overflow");
                 Notify();
             }
+            // The click owns presentation; follow-up list/recovery state is already established.
+            if (request.Account == _identity())
+                try { request.Completed?.Invoke(result); }
+                catch (Exception exception) { Debug.LogException(exception); }
         }
         private void RecoverState()
         {
@@ -473,15 +491,17 @@ namespace KingdomIdle.Mailbox
                 if (!ok)
                 {
                     State = MailboxState.RecoveryRequired; HasSnapshot = false;
+                    EndClaimLoading();
                     LastFailure = NetworkManager.CreateError("ApplyFailed", "서버 상태를 확인하지 못했습니다. 다시 불러와 주세요."); Notify();
                 }
                 else if (_open) Load(recovery: true);
-                else { State = MailboxState.Empty; LastFailure = null; Notify(); }
+                else { State = MailboxState.Empty; LastFailure = null; EndClaimLoading(); Notify(); }
             });
         }
 
         internal static bool Apply(OnClaimMailRewardResponseDTO response)
         {
+            var loot = LootNotifications.Capture();
             bool saved = LocalProgression.Execute("server-mail-claim", s =>
             {
                 UserManager.ApplyCurrency(s, response.Currency); UserManager.ApplyEquipment(s, response.Equipment);
@@ -491,6 +511,7 @@ namespace KingdomIdle.Mailbox
                 $"serverInventory={UserManager.DescribeInventory(response.Equipment)} stateInventory={UserManager.DescribeInventory(LocalProgression.State)} saved={saved}");
             if (saved)
             {
+                LootNotifications.PublishGacha(loot, response.Rewards, "mail:" + response.MailboxId + ":" + string.Join(",", response.ClaimedMailIds.OrderBy(id => id)));
                 EquipmentManager.Instance?.RestoreEquipment();
                 if (response.Rewards.Any(r => r.Kind == RewardKind.Equipment)) QuestManager.Instance?.RequestRefresh("mail");
             }

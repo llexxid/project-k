@@ -10,8 +10,10 @@ namespace KingdomIdle.UGUI
     // Shared gold growth and ruby income progression; all costs come from the transaction service.
     public static class DevelopmentPanelController
     {
-        // 방치형 표준: x1 / x10
+        // 서버가 지원하는 요청 횟수만 선택한다. 각 카드에는 선택한 횟수의 주행동 하나만 표시한다.
         private static readonly int[] PullCounts = { 1, 10, -1 };
+        private static int _selectedCount = 1;
+        internal const float GrowthTabHeight = 128f, PurchaseCountHeight = 96f;
 
         // 실제로 플레이어 스탯에 반영되는 강화 항목만 노출.
         private static readonly StatEnhanceManager.EnhanceType[] EnhanceTypes =
@@ -24,13 +26,15 @@ namespace KingdomIdle.UGUI
         private static DevelopmentBodyView _body;
         private static bool _rubyTab;
         private static readonly List<NavTabButtonView> GrowthTabs = new();
+        private static readonly List<NavTabButtonView> CountTabs = new();
         private static bool _subscribedCurrency;
         private static StatEnhanceManager _subscribedEnhanceMgr;
         private sealed class CardBinding
         {
             internal EnhanceCardView View;
             internal StatEnhanceManager.EnhanceType Type;
-            internal readonly List<GachaPullButtonView> Buttons = new();
+            internal GachaPullButtonView Button;
+            internal ActionButtonView FallbackButton;
         }
         private static readonly List<CardBinding> Cards = new();
 
@@ -41,7 +45,12 @@ namespace KingdomIdle.UGUI
         }
 
         /// <summary>안내 재개 때 골드 탭을 복원한다. 기존 UI 갱신을 재사용하고 강화는 실행하지 않는다.</summary>
-        internal static void PrepareGuide() { if (_rubyTab) { _rubyTab = false; Refresh(); } }
+        internal static void PrepareGuide()
+        {
+            _rubyTab = false;
+            _selectedCount = 1;
+            Refresh();
+        }
         internal static bool GuideReady => _view != null && _view.gameObject.activeInHierarchy && !_rubyTab;
 
         /// <summary>패널 생성 때 본문과 경제 구독을 연결한다. view를 보관하고 닫힘 콜백에서 참조·구독을 정리한다.</summary>
@@ -59,8 +68,10 @@ namespace KingdomIdle.UGUI
             {
                 if (_view == view)
                 {
-                    _view = null; _body = null; Cards.Clear(); GrowthTabs.Clear();
+                    _view = null; _body = null; Cards.Clear(); GrowthTabs.Clear(); CountTabs.Clear();
                     EconomyBridge.OnAmountChanged -= OnCurrencyChanged;
+                    EconomyBatchProgression.Changed -= Refresh;
+                    LocalProgression.AccountChanged -= Refresh;
                     _subscribedCurrency = false;
                     if (_subscribedEnhanceMgr != null)
                     {
@@ -83,6 +94,8 @@ namespace KingdomIdle.UGUI
             if (!_subscribedCurrency)
             {
                 EconomyBridge.OnAmountChanged += OnCurrencyChanged;
+                EconomyBatchProgression.Changed += Refresh;
+                LocalProgression.AccountChanged += Refresh;
                 _subscribedCurrency = true;
             }
 
@@ -126,9 +139,18 @@ namespace KingdomIdle.UGUI
 
             // 보유 골드 바 (.ka-dev-gold-bar: 26px gold bold) — 텍스트만 갱신
             EconomyBridge.TryGetAmount(eCurrency.Gold, out long gold);
-            string balance = _rubyTab ? $"보유 루비  {NumberNotation.Format(LocalProgression.Balance(eCurrency.Ruby))}" : $"보유 골드  {NumberNotation.Format(gold)} G";
+            long ruby = LocalProgression.Balance(eCurrency.Ruby);
+            var projection = EconomyBatchProgression.Available ? EconomyBatchProgression.GetProjection() : default;
+            if (projection.Valid) { gold = projection.Gold; ruby = projection.Ruby; }
+            string balance = _rubyTab ? $"보유 루비  {NumberNotation.Format(ruby)}" : $"보유 골드  {NumberNotation.Format(gold)} G";
             if (body.goldLabel != null && body.goldLabel.text != balance) body.goldLabel.text = balance;
-            string description = _rubyTab ? "환생에도 유지되는 영구 성장 · 메인 사냥과 방치 보상을 강화합니다." : "골드로 모든 왕국군의 공격력과 체력을 강화합니다.";
+            bool held = EconomyBatchProgression.HasHeldSpending;
+            bool waiting = EconomyBatchProgression.IsStorageRetryWaiting;
+            bool recovering = EconomyBatchProgression.Available && (!EconomyBatchProgression.RecoveryComplete || EconomyBatchProgression.HasUnknownResult && !waiting);
+            string description = recovering ? "저장된 서버 결과를 확인해야 육성을 계속할 수 있습니다." :
+                waiting ? $"서버 확인 중 · 대기 {EconomyBatchProgression.PendingSpendingCount}건" :
+                held ? "보류된 육성 입력이 있습니다 · 버튼을 눌러 재개 확인" :
+                _rubyTab ? "환생 후에도 유지됩니다" : "모든 왕국군에게 적용됩니다";
             if (body.descLabel != null && body.descLabel.text != description) body.descLabel.text = description;
 
             var mgr = StatEnhanceManager.Instance;
@@ -141,21 +163,31 @@ namespace KingdomIdle.UGUI
             }
             body.CardsRoot.gameObject.SetActive(!_rubyTab);
             if (body.rubyCardsRoot != null) body.rubyCardsRoot.gameObject.SetActive(_rubyTab);
-            for (int i=0;i<GrowthTabs.Count;i++) GrowthTabs[i].SetSelected((i==1)==_rubyTab, _rubyTab ? UguiTheme.RarityArcane : UguiTheme.AccentGold);
+            if (body.purchaseCountBar != null) body.purchaseCountBar.gameObject.SetActive(!_rubyTab);
+            for (int i=0;i<GrowthTabs.Count;i++) GrowthTabs[i].SetSelected((i==1)==_rubyTab, UguiTheme.RoyalBlue);
+            for (int i=0;i<CountTabs.Count;i++) CountTabs[i].SetSelected(PullCounts[i] == _selectedCount, UguiTheme.RoyalBlue);
             foreach (var card in Cards)
             {
                 if (card.View == null || mgr == null) continue;
-                card.View.Set(StatEnhanceManager.GetTypeName(card.Type), $"Lv. {mgr.GetLevel(card.Type):N0}",
-                    $"전체 왕국군 ×{BalanceMath.GoldMultiplier(mgr.GetLevel(card.Type)):0.###}");
-                string unavailableCost = mgr.GetLevel(card.Type) >= BalanceMath.GoldCap ? "강화 한도" : "골드 부족";
-                for (int i = 0; i < card.Buttons.Count; i++)
-                {
-                    int count = PullCounts[i]; long cost = mgr.GetCost(card.Type, count);
-                    int actual = count < 0 ? BalanceMath.AffordableGoldLevels(mgr.GetLevel(card.Type), gold) : System.Math.Min(count,300-mgr.GetLevel(card.Type));
-                    card.Buttons[i].Set(mgr.IsEnhancing ? "강화 처리 중…" : (count < 0 ? $"최대 {actual}회" : $"{actual}회 강화"),
-                        cost < 0 ? unavailableCost : $"{NumberNotation.Format(cost)} 골드",
-                        !mgr.IsEnhancing && cost >= 0 && actual > 0 && gold >= cost);
-                }
+                int level = mgr.GetDisplayedLevel(card.Type);
+                int confirmedLevel = mgr.GetLevel(card.Type);
+                int actual = mgr.GetPurchaseCount(card.Type, _selectedCount);
+                long cost = mgr.GetCost(card.Type, _selectedCount);
+                string levelText = $"Lv. {level:N0}";
+                string multiplier = $"×{BalanceMath.GoldMultiplier(level):0.###}";
+                string detail = actual > 0
+                    ? $"{multiplier}  →  ×{BalanceMath.GoldMultiplier(level + actual):0.###}"
+                    : level == confirmedLevel ? $"현재 {multiplier}" : multiplier;
+                if (card.View.levelLabel?.text != levelText || card.View.bonusLabel?.text != detail)
+                    card.View.Set(StatEnhanceManager.GetTypeName(card.Type), levelText, detail, UguiTheme.RoyalBlue);
+                bool maxed = level >= BalanceMath.GoldCap;
+                string title = recovering ? "저장 결과 확인" : held ? "보류 입력 확인" : mgr.IsEnhancing ? "강화 중…" : maxed ? "최대 단계" :
+                    _selectedCount < 0 ? $"최대 {actual}회" : $"{actual}회 강화";
+                string price = recovering ? "서버 결과 확인 후 육성" : held ? "수량·비용 확인 후 재개" : maxed ? "강화 완료" : cost < 0 ? "골드 부족" : $"{NumberNotation.Format(cost)} 골드";
+                bool ready = recovering || held || (!mgr.IsEnhancing && cost >= 0 && actual > 0 && gold >= cost &&
+                    (!EconomyBatchProgression.Available || EconomyBatchProgression.CanAcceptGrowth));
+                card.Button?.Set(title, price, ready);
+                card.FallbackButton?.Set($"{title} · {price}", UguiTheme.ActionGold, ready);
             }
 
             // 빈 상태 라벨 토글 (강화 항목이 하나도 없을 때만 표시)
@@ -182,7 +214,15 @@ namespace KingdomIdle.UGUI
 
             var go = Object.Instantiate(cat.bodyDevelopment, content, false);
             _body = go.GetComponent<DevelopmentBodyView>();
+            // 본문 셸은 어두운 목재이며 카드 내부에만 밝은 정보면이 있다. 구 프리팹 재사용도 같은 대비로 복구한다.
+            if (_body != null)
+            {
+                if (_body.goldLabel != null) _body.goldLabel.color = UguiTheme.TextPrimary;
+                if (_body.descLabel != null) _body.descLabel.color = UguiTheme.TextSecondary;
+                if (_body.emptyLabel != null) _body.emptyLabel.color = UguiTheme.TextSecondary;
+            }
             GrowthTabs.Clear();
+            CountTabs.Clear();
             if (_body != null && _body.navBar != null)
             {
                 for (int i=0;i<2;i++)
@@ -191,12 +231,29 @@ namespace KingdomIdle.UGUI
                     var tab=Object.Instantiate(cat.itemNavTabButton,_body.navBar,false).GetComponent<NavTabButtonView>();
                     tab.name=ruby?"RubyGrowthTab":"GoldGrowthTab";
                     tab.SetLabel(ruby?"루비 영구 성장":"골드 강화");tab.SetIcon(ruby?cat.iconGem:cat.iconCoin);
+                    var layout=tab.GetComponent<LayoutElement>();
+                    if(layout!=null)layout.minHeight=layout.preferredHeight=GrowthTabHeight;
                     tab.Button.onClick.AddListener(()=> {
                         _rubyTab=ruby;Refresh();
                         var scroll=_view?.GetComponentInChildren<ScrollRect>();if(scroll!=null)scroll.verticalNormalizedPosition=1;
                     });
                     if (!ruby) FeatureGuideAnchor.Bind(tab.Button, Direction.GameDirectTarget.GoldGrowthTab);
                     GrowthTabs.Add(tab);
+                }
+            }
+            if (_body != null && _body.purchaseCountBar != null && cat.itemNavTabButton != null)
+            {
+                for (int i = 0; i < PullCounts.Length; i++)
+                {
+                    int count = PullCounts[i];
+                    var tab = Object.Instantiate(cat.itemNavTabButton, _body.purchaseCountBar, false).GetComponent<NavTabButtonView>();
+                    tab.name = count < 0 ? "MaximumCount" : $"Count{count}";
+                    tab.SetLabel(count < 0 ? "최대" : $"{count}회");
+                    tab.SetIcon(null);
+                    var layout=tab.GetComponent<LayoutElement>();
+                    if(layout!=null)layout.minHeight=layout.preferredHeight=PurchaseCountHeight;
+                    tab.Button.onClick.AddListener(() => { _selectedCount = count; Refresh(); });
+                    CountTabs.Add(tab);
                 }
             }
             if (_body == null)
@@ -240,40 +297,31 @@ namespace KingdomIdle.UGUI
 
             view.Set(typeName, $"Lv. {level}", $"현재 효과  {bonusText}");
 
-            // x1 / x10 버튼을 Item_GachaPullButton 스타일(제목+비용)의 큰 버튼으로
-            for (int i = 0; i < PullCounts.Length; i++)
+            // 각 카드의 유일한 주버튼은 클릭 시점에 선택된 횟수를 기존 강화 진입점으로 보낸다.
+            if (cat.itemGachaPullButton != null)
             {
-                int count = PullCounts[i];
-                long cost = mgr != null ? mgr.GetCost(type, count) : 0;
-                bool canAfford = gold >= cost;
-                var capturedType = type;
-                var capturedCount = count;
-
-                if (cat.itemGachaPullButton != null)
+                var btnGo = Object.Instantiate(cat.itemGachaPullButton, view.ButtonRow, false);
+                var pull = btnGo.GetComponent<GachaPullButtonView>();
+                if (pull != null)
                 {
-                    var btnGo = Object.Instantiate(cat.itemGachaPullButton, view.ButtonRow, false);
-                    var pull = btnGo.GetComponent<GachaPullButtonView>();
-                    if (pull != null)
-                    {
-                        binding.Buttons.Add(pull);
-                        pull.Set($"강화 x{count}", $"{NumberNotation.Format(cost)} G", canAfford, null);
-                        pull.Button.onClick.AddListener(() => OnEnhanceClicked(capturedType, capturedCount));
-                        if (type == StatEnhanceManager.EnhanceType.Attack && count == 1)
-                            FeatureGuideAnchor.Bind(pull.Button, Direction.GameDirectTarget.AttackOnce);
-                        continue;
-                    }
+                    binding.Button = pull;
+                    pull.Button.onClick.AddListener(() => OnEnhanceClicked(type, _selectedCount));
+                    if (type == StatEnhanceManager.EnhanceType.Attack)
+                        FeatureGuideAnchor.Bind(pull.Button, Direction.GameDirectTarget.AttackOnce);
+                    return true;
                 }
-
-                // 폴백: 액션 버튼
-                if (cat.itemActionButton != null)
+                Object.Destroy(btnGo);
+            }
+            if (cat.itemActionButton != null)
+            {
+                var abGo = Object.Instantiate(cat.itemActionButton, view.ButtonRow, false);
+                var ab = abGo.GetComponent<ActionButtonView>();
+                if (ab != null)
                 {
-                    var abGo = Object.Instantiate(cat.itemActionButton, view.ButtonRow, false);
-                    var ab = abGo.GetComponent<ActionButtonView>();
-                    if (ab != null)
-                    {
-                        ab.Set($"강화 x{count} ({NumberNotation.Format(cost)}G)", UguiTheme.BtnSpend, canAfford);
-                        ab.OnClick(() => OnEnhanceClicked(capturedType, capturedCount));
-                    }
+                    binding.FallbackButton = ab;
+                    ab.OnClick(() => OnEnhanceClicked(type, _selectedCount));
+                    if (type == StatEnhanceManager.EnhanceType.Attack)
+                        FeatureGuideAnchor.Bind(ab.Button, Direction.GameDirectTarget.AttackOnce);
                 }
             }
 
@@ -286,6 +334,7 @@ namespace KingdomIdle.UGUI
 
         private static void OnEnhanceClicked(StatEnhanceManager.EnhanceType type, int count)
         {
+            if (TryHandlePendingGrowth()) return;
             var mgr = StatEnhanceManager.Instance;
             if (mgr == null)
             {
@@ -328,11 +377,55 @@ namespace KingdomIdle.UGUI
         private static void OnEnhanceCompleted(StatEnhanceManager.EnhanceType type, bool success)
         {
             var mgr = StatEnhanceManager.Instance;
-            if (success && mgr != null)
+            if (success && mgr != null && !EconomyBatchProgression.Available)
                 ShowToast($"{StatEnhanceManager.GetTypeName(type)} Lv.{mgr.GetLevel(type)} ({mgr.GetBonusText(type)})");
-            else if (!success)
+            else if (!success && !EconomyBatchProgression.Available)
                 ShowToast(DescribeFailure(mgr?.LastFailure));
             Refresh();
+        }
+
+        internal static bool TryHandlePendingGrowth()
+        {
+            if (EconomyBatchProgression.Available && !EconomyBatchProgression.RecoveryComplete)
+            {
+                if (GameManager.Instance == null || !GameManager.Instance.RetryEconomyEntry())
+                    ShowToast("저장 결과를 확인 중입니다. 잠시 후 다시 시도해 주세요.");
+                return true;
+            }
+            if (EconomyBatchProgression.HasUnknownResult && !EconomyBatchProgression.IsStorageRetryWaiting)
+            {
+                if (EconomyBatchProgression.HasUnresolvedBatch)
+                {
+                    if (!EconomyBatchProgression.TryResumeStorageRetry())
+                        ShowToast("이전 강화 결과를 확인 중입니다. 잠시 후 다시 시도해 주세요.");
+                }
+                else UserManager.Instance?.RefreshFromServer(ok =>
+                    ShowToast(ok && !EconomyBatchProgression.HasUnknownResult ? "서버 상태를 확인했습니다." : "서버 상태를 확인하지 못했습니다. 다시 시도해 주세요."));
+                return true;
+            }
+            if (!EconomyBatchProgression.HasHeldSpending) return false;
+            if (!EconomyBatchProgression.TryGetHeldPreview(out int count, out long gold, out long ruby, out long knowledge))
+            {
+                if (EconomyBatchProgression.HasHeldSpending && !EconomyBatchProgression.HasPendingFailureNotice)
+                    ShowToast("보류 입력의 재화 조건과 서버 결과를 확인한 뒤 다시 시도해 주세요.");
+                return true;
+            }
+            long generation = LocalProgression.AccountGeneration;
+            string knowledgeCost = knowledge > 0 ? $" · {NumberNotation.Exact(knowledge)} 비전 지식" : "";
+            bool shown = EquipmentActionDialog.ShowConfirmation("보류된 육성 재개",
+                $"육성 입력 {count:N0}건\n예상 비용: {NumberNotation.Exact(gold)} 골드 · {NumberNotation.Exact(ruby)} 루비{knowledgeCost}\n\n확인한 입력만 이어서 처리합니다.\n취소하면 보류 상태를 유지합니다.", "재개하기", () =>
+                {
+                    if (generation != LocalProgression.AccountGeneration) return;
+                    if (!EconomyBatchProgression.TryGetHeldPreview(out int nextCount, out long nextGold, out long nextRuby, out long nextKnowledge) ||
+                        count != nextCount || gold != nextGold || ruby != nextRuby || knowledge != nextKnowledge || !EconomyBatchProgression.ResumeHeldInputs())
+                    {
+                        if (EconomyBatchProgression.HasHeldSpending && !EconomyBatchProgression.HasPendingFailureNotice)
+                            ShowToast("재개 조건이 변경되었습니다. 수량과 비용을 다시 확인해 주세요.");
+                    }
+                    Refresh();
+                });
+            if (!shown) ShowToast("재개 확인 창을 열지 못했습니다. 다시 시도해 주세요.");
+            return true;
         }
 
         // 서버 ErrorCode → 문구 표는 NetworkManager.DescribeFailure가 공통으로 가진다.

@@ -163,6 +163,7 @@ namespace Scripts.Core.Manager
         private bool _bossAutoChallenge = true;
         private StageSession _currentSession;
         private CancellationTokenSource _token;
+        private GameplayLoading.Scope _stageLoading;
         private MainStageSnapshot _mainStageSnapshot;
         private eStageRunState _currentState;
         [NonSerialized]
@@ -270,12 +271,28 @@ namespace Scripts.Core.Manager
 		/// <summary>사냥 결과 자동 전송 루프를 중단하고 토큰을 정리한다</summary>
 		private void OnDestroy()
 		{
+			EndStageLoading();
 			EndSession();
 			_token?.Cancel();
 			_token?.Dispose();
 			_token = null;
 		}
 		#endregion
+
+        private void BeginStageLoading(string operation, float notBefore = 0f)
+        {
+            if (_stageLoading == null || _stageLoading.IsDisposed)
+                _stageLoading = GameplayLoading.Begin(operation, notBefore);
+        }
+
+        private void EndStageLoading()
+        {
+            _stageLoading?.Dispose();
+            _stageLoading = null;
+        }
+
+        private bool OwnsStageLoading(GameplayLoading.Scope loading, CancellationTokenSource token) => this != null &&
+            loading != null && loading.IsCurrent && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token);
 
 		#region 외부 접근 메서드
 
@@ -367,13 +384,14 @@ namespace Scripts.Core.Manager
 			Time.timeScale = 1f;
 			if (_mainStageSnapshot == null)
 			{
+                EndStageLoading();
 				Debug.LogError("[Stage] MainStageSnapshot이 없습니다.");
 				return;
 			}
 
 			_isLoopMode = _mainStageSnapshot.LoopMode;
 			SetBossAutoChallenge(_mainStageSnapshot.BossAutoChallenge);
-			TransitionStage((eStage)LocalProgression.State.MainStage);
+			if (!TransitionStage((eStage)LocalProgression.State.MainStage)) EndStageLoading();
 		}
 
 		public void RestartDungeon()
@@ -418,11 +436,30 @@ namespace Scripts.Core.Manager
 		/// </summary>
         public void BeginStage(eStage stage)
         {
+			ResetHuntTransport();
+			SendHuntResultLoop(_token.Token).Forget();
+			if (ResumePendingMainCompletion()) return;
+			ResetStage((long)_currentStage == 0 ? stage : _currentStage);
+            ReviveAllPlayers();
+            if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
+            {
+                _mainStageSnapshot = new MainStageSnapshot { StageId = stage, LoopMode = _isLoopMode, BossAutoChallenge = _bossAutoChallenge };
+                _currentState = eStageRunState.Entering;
+                ExitServerDungeon(() =>
+                {
+                    if (!TransitionStage(stage)) EndStageLoading();
+                });
+            }
+            else TransitionStage(stage);
+        }
+
+        private void ResetHuntTransport()
+        {
+	        EndStageLoading();
 	        _token?.Cancel();
 	        _token?.Dispose();
 			_token = new CancellationTokenSource();
-			// 새 입장: 이전 세션의 전송 상태를 버리고, 메인 스테이지 처치를 3초마다 서버(OnHuntReward)에 보고한다.
-			// 웨이브 클리어는 같은 대기열에서 OnStageClear로 저장한다.
+			// 새 로그인에서는 메모리 전송 상태만 비우고 영속 완료 ID와 경제 입력은 복구한다.
 			_huntInFlight = false;
 			_huntSyncFailed = false;
 			_mainStageRequestPending = false;
@@ -432,21 +469,14 @@ namespace Scripts.Core.Manager
             _nextHuntSendAt = 0f;
             _mainRunForSession = null;
             _recoveringMainCompletion = false;
+            _onMainCompletionRecovered = null;
+            _economyCompletionPending = false;
+            _retryEconomyCompletion = null;
+            _economyHuntFlushPending = false;
             _mainTailWaiting = false;
 			_huntOutbox.Clear();
 			_huntBuffer.Clear();
 			_saturatedTypes.Clear();
-			SendHuntResultLoop(_token.Token).Forget();
-			if (ResumePendingMainCompletion()) return;
-			ResetStage((long)_currentStage == 0 ? stage : _currentStage);
-            ReviveAllPlayers();
-            if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
-            {
-                _mainStageSnapshot = new MainStageSnapshot { StageId = stage, LoopMode = _isLoopMode, BossAutoChallenge = _bossAutoChallenge };
-                _currentState = eStageRunState.Entering;
-                ExitServerDungeon(() => TransitionStage(stage));
-            }
-            else TransitionStage(stage);
         }		
 		
 		/// <summary>
@@ -454,21 +484,26 @@ namespace Scripts.Core.Manager
 		/// </summary>
         private void StartStage(StageDefinition definition)
         {
-            PrepareStageBackground(definition).Forget(error => HandleStageLoadFailure(error, CameraFade.Instance));
+            var loading = _stageLoading;
+            var token = _token;
+            PrepareStageBackground(definition, loading, token).Forget(error => HandleStageLoadFailure(error, CameraFade.Instance, loading, token));
         }
 
-        private async UniTask PrepareStageBackground(StageDefinition definition)
+        private async UniTask PrepareStageBackground(StageDefinition definition, GameplayLoading.Scope loading, CancellationTokenSource token)
         {
+            if (!OwnsStageLoading(loading, token)) return;
             var background = FindFirstObjectByType<StageBackgroundController>();
             if (background == null) throw new InvalidOperationException("StageBackgroundController is missing from the combat scene.");
             if (!await background.ApplyAsync(definition, _stageDatabaseSO)) return;
-            if (this == null || _currentStage != definition.Id) return;
+            if (!OwnsStageLoading(loading, token) || _currentStage != definition.Id) return;
             StartPreparedStage(definition);
             CameraFade.Instance?.FadeIn(.3f);
         }
 
         private void StartPreparedStage(StageDefinition definition)
         {
+            var loading = _stageLoading;
+            var token = _token;
 			if (!BindMainWaveRun(definition)) return;
 			_bossTimerActive = false;
 			_defeatPopupActive = false;
@@ -487,6 +522,7 @@ namespace Scripts.Core.Manager
 			StageSession session = BuildSession(definition);
 			// 기본 Task는 즉시 완료되므로 기존처럼 StartStage 호출 안에서 스폰과 전투 시작까지 진행한다.
 			session.Tick(0f, 0f);
+            if (OwnsStageLoading(loading, token)) EndStageLoading();
         }
 
 		#endregion
@@ -496,8 +532,10 @@ namespace Scripts.Core.Manager
 		{
 			EnqueueStageClear(session.Definition, showResult);
 		}
-        private void HandleStageLoadFailure(Exception error, CameraFade fade)
+        private void HandleStageLoadFailure(Exception error, CameraFade fade, GameplayLoading.Scope loading, CancellationTokenSource token)
         {
+            if (!OwnsStageLoading(loading, token)) return;
+            EndStageLoading();
             _currentState=eStageRunState.None;_bossTimerActive=false;
             Debug.LogError("Stage resource load failed: " + error.Message);
             fade?.FadeIn(.2f);
@@ -513,6 +551,7 @@ namespace Scripts.Core.Manager
 				Debug.LogError($"StageDefinition을 찾을 수 없습니다. Stage: {target}");
 				return false;
 			}
+            BeginStageLoading("stage-resources", presentAfter);
 			_currentState = eStageRunState.Transitioning;
             bool automaticMainClear = IsAutomaticMainClearTransition(_currentSession?.Definition, definition, presentAfter);
             float hold = presentAfter - Time.realtimeSinceStartup;
@@ -559,20 +598,25 @@ namespace Scripts.Core.Manager
 			EndSession();
 			SetCurrentStage(definition.Id);
 			CameraFade fade = CameraFade.Instance;
+            var loading = _stageLoading;
+            var token = _token;
 
 			if (requiresLoad)
 			{
 				if (fade != null)
 				{
+                    loading?.Pause();
 					fade.FadeOut(fadeOutSeconds, () =>
 					{
+                        if (!OwnsStageLoading(loading, token)) return;
+                        loading?.Resume();
 						LoadManager.Instance.LoadStage(
 							previous,
 							target,
 							_ =>
 							{
-								StartStage(definition);
-							}).Forget(error => HandleStageLoadFailure(error, fade));
+								if (OwnsStageLoading(loading, token)) StartStage(definition);
+							}).Forget(error => HandleStageLoadFailure(error, fade, loading, token));
 					});
 				}
 				else
@@ -580,14 +624,21 @@ namespace Scripts.Core.Manager
 					LoadManager.Instance.LoadStage(
 						previous,
 						target,
-						_ => StartStage(definition)).Forget(error => HandleStageLoadFailure(error, fade));
+						_ => { if (OwnsStageLoading(loading, token)) StartStage(definition); })
+                        .Forget(error => HandleStageLoadFailure(error, fade, loading, token));
 				}
 
 				return;
 			}
 			if (fade != null)
 			{
-				fade.FadeOut(fadeOutSeconds, () => StartStage(definition));
+                loading?.Pause();
+				fade.FadeOut(fadeOutSeconds, () =>
+                {
+                    if (!OwnsStageLoading(loading, token)) return;
+                    loading?.Resume();
+                    StartStage(definition);
+                });
 			}
 			else
 			{
@@ -661,6 +712,7 @@ namespace Scripts.Core.Manager
 
 		private void EnterResultPending()
 		{
+            EndStageLoading();
 			_currentState = eStageRunState.ResultPending;
 			_resultPopupTimer = DungeonReturnDuration;
 			Time.timeScale = 0f;
@@ -704,7 +756,10 @@ var definition = _currentSession?.Definition;
             if (definition.Type != eStageType.Main)
             {
                 if (_dungeonRequestPending) return;
-                if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon)) ExitServerDungeon(() => BeginServerDungeon(definition.Id));
+                if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon)) ExitServerDungeon(() =>
+                {
+                    if (!BeginServerDungeon(definition.Id)) EndStageLoading();
+                });
                 else BeginServerDungeon(definition.Id);
                 return;
             }
@@ -877,6 +932,7 @@ var definition = _currentSession?.Definition;
 			if (session != _currentSession)
 				return;
 
+            EndStageLoading();
 			Debug.LogError(
 				$"[StageManager] Stage action sequence failed. " +
 				$"Stage: {session.Definition.Id}\n{exception}");
@@ -939,7 +995,7 @@ var definition = _currentSession?.Definition;
 		/// <summary>현재 전투의 처치 수를 서버 전송 버퍼에 누적한다.</summary>
 		private void CountKill(StageDefinition definition, Monster monster)
 		{
-			if (definition == null) return;
+			if (definition == null || EconomyBatchProgression.Available) return;
 			if (definition.Type == eStageType.Main && _mainRunForSession != null) return;
 			long stageId = (long)definition.Id;
 			if (!_huntBuffer.TryGetValue(stageId, out var kills))
@@ -1036,10 +1092,12 @@ var definition = _currentSession?.Definition;
 				return;
 			}
 			long stageId = (long)definition.Id;
+            float presentAfter = Time.realtimeSinceStartup + MainWaveClearHoldSeconds;
+            BeginStageLoading("main-complete", presentAfter);
 			MainStageRule.GetNextWave(definition.Id, out eStage next);
 			FlushHuntBuffer(stageId);
 			_huntOutbox.Enqueue(new HuntOutboxItem { IsClear = true, StageId = stageId, ShowResult = showResult,
-                PresentNextAfter = Time.realtimeSinceStartup + MainWaveClearHoldSeconds,
+                PresentNextAfter = presentAfter,
                 NextAction = ShouldRestart(next) ? Protocol.Message.Data.eStageClearAction.Repeat : Protocol.Message.Data.eStageClearAction.Advance });
 			TrySendNextHunt();
 		}
@@ -1047,6 +1105,7 @@ var definition = _currentSession?.Definition;
 		/// <summary>스테이지 버퍼를 서버 상한(149마리·10종류)에 맞춘 배치로 나눠 대기열에 넣는다.</summary>
 		private void FlushHuntBuffer(long stageId)
 		{
+			if (EconomyBatchProgression.Available) return;
 			if (!_huntBuffer.TryGetValue(stageId, out var kills)) return;
 			_huntBuffer.Remove(stageId);
 			var loots = new List<HuntResult>();
@@ -1076,8 +1135,8 @@ var definition = _currentSession?.Definition;
 		}
 
 		/// <summary>오프라인 보상 정산 동안 사냥 배치 전송을 보류한다. 처치는 버퍼에 계속 쌓이고 해제 뒤 보낸다.</summary>
-		public void HoldHunts() { _huntsHeld = true; }
-		public void ReleaseHunts() { if (!_huntsHeld) return; _huntsHeld = false; TrySendNextHunt(); }
+		public void HoldHunts() { _huntsHeld = true; EconomyBatchProgression.SetHuntsHeld(true); }
+		public void ReleaseHunts() { if (!_huntsHeld) return; _huntsHeld = false; EconomyBatchProgression.SetHuntsHeld(false); TrySendNextHunt(); }
 
 		/// <summary>대기열 머리 항목을 보낸다. 사냥 배치는 직전 수락으로부터 HuntMinIntervalSec 뒤에만 보낸다.</summary>
 		private void TrySendNextHunt()
@@ -1088,7 +1147,7 @@ var definition = _currentSession?.Definition;
 			// 서버가 이미 정산한 종류는 빼고, 남는 처치가 없는 배치는 보내지 않는다.
 			while (_huntOutbox.Count > 0 && !_huntOutbox.Peek().IsClear && _huntOutbox.Peek().MainRunId == null && PruneSaturated(_huntOutbox.Peek())) _huntOutbox.Dequeue();
 			if (_huntOutbox.Count == 0 && _onHuntsSettled != null) FlushMainWaveHunts(true);
-			if (_huntOutbox.Count == 0) { FinishHuntSettlement(true); return; }
+			if (_huntOutbox.Count == 0) { if (!_economyHuntFlushPending) FinishHuntSettlement(true); return; }
 			var network = NetworkManager.Instance;
 			if (network == null || !network.IsGameDataReady) return;
 			var item = _huntOutbox.Peek();
@@ -1143,6 +1202,7 @@ var definition = _currentSession?.Definition;
 				OnMainWaveError(item, NetworkManager.CreateError("InvalidResponse", "부분 정산의 메인 회차를 확인하지 못했습니다."));
 				return;
 			}
+			var loot = KingdomIdle.Rewards.LootNotifications.Capture(result.Equipment != null, false);
 			_huntInFlight = false;
 			_lastHuntAcceptedAt = Time.realtimeSinceStartup;
 			Dequeue(item);
@@ -1162,21 +1222,14 @@ var definition = _currentSession?.Definition;
 			Debug.Log($"[Hunt] stage=0x{item.StageId:X} loots={DescribeLoots(item.Loots)} -> level={result.Level} exp={result.Exp} kills={result.KillScore} gold={result.Gold} drops={result.Drops?.Count ?? 0} inventory={UserManager.DescribeInventory(result.Equipment)} saved={saved}");
             if (!saved)
             {
+                EndStageLoading();
                 _huntSyncFailed = true;
                 FinishHuntSettlement(false);
                 Time.timeScale = 0;
                 Debug.LogError("[Hunt] 서버 결과 저장 실패: " + LocalProgression.LastError);
             }
 			if (saved && result.Equipment != null) EquipmentManager.Instance?.RestoreEquipment();
-			if (saved && result.Drops != null)
-			{
-				// 서버가 굴린 전장 드롭을 HUD에 알린다(예전 로컬 드롭 연출과 같은 경로).
-				foreach (var drop in result.Drops)
-				{
-					if (drop != null && drop.Kind == RewardKind.Equipment && drop.ItemCode.HasValue)
-						KingdomIdle.UGUI.UIManager.Instance?.NotifyFieldEquipment((int)drop.ItemCode.Value.GetItemCode());
-				}
-			}
+			if (saved) KingdomIdle.Rewards.LootNotifications.PublishHunt(loot, result.Drops);
 			TrySendNextHunt();
 		}
 
@@ -1195,6 +1248,7 @@ var definition = _currentSession?.Definition;
 				return;
 			}
 			StageDefinition definition = _currentSession.Definition;
+			var loot = KingdomIdle.Rewards.LootNotifications.Capture();
 			Dequeue(item);
 			_saturatedTypes.Remove(item.StageId);
 			bool saved = BattleEconomy.Clear(_currentSession) && LocalProgression.Execute("server-stage-clear", s =>
@@ -1209,12 +1263,14 @@ var definition = _currentSession?.Definition;
 			Debug.Log($"[StageClear] stage=0x{item.StageId:X} first={result.IsFirstClear} rewards={result.GrantedRewards?.Count ?? 0} next=0x{next:X} client=0x{(long)_currentStage:X} inventory={UserManager.DescribeInventory(result.Equipment)} skills={result.MageTowerState?.Skills?.Count ?? -1} saved={saved}");
             if (!saved)
             {
+                EndStageLoading();
                 _huntSyncFailed = true;
                 FinishHuntSettlement(false);
                 Time.timeScale = 0;
                 Debug.LogError("[StageClear] 서버 결과 저장 실패: " + LocalProgression.LastError);
             }
 			if (saved) QuestManager.Instance?.RequestRefresh("clear");
+			if (saved) KingdomIdle.Rewards.LootNotifications.PublishBattle(loot, result.GrantedRewards);
 			if (saved)
 			{
 				if (result.Equipment != null) EquipmentManager.Instance?.RestoreEquipment();
@@ -1230,6 +1286,7 @@ var definition = _currentSession?.Definition;
 				if (item.ShowResult) EnterResultPending();
 				else if (!TransitionStage((eStage)next, item.PresentNextAfter))
 				{
+                    EndStageLoading();
 					_huntSyncFailed = true;
 					FinishHuntSettlement(false);
 					Time.timeScale = 0;
@@ -1278,6 +1335,7 @@ var definition = _currentSession?.Definition;
 				return;
 			}
             _huntSyncFailed = true;
+            EndStageLoading();
             FinishHuntSettlement(false);
             Time.timeScale = 0;
             KingdomIdle.UGUI.UIManager.Instance?.ShowToast("전투 보상 정산을 확인하지 못했습니다. 재접속해 주세요.");

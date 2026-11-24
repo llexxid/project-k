@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using KingdomIdle.UI;
 using KingdomIdle.Mailbox;
+using KingdomIdle.Balance;
 using Scripts.Core;
 
 namespace KingdomIdle.UGUI
@@ -20,6 +21,7 @@ namespace KingdomIdle.UGUI
 
         private MainScreenView _view;
         private UIManager _host;
+        private LootFeedView _lootFeed;
 
         // 재화
         private object _wallet;
@@ -28,6 +30,9 @@ namespace KingdomIdle.UGUI
         private bool _currencyOpen;
         private Coroutine _currencyCo;
         private Vector2 _currencyBasePos;
+        private readonly Dictionary<eCurrency, CurrencyLineItemView> _currencyLines = new();
+        private CurrencyLineItemView _currencyTitle;
+        private static readonly eCurrency[] CurrencyTypes = (eCurrency[])Enum.GetValues(typeof(eCurrency));
 
         // 햄버거
         private bool _hamburgerOpen;
@@ -63,8 +68,27 @@ namespace KingdomIdle.UGUI
             try { WaveUIController.Init(_view.waveHud); }
             catch (Exception ex) { Debug.LogError($"MainScreen.WaveUIController.Init failed: {ex}"); }
 
+            if (host.Catalog != null && host.Catalog.lootFeed != null)
+            {
+                GameObject feed = null;
+                try
+                {
+                    feed = UnityEngine.Object.Instantiate(host.Catalog.lootFeed, view.transform, false);
+                    _lootFeed = feed.GetComponent<LootFeedView>();
+                    if (_lootFeed == null) throw new InvalidOperationException("LootFeedView is missing from the feed prefab.");
+                    _lootFeed.Bind(view, host, host.Catalog);
+                }
+                catch (Exception ex)
+                {
+                    if (_lootFeed != null) _lootFeed.Unbind();
+                    _lootFeed = null;
+                    if (feed != null) UnityEngine.Object.Destroy(feed);
+                    Debug.LogError($"MainScreen.LootFeed failed: {ex}");
+                }
+            }
+
             _host.FrameTick += OnFrameTick;
-            NumberNotationBinding.Bind(view, RefreshTopCurrencyLabels);
+            NumberNotationBinding.Bind(view, RefreshProjectedCurrency);
             _host.PanelStackChanged += RefreshTabButtonSelection;
             RefreshTabButtonSelection();
 
@@ -82,6 +106,12 @@ namespace KingdomIdle.UGUI
         /// <summary>화면 교체 전 이벤트와 코루틴, 이 화면이 등록한 안내 대상만 정리한다. 이후 화면의 등록은 건드리지 않는다.</summary>
         public void Dispose()
         {
+            if (_lootFeed != null)
+            {
+                _lootFeed.Unbind();
+                UnityEngine.Object.Destroy(_lootFeed.gameObject);
+                _lootFeed = null;
+            }
             if (_host != null)
             {
                 _host.GuideTargets.Unregister(_view);
@@ -111,6 +141,8 @@ namespace KingdomIdle.UGUI
             _view = null;
             _host = null;
             _wallet = null;
+            _currencyLines.Clear();
+            _currencyTitle = null;
             _tabs.Clear();
         }
 
@@ -148,6 +180,7 @@ namespace KingdomIdle.UGUI
         {
             if (_view == null) return;
 
+            StageSelectPopupController.RefreshAvailability();
             _currencyPollTimer += Time.unscaledDeltaTime;
             if (_currencyPollTimer >= CurrencyPollInterval)
             {
@@ -159,7 +192,7 @@ namespace KingdomIdle.UGUI
                 if (_profilePopup != null && _profilePopup.activeSelf) PopulateProfilePopup();
 
                 if (_currencyOpen)
-                    RebuildCurrencyPopupContents();
+                    RefreshCurrencyPopupContents();
             }
         }
 
@@ -312,7 +345,7 @@ namespace KingdomIdle.UGUI
             PositionDropdownUnder(_view.popupCurrenciesRect, target != null ? target.transform as RectTransform : null);
             if (_view.popupCurrenciesRect != null) _currencyBasePos = _view.popupCurrenciesRect.anchoredPosition;
 
-            RebuildCurrencyPopupContents();
+            RefreshCurrencyPopupContents();
             if (!_currencyOpen) OpenCurrencyPopup();
             else ApplyDropdownVisual(_view.popupCurrenciesRect, _view.popupCurrenciesGroup, _currencyBasePos, 0f, 1f); // 열린 채 그룹 전환 시 새 위치로 스냅
         }
@@ -353,18 +386,28 @@ namespace KingdomIdle.UGUI
                         RefreshTopCurrencyLabels();
 
                     if (_currencyOpen)
-                        RebuildCurrencyPopupContents();
+                        RefreshCurrencyPopupContents();
                 }
                 catch (Exception ex) { Debug.LogError($"EconomyChangeHandler failed: {ex}"); }
             };
             EconomyBridge.OnAmountChanged += _economyChangeHandler;
+            EconomyBatchProgression.Changed += RefreshProjectedCurrency;
+            LocalProgression.AccountChanged += RefreshProjectedCurrency;
         }
 
         private void UnhookEconomyChangeHandler()
         {
             if (_economyChangeHandler == null) return;
             EconomyBridge.OnAmountChanged -= _economyChangeHandler;
+            EconomyBatchProgression.Changed -= RefreshProjectedCurrency;
+            LocalProgression.AccountChanged -= RefreshProjectedCurrency;
             _economyChangeHandler = null;
+        }
+
+        private void RefreshProjectedCurrency()
+        {
+            RefreshTopCurrencyLabels();
+            if (_currencyOpen) RefreshCurrencyPopupContents();
         }
 
         private long _prevGold = -1, _prevAncient = -1;
@@ -378,9 +421,10 @@ namespace KingdomIdle.UGUI
             long gold = GetCurrencyAmount(eCurrency.Gold);
             long ancient = GetCurrencyAmount(eCurrency.AncientCoin);
 
-            if (_view.lblGold != null && (_prevGold != gold || _numberRevision != NumberNotation.Revision))
+            string goldText = FormatChipAmount(gold);
+            if (_view.lblGold != null && _view.lblGold.text != goldText)
             {
-                _view.lblGold.text = FormatChipAmount(gold);
+                _view.lblGold.text = goldText;
                 if (_prevGold >= 0 && gold != _prevGold && _view.btnCurrency != null)
                     UITween.Punch(_view.btnCurrency.transform as RectTransform);
             }
@@ -397,34 +441,45 @@ namespace KingdomIdle.UGUI
 
         private long GetCurrencyAmount(eCurrency c)
         {
+            if (EconomyBatchProgression.Available && (c == eCurrency.Gold || c == eCurrency.Ruby || c == eCurrency.ArcaneKnowledge))
+            {
+                var projection = EconomyBatchProgression.GetProjection();
+                if (projection.Valid) return c switch
+                {
+                    eCurrency.Gold => projection.Gold,
+                    eCurrency.Ruby => projection.Ruby,
+                    _ => projection.ArcaneKnowledge
+                };
+            }
             if (_wallet == null) return 0;
             return WalletLocator.TryGetAmount(_wallet, c, out long amount) ? amount : 0;
         }
 
-        private string GetCurrencyText(eCurrency currency)
-        {
-            if (_wallet == null) return "0";
-            if (WalletLocator.TryGetAmount(_wallet, currency, out long amount))
-                return NumberNotation.Exact(amount);
-            return "0";
-        }
+        private string GetCurrencyText(eCurrency currency) => NumberNotation.Exact(GetCurrencyAmount(currency));
 
-        private void RebuildCurrencyPopupContents()
+        private void RefreshCurrencyPopupContents()
         {
             var content = _view != null ? _view.popupCurrenciesContent : null;
             if (content == null) return;
 
-            for (int i = content.childCount - 1; i >= 0; i--)
-                UnityEngine.Object.Destroy(content.GetChild(i).gameObject);
+            string heading = _currencyPremiumGroup ? "고대주화" : "보유 재화";
+            if (_currencyTitle == null) _currencyTitle = AddCurrencyLine(content, null, heading, null, isTitle: true);
+            else if (_currencyTitle.label != null && _currencyTitle.label.text != heading) _currencyTitle.label.text = heading;
 
-            AddCurrencyLine(content, null, _currencyPremiumGroup ? "고대주화" : "보유 재화", null, isTitle: true);
-
-            // 탭한 칩의 재화 그룹만 표시 (골드칩=무료/소프트, 고대주화칩=유료/프리미엄)
-            var values = (eCurrency[])Enum.GetValues(typeof(eCurrency));
-            foreach (var c in values)
+            foreach (var c in CurrencyTypes)
             {
-                if (!IsGroupCurrency(c, _currencyPremiumGroup)) continue;
-                AddCurrencyLine(content, RewardPresentation.Icon(c), RewardPresentation.Name(c), GetCurrencyText(c), isTitle: false);
+                bool visible = IsGroupCurrency(c, _currencyPremiumGroup);
+                _currencyLines.TryGetValue(c, out var line);
+                if (line == null && visible)
+                {
+                    line = AddCurrencyLine(content, RewardPresentation.Icon(c), RewardPresentation.Name(c), GetCurrencyText(c), isTitle: false);
+                    if (line != null) _currencyLines[c] = line;
+                }
+                if (line == null) continue;
+                if (line.gameObject.activeSelf != visible) line.gameObject.SetActive(visible);
+                if (!visible || line.valueLabel == null) continue;
+                string value = GetCurrencyText(c);
+                if (line.valueLabel.text != value) line.valueLabel.text = value;
             }
         }
 
@@ -436,14 +491,16 @@ namespace KingdomIdle.UGUI
             return c == eCurrency.Gold || c == eCurrency.ArcaneKnowledge || c == eCurrency.ClassFragment || c == eCurrency.Ruby || c == eCurrency.EquipmentStone;
         }
 
-        private void AddCurrencyLine(RectTransform parent, Sprite icon, string name, string value, bool isTitle)
+        private CurrencyLineItemView AddCurrencyLine(RectTransform parent, Sprite icon, string name, string value, bool isTitle)
         {
             var prefab = _host != null && _host.Catalog != null ? _host.Catalog.itemCurrencyLine : null;
-            if (prefab == null) return;
+            if (prefab == null) return null;
 
             var go = UnityEngine.Object.Instantiate(prefab, parent, false);
             var line = go.GetComponent<CurrencyLineItemView>();
             if (line != null) line.Set(icon, name, value, isTitle);
+            else UnityEngine.Object.Destroy(go);
+            return line;
         }
 
         /// <summary>UI 상 표시할 재화 필터. Gold / AncientCoin / ArcaneKnowledge 만 노출.</summary>

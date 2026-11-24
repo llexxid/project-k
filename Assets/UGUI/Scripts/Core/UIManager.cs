@@ -6,6 +6,8 @@ using UnityEngine.UI;
 using KingdomIdle.UI;
 using Scripts.Core;
 using Scripts.Core.Manager;
+using Scripts.Core.Utils;
+using KingdomIdle.Rewards;
 
 namespace KingdomIdle.UGUI
 {
@@ -29,7 +31,7 @@ namespace KingdomIdle.UGUI
         [Header("Behaviour")]
         [SerializeField] private bool dontDestroyOnLoad = true;
         [Tooltip("끄면 육성·왕국군·던전은 프리팹에 저장된 기존 크기를 사용합니다. 뽑기·상점은 확장 크기를 유지합니다.")]
-        [SerializeField] private bool expandLegacyTabPanels = false;
+        [SerializeField] private bool expandLegacyTabPanels = true;
 
         public UIViewCatalog Catalog => catalog;
         public RectTransform LayerScreens => layerScreens;
@@ -76,12 +78,12 @@ namespace KingdomIdle.UGUI
             _panelStack.Count > 0 && !_panelStack.Peek().IsTab;
         internal bool HasExpandedPanel => _panelStack.Count > 0 && IsExpandedPanel(_panelStack.Peek().Id);
         internal bool IsTopPanel(BottomSheetView view) => _panelStack.Count > 0 && _panelStack.Peek().View == view;
-        internal bool IsExpandedPanel(UIPanelId id) => id == UIPanelId.Gacha || id == UIPanelId.Store ||
+        internal bool IsExpandedPanel(UIPanelId id) => id == UIPanelId.Gacha || id == UIPanelId.Store || id == UIPanelId.Inventory ||
             (expandLegacyTabPanels && (id == UIPanelId.Development || id == UIPanelId.KingdomArmy || id == UIPanelId.Dungeon));
 
         /// <summary>온라인 전투 시간에서 제외할 메뉴·설정·로딩 상태를 한 곳에서 제공한다.</summary>
         public bool BlocksQuestBattleTime => HasBlockingPanel || HasActiveTabPanel || ModalBackHandler.HasOpenModal ||
-            (_settings != null && _settings.IsOpen) || (_loading != null && _loading.gameObject.activeInHierarchy);
+            (_settings != null && _settings.IsOpen) || IsLoadingVisible;
 
         /// <summary>패널 스택이 변할 때마다 발생 — 탭 선택 시각화, 파티 HUD 위치 갱신용.</summary>
         public event Action PanelStackChanged;
@@ -97,7 +99,7 @@ namespace KingdomIdle.UGUI
             // 시트가 화면 밖에서 올라오는 동안 실제 버튼이 마스크 밖에 있을 수 있다. 전투 시간은 유지하고 표시만 기다린다.
             if (Time.unscaledTime < _guidePanelReadyAt) return false;
             if (_activeScreenId != UIScreenId.Main || _activeScreenGo == null || HasBlockingPanel ||
-                (_loading != null && _loading.gameObject.activeInHierarchy) || (_settings != null && _settings.IsOpen) ||
+                IsLoadingVisible || GameplayInputBlocked || (_settings != null && _settings.IsOpen) ||
                 (_mainController != null && _mainController.HasOpenDropdown)) return false;
             var context = Direction.GameDirectInteraction.Clicked ? step.Destination : step.Context;
             var panel = GuidePanel(context);
@@ -185,7 +187,7 @@ namespace KingdomIdle.UGUI
         }
 
         internal bool CanShowTitlePatch => _activeScreenId == UIScreenId.Title && _activeScreenGo != null &&
-            !ModalBackHandler.HasOpenModal && (_loading == null || !_loading.gameObject.activeInHierarchy) &&
+            !ModalBackHandler.HasOpenModal && !IsLoadingVisible &&
             (_settings == null || !_settings.IsOpen);
 
         /// <summary>안내를 덮을 메뉴·로딩·실제 팝업을 검사한다. 안내 View 자체는 팝업 계층 밖에 있어 자기 차단이 없다.</summary>
@@ -195,7 +197,7 @@ namespace KingdomIdle.UGUI
             {
                 if (_activeScreenId != UIScreenId.Main || _activeScreenGo == null ||
                     HasBlockingPanel || HasActiveTabPanel || ModalBackHandler.HasOpenModal ||
-                    (_loading != null && _loading.gameObject.activeInHierarchy) ||
+                    IsLoadingVisible || GameplayInputBlocked ||
                     (_settings != null && _settings.IsOpen) || (_mainController != null && _mainController.HasOpenDropdown)) return false;
                 if (layerPopups != null)
                     for (int i = 0; i < layerPopups.childCount; i++)
@@ -213,16 +215,137 @@ namespace KingdomIdle.UGUI
 
         // ── 오버레이 ──
         private LoadingOverlayView _loading;
+        private GameplayLoadingOverlayView _operationLoading;
+        public bool IsLoadingVisible => (_loading != null && _loading.gameObject.activeInHierarchy) ||
+            (_operationLoading != null && _operationLoading.IsShowingIndicator);
         private bool _sceneLoading, _offlineRewardLoading;
         private string _sceneLoadingText;
         private ToastView _toast;
         private Coroutine _toastCo;
-        private int _fieldLootCount;
-        private string _fieldLootName;
-        private float _nextFieldLootNotice;
-        private bool _fieldLootToast;
         private SettingsModalController _settings;
         private StageManager _boundStageManager;
+        private readonly Dictionary<GameplayLoading.Scope, Func<bool>> _rewardRequests = new();
+        private readonly Queue<(GameplayLoading.Scope scope, Func<bool> pending, Func<Action, GameObject> show)> _rewardResults = new();
+        private readonly Dictionary<CanvasGroup, bool> _blockedGroups = new();
+        private GameplayLoading.Scope _resultScope;
+        private GameObject _rewardResult;
+        private bool _refreshingLoading;
+        public bool GameplayInputBlocked => GameplayLoading.IsInputBlocked;
+        internal bool AllowsRewardInput(GameObject owner) => !GameplayInputBlocked ||
+            owner == _rewardResult && _rewardRequests.Count == 0;
+
+        internal GameplayLoading.Scope BeginRewardRequest(string operation, Func<bool> pending)
+        {
+            var scope = GameplayLoading.Begin(operation, blockInput: true);
+            _rewardRequests.Add(scope, pending);
+            _activeScreenGo?.GetComponentInChildren<MageManualCastHud>(true)?.CancelAim();
+            RefreshLoading();
+            return scope;
+        }
+
+        internal void CompleteRewardRequest(GameplayLoading.Scope scope, Func<Action, GameObject> show)
+        {
+            if (scope == null) return;
+            if (!_rewardRequests.Remove(scope, out var pending)) return;
+            if (!scope.IsCurrent) { scope.Dispose(); RefreshLoading(); return; }
+            scope.Pause();
+            _rewardResults.Enqueue((scope, pending, show));
+            RefreshLoading();
+        }
+
+        internal void CompleteRewardRequest(GameplayLoading.Scope scope, IReadOnlyList<RewardGrant> rewards)
+            => CompleteRewardRequest(scope, rewards != null && rewards.Count > 0
+                ? closed => RewardPopupView.ShowClaimedRewards(layerOverlays, rewards, closed)?.gameObject : null);
+
+        private void TickRewardRequests()
+        {
+            if (_rewardRequests.Count == 0) return;
+            foreach (var pair in new List<KeyValuePair<GameplayLoading.Scope, Func<bool>>>(_rewardRequests))
+            {
+                bool pending = false;
+                try { pending = pair.Key.IsCurrent && pair.Value != null && pair.Value(); }
+                catch (Exception error) { Debug.LogException(error); }
+                if (pending) continue;
+                // A callback exception or destroyed request owner must not leave the UI locked.
+                pair.Key.Dispose();
+                _rewardRequests.Remove(pair.Key);
+            }
+        }
+
+        private void RefreshRewardResults()
+        {
+            if (_resultScope != null && (!_resultScope.IsCurrent || _rewardResult == null || !_rewardResult.activeInHierarchy))
+                CloseRewardResult(_resultScope);
+            while (_resultScope == null && _rewardResults.Count > 0)
+            {
+                var head = _rewardResults.Peek();
+                if (head.scope.IsCurrent)
+                {
+                    try { if (head.pending?.Invoke() == true) break; }
+                    catch (Exception error) { Debug.LogException(error); }
+                }
+                var next = _rewardResults.Dequeue();
+                if (!next.scope.IsCurrent || next.show == null) { next.scope.Dispose(); continue; }
+                _resultScope = next.scope;
+                try { _rewardResult = next.show(() => CloseRewardResult(next.scope)); }
+                catch (Exception error) { Debug.LogException(error); }
+                if (_rewardResult == null) { _resultScope = null; next.scope.Dispose(); }
+            }
+        }
+
+        private void CloseRewardResult(GameplayLoading.Scope scope)
+        {
+            if (!ReferenceEquals(_resultScope, scope)) return;
+            var result = _rewardResult;
+            _rewardResult = null; _resultScope = null;
+            scope.Dispose();
+            if (result != null)
+            {
+                try { ModalBackHandler.TryClose(result); }
+                catch (Exception error) { Debug.LogException(error); }
+                if (result != null) { result.SetActive(false); Destroy(result); }
+            }
+            RefreshLoading();
+        }
+
+        private void RefreshInputBlock(bool blocked)
+        {
+            void Block(Transform target)
+            {
+                if (target == null) return;
+                var group = target.GetComponent<CanvasGroup>();
+                if (group == null) group = target.gameObject.AddComponent<CanvasGroup>();
+                if (!_blockedGroups.ContainsKey(group)) _blockedGroups.Add(group, group.interactable);
+                group.interactable = false;
+            }
+            if (blocked)
+            {
+                Block(layerScreens); Block(layerPanels); Block(layerPopups);
+                bool allowResult = _rewardResult != null && _rewardRequests.Count == 0;
+                if (layerOverlays != null)
+                    for (int i = 0; i < layerOverlays.childCount; i++)
+                    {
+                        var child = layerOverlays.GetChild(i);
+                        if (child.gameObject == _rewardResult && allowResult)
+                        {
+                            var group = child.GetComponent<CanvasGroup>();
+                            if (group != null && _blockedGroups.Remove(group, out bool previous)) group.interactable = previous;
+                            continue;
+                        }
+                        if (child.GetComponent<GameplayLoadingOverlayView>() != null) continue;
+                        Block(child);
+                    }
+                var events = UnityEngine.EventSystems.EventSystem.current;
+                var selected = events != null ? events.currentSelectedGameObject : null;
+                if (selected != null && (!allowResult || !selected.transform.IsChildOf(_rewardResult.transform)))
+                    events.SetSelectedGameObject(null);
+            }
+            else
+            {
+                foreach (var pair in _blockedGroups) if (pair.Key != null) pair.Key.interactable = pair.Value;
+                _blockedGroups.Clear();
+            }
+        }
 
         // ── PlayerPrefs 키 (기존 값과 호환 유지 — 변경 금지) ──
         internal const string PrefKeyVolume = "settings_masterVolume";
@@ -249,7 +372,6 @@ namespace KingdomIdle.UGUI
             if (_uiAudioSource == null) _uiAudioSource = gameObject.AddComponent<AudioSource>();
             _uiAudioSource.playOnAwake = false;
             GameAudioSettings.Changed += ApplyEffectsVolume;
-            GamePresentationSettings.Changed += ApplyLootSettings;
 
             if (catalog == null)
                 Debug.LogError("[UIManager] UIViewCatalog가 비었습니다. 생성기(KingdomIdle/UGUI/Generate All)를 실행하세요.");
@@ -295,24 +417,28 @@ namespace KingdomIdle.UGUI
         private void Update()
         {
             EnsureStageManagerBinding();
+            TickRewardRequests();
+            RefreshLoading();
 
             if (Input.GetKeyDown(KeyCode.Escape))
                 RequestBack();
 
             FrameTick?.Invoke();
             NoticePopupController.Tick(this);
-            if (_fieldLootCount > 0 && !GamePresentationSettings.HideItemNotifications && _toastCo == null &&
-                Time.unscaledTime >= _nextFieldLootNotice && !HasBlockingPanel && !HasActiveTabPanel && (_settings == null || !_settings.IsOpen))
-            {
-                ShowToast(_fieldLootCount == 1 ? $"장비 획득 · {_fieldLootName}" : $"사냥 장비 {_fieldLootCount}개 획득");
-                _fieldLootToast = true; _fieldLootCount = 0; _nextFieldLootNotice = Time.unscaledTime + 6;
-            }
         }
 
         private void OnDestroy()
         {
+            foreach (var scope in _rewardRequests.Keys) scope.Dispose();
+            foreach (var result in _rewardResults) result.scope.Dispose();
+            _resultScope?.Dispose();
+            _rewardRequests.Clear(); _rewardResults.Clear(); _resultScope = null;
+            var resultView = _rewardResult; _rewardResult = null;
+            if (resultView != null)
+                try { ModalBackHandler.TryClose(resultView); }
+                catch (Exception error) { Debug.LogException(error); }
+            RefreshInputBlock(false);
             GameAudioSettings.Changed -= ApplyEffectsVolume;
-            GamePresentationSettings.Changed -= ApplyLootSettings;
             BindStageManager(null);
             DungeonClearPopupController.Hide();
             ReincarnationPopupController.Hide();
@@ -372,7 +498,7 @@ namespace KingdomIdle.UGUI
             if (clearStacks)
                 ClearPanels();
 
-            GachaResultPopupController.Close();
+            if (_resultScope == null || id == UIScreenId.Title) GachaResultPopupController.Close();
             DungeonClearPopupController.Hide();
             ReincarnationPopupController.Hide();
             OfflineRewardPopupController.Hide();
@@ -450,7 +576,11 @@ namespace KingdomIdle.UGUI
 #if LOBBY_DEVICE_QA && DEVELOPMENT_BUILD
             Debug.Log($"[PanelTiming] {id} create {panelTimer.Elapsed.TotalMilliseconds:F2} ms");
 #endif
-            if (go == null) return;
+            if (go == null)
+            {
+                if (_panelStack.Count > 0) ReactivatePanel(_panelStack.Peek());
+                return;
+            }
 
             var entry = new PanelEntry(id, isTabPanel, go, view);
             if (view != null && view.sheet != null)
@@ -652,6 +782,9 @@ namespace KingdomIdle.UGUI
                 var fitter = view.sheet.GetComponent<SheetSizeFitter>();
                 if (fitter == null) fitter = view.sheet.gameObject.AddComponent<SheetSizeFitter>();
                 fitter.heightMode = SheetSizeFitter.HeightMode.BelowPartyHud;
+                fitter.horizontalInset = id == UIPanelId.Inventory ? 24f : 0f;
+                fitter.verticalInset = id == UIPanelId.Inventory ? 24f : 0f;
+                view.centeredModal = id == UIPanelId.Inventory;
                 fitter.SetTopBoundary(HudTop);
             }
             PopulatePanel(id, view, payload);
@@ -752,6 +885,12 @@ namespace KingdomIdle.UGUI
         /// <summary>Android 뒤로가기와 공통 뒤로가기 요청을 처리한다. 보이는 안내는 건너뛰고, 가려진 안내 대신 현재 모달을 먼저 닫는다.</summary>
         public void RequestBack()
         {
+            if (GameplayInputBlocked)
+            {
+                if (_resultScope != null && _rewardRequests.Count == 0) ModalBackHandler.TryClose(_rewardResult);
+                return;
+            }
+            if (IsLoadingVisible) return;
             if (OfflineRewardPopupController.IsOpen) return;
             // 현재 보이는 안내만 건너뛴다. 로딩/팝업이 가린 안내는 기존 모달의 뒤로가기를 가로채지 않는다.
             if (ActiveFeatureGuide != null && ActiveFeatureGuide.HandleBack()) return;
@@ -782,6 +921,8 @@ namespace KingdomIdle.UGUI
                 var topGo = _panelStack.Peek().Go;
                 if (topGo != null)
                 {
+                    if (_panelStack.Peek().Id == UIPanelId.Inventory &&
+                        InventoryPanelController.HandleBack(topGo.GetComponent<InventoryPanelView>())) return;
                     var dungeonModal = topGo.GetComponentInChildren<DungeonDifficultyPopupView>(false);
                     if (dungeonModal != null && dungeonModal.gameObject.activeInHierarchy)
                     {
@@ -808,6 +949,14 @@ namespace KingdomIdle.UGUI
                 var go = Instantiate(catalog.overlayLoading, layerOverlays, false);
                 ForceFullStretch(go);
                 _loading = go.GetComponent<LoadingOverlayView>();
+                go.SetActive(false);
+            }
+
+            if (catalog.overlayGameplayLoading != null)
+            {
+                var go = Instantiate(catalog.overlayGameplayLoading, layerOverlays, false);
+                ForceFullStretch(go);
+                _operationLoading = go.GetComponent<GameplayLoadingOverlayView>();
                 go.SetActive(false);
             }
 
@@ -840,24 +989,49 @@ namespace KingdomIdle.UGUI
 
         private void RefreshLoading()
         {
-            if (_loading == null) return;
-
-            // 씬 전환과 보상 지급이 서로의 로딩 표시를 종료하지 않게 한다.
-            if (_sceneLoading || _offlineRewardLoading)
+            if (_refreshingLoading) return;
+            _refreshingLoading = true;
+            try
             {
-                ActiveFeatureGuide?.Hide();
-                if (_loading.lblLoading != null)
-                    _loading.lblLoading.text = _sceneLoading ? _sceneLoadingText : "보상 지급 중…";
-                if (!_sceneLoading) _loading.SetProgress01(0f);
-                _loading.gameObject.SetActive(true);
-                _loading.transform.SetAsLastSibling();
+                RefreshRewardResults();
+                bool operation = !_sceneLoading && ((_offlineRewardLoading && KingdomIdle.OfflineRewards.OfflineRewardManager.AdBonusBusy) ||
+                    Scripts.Core.Utils.GameplayLoading.IsVisible);
+                bool blocked = GameplayInputBlocked;
+                bool resultReady = _rewardResult != null && _rewardRequests.Count == 0;
+                if (resultReady) operation = false;
+                if ((_sceneLoading || operation) && ActiveFeatureGuide != null && ActiveFeatureGuide.gameObject.activeSelf)
+                    ActiveFeatureGuide.Hide();
+                if (_loading != null)
+                {
+                    if (_sceneLoading && _loading.lblLoading != null && _loading.lblLoading.text != _sceneLoadingText)
+                        _loading.lblLoading.text = _sceneLoadingText;
+                    SetOverlayVisible(_loading.gameObject, _sceneLoading);
+                }
+                if (_operationLoading != null)
+                {
+                    _operationLoading.SetPresentation(operation);
+                    SetOverlayVisible(_operationLoading.gameObject, operation || blocked);
+                    if (!resultReady && (operation || blocked) && _operationLoading.transform.GetSiblingIndex() != layerOverlays.childCount - 1)
+                        _operationLoading.transform.SetAsLastSibling();
+                }
+                if (resultReady)
+                {
+                    if (_rewardResult.transform.GetSiblingIndex() != layerOverlays.childCount - 1) _rewardResult.transform.SetAsLastSibling();
+                    int blockerIndex = _rewardResult.transform.GetSiblingIndex() - 1;
+                    if (_operationLoading != null && _operationLoading.transform.GetSiblingIndex() != blockerIndex)
+                        _operationLoading.transform.SetSiblingIndex(blockerIndex);
+                }
+                RefreshInputBlock(blocked);
             }
-            else
-            {
-                _loading.gameObject.SetActive(false);
-            }
+            finally { _refreshingLoading = false; }
         }
 
+        private static void SetOverlayVisible(GameObject overlay, bool visible)
+        {
+            if (overlay.activeSelf == visible) return;
+            overlay.SetActive(visible);
+            if (visible) overlay.transform.SetAsLastSibling();
+        }
         public void SetLoadingProgress(float normalized01)
         {
             if (_loading == null) return;
@@ -867,7 +1041,6 @@ namespace KingdomIdle.UGUI
         public void ShowToast(string message)
         {
             if (_toast == null) return;
-            _fieldLootToast = false;
 
             if (_toast.label != null) _toast.label.text = message;
             _toast.gameObject.SetActive(true);
@@ -879,18 +1052,8 @@ namespace KingdomIdle.UGUI
 
         internal void NotifyFieldEquipment(int code)
         {
-            if (GamePresentationSettings.HideItemNotifications) return;
-            _fieldLootCount++;
-            _fieldLootName = EquipmentManager.Instance?.GetData(code)?.DisplayName ?? "장비";
-        }
-        private void ApplyLootSettings()
-        {
-            if (!GamePresentationSettings.HideItemNotifications) return;
-            _fieldLootCount = 0;
-            if (!_fieldLootToast) return;
-            if (_toastCo != null) StopCoroutine(_toastCo);
-            if (_toast != null) _toast.gameObject.SetActive(false);
-            _toastCo = null; _fieldLootToast = false;
+            // 레거시 진단 호출과의 호환만 보존한다. 실제 확정 지급 경로가 LootNotifications에 발행한다.
+            // 여기서 재발행하면 같은 획득이 두 번 표시될 수 있다.
         }
 
         private IEnumerator HideToastAfter(float seconds)

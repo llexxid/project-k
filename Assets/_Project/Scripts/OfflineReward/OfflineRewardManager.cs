@@ -6,6 +6,7 @@ using PlayFab;
 using Protocol.Message.Dto;
 using Scripts.Core;
 using Scripts.Core.Manager;
+using Scripts.Core.Utils;
 using UnityEngine;
 namespace KingdomIdle.OfflineRewards
 {
@@ -18,14 +19,28 @@ namespace KingdomIdle.OfflineRewards
         public bool IsBusy { get; private set; }
         public PlayFabError LastFailure { get; private set; }
         private bool _ready;
+        private bool _holdsHunts;
         private OfflineRewardClaimResult _pendingAdBonus;
         private long _networkGeneration = -1;
+        private GameplayLoading.Scope _claimLoading;
+        private static GameplayLoading.Scope _adBonusLoading;
+
+        private void EndClaimLoading() { _claimLoading?.Dispose(); _claimLoading = null; }
+        private static void EndAdBonusLoading() { _adBonusLoading?.Dispose(); _adBonusLoading = null; }
+        private static void CompleteAdBonus(OfflineRewardClaimResult result, RewardStatus status, string message)
+        {
+            EndAdBonusLoading();
+            AdBonusCompleted?.Invoke(result, status, message);
+        }
 
         private void OnEnable() => LocalProgression.AccountChanged += ResetClaims;
         private void OnDisable() => LocalProgression.AccountChanged -= ResetClaims;
 
         private void ResetClaims()
         {
+            ReleaseHunts();
+            EndClaimLoading();
+            EndAdBonusLoading();
             IsBusy = false;
             LastFailure = null;
             InvalidateClaim();
@@ -33,7 +48,7 @@ namespace KingdomIdle.OfflineRewards
             var pending = _pendingAdBonus;
             _pendingAdBonus = null;
             AdBonusBusy = false;
-            if (pending != null) AdBonusCompleted?.Invoke(pending, RewardStatus.Stale, null);
+            if (pending != null) CompleteAdBonus(pending, RewardStatus.Stale, null);
         }
 
         /// <summary>메인 진입 때 호출한다. 정산이 끝나면(거절·실패 포함) onCompleted를 불러 스테이지를 시작한다.</summary>
@@ -66,8 +81,10 @@ namespace KingdomIdle.OfflineRewards
                 return;
             }
             IsBusy = true;
+            _claimLoading = GameplayLoading.Begin("offline-settlement");
             LastFailure = null;
             StageManager.Instance?.HoldHunts();
+            _holdsHunts = StageManager.Instance != null;
             decimal kpm = Math.Max(0m, Math.Min(30m, LocalProgression.State.OfflineKpm));
             network.Call<OnClaimOfflineRewardRequestDTO, OnClaimOfflineRewardResponseDTO>(new OnClaimOfflineRewardRequestDTO { KillsPerMinute = kpm },
                 response => ApplyServerResult(kpm, response, onCompleted), error => RejectServerResult(kpm, error, onCompleted));
@@ -76,6 +93,7 @@ namespace KingdomIdle.OfflineRewards
         /// <summary>응답의 레벨·경험치·재화 절대값을 한 트랜잭션으로 쓴다. 획득량은 팝업 표시에만 쓴다.</summary>
         private void ApplyServerResult(decimal kpm, OnClaimOfflineRewardResponseDTO r, Action onCompleted)
         {
+            var loot = LootNotifications.Capture(false, false);
             bool saved = LocalProgression.Execute("server-offline-claim", s =>
             {
                 s.AccountLevel = BalanceMath.Clamp(r.Level, 1, BalanceMath.AccountCap);
@@ -97,6 +115,7 @@ namespace KingdomIdle.OfflineRewards
             }
             else if (r.GainedGold > 0 || r.GainedExp > 0)
             {
+                LootNotifications.PublishCurrency(loot, eCurrency.Gold, r.GainedGold);
                 // 팝업은 서버가 돌려준 정산 값만 보여 준다.
                 var plan = new OfflineRewardPlan
                 {
@@ -139,25 +158,36 @@ namespace KingdomIdle.OfflineRewards
         private void FinishClaim(Action onCompleted)
         {
             IsBusy = false;
-            StageManager.Instance?.ReleaseHunts();
+            EndClaimLoading();
+            ReleaseHunts();
             var pending = _pendingAdBonus;
             _pendingAdBonus = null;
             if (pending != null)
             {
                 AdBonusBusy = false;
                 var status = TryGrantAdBonus(pending);
-                if (status != RewardStatus.Pending) AdBonusCompleted?.Invoke(pending, status, null);
+                if (status != RewardStatus.Pending) CompleteAdBonus(pending, status, null);
             }
             onCompleted?.Invoke();
         }
 
         private void OnDestroy()
         {
+            ReleaseHunts();
+            EndClaimLoading();
+            EndAdBonusLoading();
+            AdBonusBusy = false;
             if (_pendingAdBonus == null) return;
             var pending = _pendingAdBonus;
             _pendingAdBonus = null;
-            AdBonusBusy = false;
-            AdBonusCompleted?.Invoke(pending, RewardStatus.Stale, null);
+            CompleteAdBonus(pending, RewardStatus.Stale, null);
+        }
+
+        private void ReleaseHunts()
+        {
+            if (!_holdsHunts) return;
+            _holdsHunts = false;
+            StageManager.Instance?.ReleaseHunts();
         }
 
         public static bool IsCurrentAccount(OfflineRewardClaimResult result)
@@ -187,10 +217,15 @@ namespace KingdomIdle.OfflineRewards
         private static bool _adBonusBusy;
         public static bool AdBonusBusy
         {
-            get => _adBonusBusy;
+            get => _adBonusBusy && _adBonusLoading != null && _adBonusLoading.IsCurrent;
             private set
             {
                 _adBonusBusy = value;
+                if (value && (_adBonusLoading == null || !_adBonusLoading.IsCurrent))
+                {
+                    EndAdBonusLoading();
+                    _adBonusLoading = GameplayLoading.Begin("offline-ad-reward");
+                }
                 UIManager.Instance?.SetOfflineRewardLoading(value);
             }
         }
@@ -219,8 +254,9 @@ namespace KingdomIdle.OfflineRewards
         /// <summary>응답의 레벨·경험치·재화 절대값을 한 트랜잭션으로 쓴다. 처치 수는 바꾸지 않는다(서버도 세지 않는다).</summary>
         private static void ApplyAdBonus(OfflineRewardClaimResult result, OnClaimAdRewardResponseDTO r)
         {
+            if (DiscardStaleAdBonus(result)) return;
             AdBonusBusy = false;
-            if (!IsCurrentAccount(result)) { AdBonusCompleted?.Invoke(result, RewardStatus.Stale, null); return; }
+            var loot = LootNotifications.Capture(false, false);
             bool saved = LocalProgression.Execute("server-offline-ad-bonus", s => { UserManager.ApplyAdReward(s, r); return true; });
             // 광고 응답은 종류와 관계없이 오늘의 상점 광고 기록을 담아 온다.
             ShopAdRewardService.ReceiveClaimRecord(r.AdRewards);
@@ -230,29 +266,50 @@ namespace KingdomIdle.OfflineRewards
             if (!saved)
             {
                 Direction.GameDirectInteraction.ReportSaveFailure();
-                AdBonusCompleted?.Invoke(result, RewardStatus.SaveFailed, null);
+                CompleteAdBonus(result, RewardStatus.SaveFailed, null);
                 return;
             }
-            AdBonusCompleted?.Invoke(result, RewardStatus.Success, null);
+            if (!r.AlreadyClaimed) LootNotifications.PublishCurrencies(loot, r.GrantedCurrencies, "offline-ad:" + result.ClaimId);
+            CompleteAdBonus(result, RewardStatus.Success, null);
         }
 
         private static void RejectAdBonus(OfflineRewardClaimResult result, PlayFabError error)
         {
+            if (DiscardStaleAdBonus(result)) return;
             string kind = NetworkManager.GetFailureKind(error);
             int code = NetworkManager.TryGetBusinessError(error, out var business) ? (int)business.ErrorCode : 0;
             Debug.LogWarning($"[Offline] adbonus rejected code={code} kind={kind} message={error?.ErrorMessage}");
             string message = NetworkManager.DescribeFailure(error, "오프라인 2배 보상");
-            if (kind == "Timeout" || kind == "Transport")
+            if (code == 1051)
             {
-                // 응답 유실: 서버가 지급했을 수 있다. 재전송 대신 상태를 다시 받는다. 다시 누르면 서버가 AlreadyClaimed로 이어 준다.
-                var users = UserManager.Instance;
-                if (users == null) { AdBonusBusy = false; AdBonusCompleted?.Invoke(result, RewardStatus.SaveFailed, message); return; }
-                users.RefreshFromServer(_ => { AdBonusBusy = false; AdBonusCompleted?.Invoke(result, RewardStatus.SaveFailed, message); });
+                // 받을 정산이 없다는 서버의 확정 거절만 일반 수령으로 마친다.
+                AdBonusBusy = false;
+                CompleteAdBonus(result, RewardStatus.NothingAvailable, message);
                 return;
             }
-            // 거절(1051 받을 정산 없음 등): 서버는 저장하지 않았다. 다시 보내도 같다.
-            AdBonusBusy = false;
-            AdBonusCompleted?.Invoke(result, RewardStatus.NothingAvailable, message);
+            // 저장 오류·SDK 함수 시간초과도 지급 성공 여부를 알 수 없다. 재청구하지 않고 기존 조회로 확인한다.
+            // 조회 결과와 관계없이 시청 완료 선택지는 이 접속 안에서 보존하며 지급 성공으로 표시하지 않는다.
+            long generation = LocalProgression.AccountGeneration;
+            var network = NetworkManager.Instance;
+            long networkGeneration = network != null ? network.AccountGeneration : -1;
+            void FinishFailure()
+            {
+                if (generation != LocalProgression.AccountGeneration || NetworkManager.Instance != network ||
+                    (network != null && network.AccountGeneration != networkGeneration)) return;
+                AdBonusBusy = false;
+                CompleteAdBonus(result, RewardStatus.SaveFailed, message);
+            }
+            var users = UserManager.Instance;
+            if (users == null) { FinishFailure(); return; }
+            users.RefreshFromServer(_ => FinishFailure());
+        }
+
+        private static bool DiscardStaleAdBonus(OfflineRewardClaimResult result)
+        {
+            if (IsCurrentAccount(result)) return false;
+            if (_adBonusLoading != null && !_adBonusLoading.IsCurrent) EndAdBonusLoading();
+            AdBonusCompleted?.Invoke(result, RewardStatus.Stale, null);
+            return true;
         }
     }
 }

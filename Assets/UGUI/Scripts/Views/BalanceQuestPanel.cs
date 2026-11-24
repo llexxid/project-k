@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using KingdomIdle.Balance;
+using KingdomIdle.Rewards;
 using UnityEngine;
 
 namespace KingdomIdle.UGUI
@@ -24,6 +25,9 @@ namespace KingdomIdle.UGUI
         // 처음 열 때는 가이드다. 다른 패널에 덮였다 돌아와도 같은 인스턴스의 선택은 유지한다.
         private eQuestCategory _selectedCategory = eQuestCategory.Guide;
         private readonly List<NavTabButtonView> _tabs = new();
+        private readonly List<GameObject> _tabDots = new();
+        private QuestClaimToken? _pendingClaim;
+        private Scripts.Core.Utils.GameplayLoading.Scope _rewardScope;
 
         // 목록 생성 여부, 표시 중인 행, 다음에 반영할 snapshot을 구분해 불필요한 재생성을 줄인다.
         private bool _built;
@@ -32,7 +36,7 @@ namespace KingdomIdle.UGUI
         private GuideEmptyHintView _emptyHint;
         private string _emptyText;
         private QuestScrollDragRelay _dragRelay;
-        private bool _dragging, _deferredRebind, _claimBusy, _claimAll;
+        private bool _dragging, _deferredRebind, _claimBusy;
         private SheetSizeFitter _sizeFitter;
         private RectTransform _hudTop;
 
@@ -40,11 +44,12 @@ namespace KingdomIdle.UGUI
         public eQuestCategory SelectedCategory => _selectedCategory;
 
         /// <summary>스택 복귀 시 기존 탭 선택을 유지하며 최신 매니저에 다시 연결한다.</summary>
-        private void OnEnable() { Connect(); }
+        private void OnEnable() { ClearObsoleteClaim(); Connect(); }
 
         /// <summary>UI 또는 매니저가 늦게 준비된 경우에만 최초 바인딩을 재시도한다.</summary>
         private void Update()
         {
+            ClearObsoleteClaim();
             if (_view == null) return;
             if (_hudTop == null) BindHeightBoundary();
             if (_tabs.Count == 0)
@@ -55,6 +60,11 @@ namespace KingdomIdle.UGUI
             }
             if (_manager == null) Connect();
             else if (_claimBusy != _manager.IsBusy) Rebind(false);
+        }
+        private void ClearObsoleteClaim()
+        {
+            if (_rewardScope == null || _rewardScope.IsCurrent) return;
+            _rewardScope.Dispose(); _rewardScope = null; _pendingClaim = null;
         }
 
         /// <summary>닫기 또는 스택 가림 시 구독만 해제한다. 같은 패널의 버튼과 선택 상태는 보존한다.</summary>
@@ -74,6 +84,8 @@ namespace KingdomIdle.UGUI
         public void Bind(GuidePanelView view)
         {
             if (view == null) return;
+            if (_view != null && _view.claimAllButton != null)
+                _view.claimAllButton.onClick.RemoveListener(ClaimAll);
 
             // 다른 셸로 옮겨 바인딩할 때만 이전 인스턴스가 만든 표시 객체를 정리한다.
             if (_view != view)
@@ -82,10 +94,12 @@ namespace KingdomIdle.UGUI
                 foreach (var tab in _tabs)
                     if (tab != null) { tab.gameObject.SetActive(false); Destroy(tab.gameObject); }
                 _tabs.Clear();
+                _tabDots.Clear();
                 ClearRows();
                 _built = false;
             }
             _view = view;
+            if (view.claimAllButton != null) view.claimAllButton.onClick.AddListener(ClaimAll);
             view.SetTitle("퀘스트");
             _sizeFitter = view.Sheet != null ? view.Sheet.GetComponent<SheetSizeFitter>() : null;
             BindHeightBoundary();
@@ -146,6 +160,7 @@ namespace KingdomIdle.UGUI
                 if (layout != null) { layout.minWidth = 0; layout.preferredWidth = 0; layout.flexibleWidth = 1; }
                 tab.Button.onClick.AddListener(() => SelectCategory(category));
                 _tabs.Add(tab);
+                _tabDots.Add(NotificationDot.Create(tab.Button, UIManager.Instance.Catalog.circle));
             }
             UpdateSelection();
         }
@@ -154,7 +169,7 @@ namespace KingdomIdle.UGUI
         private void UpdateSelection()
         {
             for (int i = 0; i < _tabs.Count; i++)
-                _tabs[i].SetSelected(Categories[i] == _selectedCategory, UguiTheme.AccentGold);
+                _tabs[i].SetSelected(Categories[i] == _selectedCategory, UguiTheme.RoyalBlue);
             if (_view == null || _view.currentQuestRoot == null) return;
             if (_view.currentQuestRoot.activeSelf) _view.currentQuestRoot.SetActive(false);
         }
@@ -185,10 +200,11 @@ namespace KingdomIdle.UGUI
             Rebind(true);
         }
 
-        /// <summary>계정 또는 현재 탭의 내용이 변했을 때만 다시 읽는다. 다른 탭의 변경은 그 탭을 열 때 읽는다.</summary>
+        /// <summary>모든 탭의 미수령 알림을 갱신하고 현재 탭의 행만 다시 읽는다.</summary>
         /// <param name="changes">매니저가 발행한 변경 범주와 계정 전환 정보다.</param>
         private void OnQuestsChanged(QuestChangeSet changes)
         {
+            RefreshTabDots();
             if (changes.AccountChanged) { _dragging = _deferredRebind = false; Rebind(false); return; }
             foreach (var category in changes.ChangedCategories)
                 if (category == _selectedCategory) { Rebind(false); return; }
@@ -212,10 +228,10 @@ namespace KingdomIdle.UGUI
                 foreach (var row in board.Rows.OrderBy(x => StateOrder(x.State))) _visible.Add(row);
 
             bool claimBusy = _manager != null && _manager.IsBusy;
-            bool claimAll = _visible.Count(row => row.CanClaim) > 1;
-            bool claimPresentationChanged = _claimBusy != claimBusy || _claimAll != claimAll;
+            bool claimPresentationChanged = _claimBusy != claimBusy;
             _claimBusy = claimBusy;
-            _claimAll = claimAll;
+            RefreshClaimControls();
+            RefreshTabDots();
 
             if (_dragging)
             {
@@ -352,7 +368,7 @@ namespace KingdomIdle.UGUI
             var view = Instantiate(catalog.itemGuideStepRow, _view.listContent, false).GetComponent<GuideStepRowView>();
             var row = new Row { Snapshot = snapshot, View = view };
             _rows.Add(row);
-            // 보상 아이콘과 카드 전체는 표시 전용이다. 동작은 우측 버튼 한 곳에서만 시작한다.
+            // 카드 전체의 단일 입력 영역에서 기존 탭 일괄 수령 또는 목표 이동을 시작한다.
             view.actionButton.onClick.AddListener(() => Act(row));
             Render(row);
         }
@@ -368,32 +384,90 @@ namespace KingdomIdle.UGUI
                 QuestNavigation.Navigate(row.Snapshot.ObjectiveType, row.Snapshot.TargetId);
         }
 
-        /// <summary>누른 행의 기간 토큰으로 현재 탭의 수령을 시작한다.</summary>
+        private void RefreshTabDots()
+        {
+            for (int i = 0; i < _tabDots.Count; i++)
+                NotificationDot.SetVisible(_tabDots[i], _manager != null &&
+                    _manager.GetSnapshot(Categories[i]).Rows.Any(row => row.CanClaim));
+        }
+
+        private void RefreshClaimControls()
+        {
+            int count = _visible.Count(row => row.CanClaim);
+            if (_view.claimAllButton != null) _view.claimAllButton.interactable = count > 0 && !_claimBusy;
+            string action = _claimBusy ? "수령 중…" : $"모두받기 ({count})";
+            if (_view.claimAllLabel != null && _view.claimAllLabel.text != action) _view.claimAllLabel.text = action;
+            string summary = $"{CategoryLabels[(int)_selectedCategory]} 퀘스트\n수령 가능 {count}개";
+            if (_view.claimSummaryLabel != null && _view.claimSummaryLabel.text != summary) _view.claimSummaryLabel.text = summary;
+        }
+
+        /// <summary>표시 당시 토큰의 퀘스트 하나만 기존 서버 수령 경로로 보낸다.</summary>
         private void Claim(Row row)
         {
-            var category = _selectedCategory;
-            var result = _manager.TryClaimTab(category, row.Snapshot.Token,
-                (confirmed, total, message) => OnTabClaimCompleted(category, confirmed, total, message));
-            if (result.Status == QuestClaimStatus.Busy) UIManager.Instance?.ShowToast("이전 보상을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
-            else if (result.Status == QuestClaimStatus.NetworkNotReady) UIManager.Instance?.ShowToast("서버 로그인이 필요합니다.");
+            var host = UIManager.Instance;
+            if (host?.GameplayInputBlocked == true) return;
+            _pendingClaim = row.Snapshot.Token;
+            var token = row.Snapshot.Token;
+            var manager = _manager;
+            _rewardScope = host?.BeginRewardRequest("quest-input", () => manager != null && manager.IsBusy);
+            QuestClaimResult result;
+            try { result = manager.TryClaim(token, (ok, message, rewards) => OnClaimCompleted(token, ok, message, rewards)); }
+            catch { _rewardScope?.Dispose(); _rewardScope = null; _pendingClaim = null; throw; }
+            if (result.Status != QuestClaimStatus.Pending) { _pendingClaim = null; _rewardScope?.Dispose(); _rewardScope = null; }
+            ShowClaimFailure(result);
             Rebind(false);
         }
 
-        private void OnTabClaimCompleted(eQuestCategory category, int confirmed, int total, string message)
+        private void OnClaimCompleted(QuestClaimToken token, bool success, string message, IReadOnlyList<RewardGrant> rewards)
         {
-            if (this == null) return;
-            if (confirmed == total)
-                message = total > 1 ? $"보상 {total}개를 받았습니다." :
-                    category == eQuestCategory.Guide ? "가이드 완료" : "보상을 받았습니다.";
-            else if (confirmed > 0)
+            if (_pendingClaim != token) return;
+            _pendingClaim = null;
+            var host = UIManager.Instance;
+            var scope = _rewardScope; _rewardScope = null;
+            if (host != null) host.CompleteRewardRequest(scope, rewards);
+            else scope?.Dispose();
+            if (!success) host?.ShowToast(message);
+            if (this != null && isActiveAndEnabled) Rebind(false);
+        }
+
+        /// <summary>클릭 당시 현재 탭에 표시된 수령 가능 토큰을 기존 일괄 경로에서 고정한다.</summary>
+        private void ClaimAll()
+        {
+            var host = UIManager.Instance;
+            if (_manager == null || _claimBusy || host?.GameplayInputBlocked == true) return;
+            var row = _visible.FirstOrDefault(snapshot => snapshot.CanClaim);
+            if (row == null) return;
+            var manager = _manager;
+            _rewardScope = host?.BeginRewardRequest("quest-input", () => manager != null && manager.IsBusy);
+            QuestClaimResult result;
+            try { result = manager.TryClaimTab(_selectedCategory, row.Token, OnTabClaimCompleted); }
+            catch { _rewardScope?.Dispose(); _rewardScope = null; throw; }
+            if (result.Status != QuestClaimStatus.Pending) { _rewardScope?.Dispose(); _rewardScope = null; }
+            ShowClaimFailure(result);
+            Rebind(false);
+        }
+
+        private static void ShowClaimFailure(QuestClaimResult result)
+        {
+            if (result.Status == QuestClaimStatus.Busy) UIManager.Instance?.ShowToast("이전 보상을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
+            else if (result.Status == QuestClaimStatus.NetworkNotReady) UIManager.Instance?.ShowToast("서버 로그인이 필요합니다.");
+        }
+
+        private void OnTabClaimCompleted(int confirmed, int total, string message, IReadOnlyList<RewardGrant> rewards)
+        {
+            var host = UIManager.Instance;
+            var scope = _rewardScope; _rewardScope = null;
+            if (host != null) host.CompleteRewardRequest(scope, rewards);
+            else scope?.Dispose();
+            if (confirmed > 0 && confirmed < total)
                 message = $"보상 {confirmed}/{total}개 수령 · 목록을 확인해 주세요.";
-            UIManager.Instance?.ShowToast(message);
-            if (isActiveAndEnabled) Rebind(false);
+            if (!string.IsNullOrEmpty(message)) host?.ShowToast(message);
+            if (this != null && isActiveAndEnabled) Rebind(false);
         }
 
         private void Render(Row row)
         {
-            row.View.SetQuest(row.Snapshot, UIManager.Instance.Catalog, _claimAll, _claimBusy);
+            row.View.SetQuest(row.Snapshot, UIManager.Instance.Catalog, claimBusy: _claimBusy);
         }
 
         private sealed class Row

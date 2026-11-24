@@ -16,6 +16,7 @@ namespace Scripts.Core.Manager
         private Action _retryDungeon;
         private float _retryDungeonAt;
         private long _dungeonGeneration;
+        private bool _economyHuntFlushPending;
 
         /// <summary>전투를 멈추고 기존 처치·클리어 응답까지 기다린다. 실패하면 후속 거래를 실행하지 않는다.</summary>
         public bool FlushPendingHunts(Action<bool> onDone)
@@ -25,6 +26,26 @@ namespace Scripts.Core.Manager
             _beforeHuntSettlement = Time.timeScale;
             Time.timeScale = 0;
             _onHuntsSettled = onDone;
+            if (EconomyBatchProgression.Available)
+            {
+                var network = NetworkManager.Instance;
+                long generation = LocalProgression.AccountGeneration, networkGeneration = network.AccountGeneration;
+                var token = _token;
+                _economyHuntFlushPending = true;
+                if (!EconomyBatchProgression.FlushBeforeWrite(ok =>
+                {
+                    if (this == null || generation != LocalProgression.AccountGeneration || NetworkManager.Instance != network ||
+                        network.AccountGeneration != networkGeneration || !ReferenceEquals(_token, token) || _onHuntsSettled != onDone) return;
+                    _economyHuntFlushPending = false;
+                    if (ok) TrySendNextHunt();
+                    else FinishHuntSettlement(false);
+                }))
+                {
+                    _economyHuntFlushPending = false;
+                    FinishHuntSettlement(false);
+                }
+                return true;
+            }
             FlushMainWaveHunts(true);
             foreach (long stage in new List<long>(_huntBuffer.Keys)) FlushHuntBuffer(stage);
             TrySendNextHunt();
@@ -64,6 +85,7 @@ namespace Scripts.Core.Manager
 
         private void DungeonRequestFailed(string message)
         {
+            EndStageLoading();
             _dungeonRequestPending = false;
             _retryDungeon = null;
             Debug.LogWarning("[Dungeon] " + message);
@@ -75,6 +97,7 @@ namespace Scripts.Core.Manager
             if (_dungeonRequestPending || _mainStageRequestPending || !TryGetStageDefinition(target, out var definition) || !definition.Enabled ||
                 definition.Type == eStageType.Main || UserManager.Instance == null) return false;
             _dungeonRequestPending = true;
+            BeginStageLoading("dungeon-enter");
             _dungeonGeneration = LocalProgression.AccountGeneration;
             var previousState = _currentState;
             float previousTime = Time.timeScale;
@@ -90,7 +113,7 @@ namespace Scripts.Core.Manager
             {
                 _saturatedTypes.Remove((long)target);
                 _dungeonRequestPending = false;
-                TransitionStage(target);
+                if (!TransitionStage(target)) EndStageLoading();
             }
             void CheckEntry(bool mayEnter)
             {
@@ -140,6 +163,7 @@ namespace Scripts.Core.Manager
         {
             if (_dungeonRequestPending) return;
             _dungeonRequestPending = true;
+            BeginStageLoading("dungeon-complete");
             _dungeonGeneration = LocalProgression.AccountGeneration;
             string battleId = LocalProgression.State.ActiveDungeon;
             long dungeonId = (long)session.Definition.Id;
@@ -151,6 +175,7 @@ namespace Scripts.Core.Manager
                     result =>
                     {
                         if (!IsCurrentDungeonRequest) return;
+                        var loot = KingdomIdle.Rewards.LootNotifications.Capture();
                         bool saved = LocalProgression.Execute("server-dungeon-complete", s =>
                         {
                             if (!UserManager.ApplyDungeonState(s, result.DungeonState) || result.DungeonState.ActiveBattleId != null ||
@@ -170,6 +195,7 @@ namespace Scripts.Core.Manager
                             return true;
                         });
                         if (!saved) { WaitForDungeonRetry(Complete, "클리어 결과 저장 실패"); return; }
+                        KingdomIdle.Rewards.LootNotifications.PublishBattle(loot, result.GrantedRewards, "dungeon:" + battleId);
                         _dungeonRequestPending = false;
                         EquipmentManager.Instance?.RestoreEquipment();
                         MageTowerManager.Instance?.NotifyCommitted();
@@ -196,6 +222,7 @@ namespace Scripts.Core.Manager
         {
             if (_dungeonRequestPending) return;
             _dungeonRequestPending = true;
+            BeginStageLoading("dungeon-exit");
             _dungeonGeneration = LocalProgression.AccountGeneration;
             string battleId = LocalProgression.State.ActiveDungeon;
             var reason = _currentState == eStageRunState.DefeatPending ? DungeonExitReason.Failed : DungeonExitReason.Abandoned;

@@ -15,15 +15,19 @@ namespace KingdomIdle.UGUI
         private static bool _flaring;
         private static System.Action _refreshRePull;
         private static EquipmentManager _equipment;
+        private static System.Action _onClosed;
 
         public static bool IsOpen => _instanceGo != null;
 
         /// <summary>저장된 뽑기 결과를 기존 팝업에 표시하고 실제 확인 버튼을 안내 대상으로 연결한다. 이전 결과 창은 먼저 정리한다.</summary>
-        public static void Show(
+        public static void Show(UIManager host, List<KingdomIdle.Gacha.GachaRewardEntry> results,
+            KingdomIdle.Gacha.GachaTableSO table, int lastPullCount) => ShowOwned(host, results, table, lastPullCount, null);
+
+        internal static GameObject ShowOwned(
             UIManager host,
             List<KingdomIdle.Gacha.GachaRewardEntry> results,
             KingdomIdle.Gacha.GachaTableSO table,
-            int lastPullCount)
+            int lastPullCount, System.Action onClosed)
         {
             Close();
             _host = host;
@@ -31,16 +35,18 @@ namespace KingdomIdle.UGUI
             if (results == null || results.Count == 0)
             {
                 host.ShowToast("뽑기 결과가 없습니다.");
-                return;
+                return null;
             }
 
             if (host.Catalog == null || host.Catalog.popupGachaResult == null)
             {
                 Debug.LogError("[GachaResultPopup] popupGachaResult 프리팹이 카탈로그에 없습니다.");
-                return;
+                return null;
             }
 
             _instanceGo = Object.Instantiate(host.Catalog.popupGachaResult, host.LayerOverlays, false);
+            try
+            {
             ModalBackHandler.Bind(_instanceGo, Close);
             var view = _instanceGo.GetComponent<GachaResultPopupView>();
             if (view == null)
@@ -48,8 +54,9 @@ namespace KingdomIdle.UGUI
                 Debug.LogError("[GachaResultPopup] GachaResultPopupView 컴포넌트가 없습니다.");
                 Object.Destroy(_instanceGo);
                 _instanceGo = null;
-                return;
+                return null;
             }
+            _onClosed = onClosed;
 
             // 등급을 제목으로 먼저 공개하지 않고 해당 카드의 한 바퀴가 끝날 때 강조한다.
             var bestRarity = ComputeBestRarity(results);
@@ -62,6 +69,7 @@ namespace KingdomIdle.UGUI
             // 아이템별 합산 후 등급순 정렬 (Epic → Rare → Normal → Skill → Currency)
             var merged = MergeResults(results);
             merged.Sort(CompareResultEntries);
+            view.SetResultCount(merged.Count);
 
             var popup = _instanceGo;
             bool isMagePull = table != null && table.gachaType == KingdomIdle.Gacha.eGachaType.Skill;
@@ -98,15 +106,21 @@ namespace KingdomIdle.UGUI
             }
 
             BindButtons(view, table, lastPullCount);
+            view.RefreshLayoutNow();
             FeatureGuideAnchor.Bind(view.btnDone, Direction.GameDirectTarget.GachaResultClose);
 
             _instanceGo.transform.SetAsLastSibling();
             if (view.box != null) UITween.PopIn(view.box);
+            return _instanceGo;
+            }
+            catch { Close(); throw; }
         }
 
         /// <summary>확인 또는 화면 정리 시 결과 창을 즉시 비활성화한 뒤 파괴한다. 지연 Destroy 중에도 이전 입력·Anchor가 남지 않는다.</summary>
         public static void Close()
         {
+            var closed = _onClosed;
+            _onClosed = null;
             EconomyBridge.OnAmountChanged -= OnWalletChanged;
             if (_equipment != null) _equipment.OnEquipmentStateChanged -= RefreshEquipment;
             _equipment = null;
@@ -118,6 +132,7 @@ namespace KingdomIdle.UGUI
                 Object.Destroy(_instanceGo);
                 _instanceGo = null;
             }
+            closed?.Invoke();
         }
 
         private static GachaCardItemView AddResultCard(
@@ -143,13 +158,6 @@ namespace KingdomIdle.UGUI
             {
                 frameColor = UguiTheme.RarityColor(entry.equipmentData.rarity);
 
-                // 최고 등급(에픽) 카드 강조
-                if (bestRarity.HasValue && entry.equipmentData.rarity == bestRarity.Value
-                    && bestRarity.Value == eEquipmentRarity.Epic && card.background != null)
-                {
-                    card.background.color = new Color(
-                        UguiTheme.RarityEpic.r, UguiTheme.RarityEpic.g, UguiTheme.RarityEpic.b, 0.25f);
-                }
             }
             else if (entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Currency
                      && entry.currency == eCurrency.ClassFragment)
@@ -225,12 +233,17 @@ namespace KingdomIdle.UGUI
                 card.subLabel.text = fragments
                     ? $"중복 {count / KingdomIdle.MageTower.MageSkillRules.DuplicateFragments}회\n파편 {NumberNotation.Format(count)}개"
                     : entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Skill ? "스킬 최초 획득" : FormatGachaCount(count);
+                if (entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Equipment && entry.equipmentData != null)
+                    card.subLabel.text = EquipmentRarityLabel(entry.equipmentData.rarity) + "\n" + card.subLabel.text;
                 if (mailed > 0) card.subLabel.text += $"\n우편 {mailed}개";
-                if (fragments || mailed > 0) card.subLabel.fontSize = 22;
-                card.subLabel.color = UguiTheme.AccentGoldStrong;
             }
+            card.SetResultPresentation(view.ResultCount);
+            if (mailed > 0 && card.subLabel != null) card.subLabel.fontSize = 32;
             return card;
         }
+
+        private static string EquipmentRarityLabel(eEquipmentRarity rarity) => rarity switch
+        { eEquipmentRarity.Epic => "에픽 장비", eEquipmentRarity.Rare => "레어 장비", _ => "일반 장비" };
 
         private static void BindButtons(GachaResultPopupView view, KingdomIdle.Gacha.GachaTableSO table, int lastPullCount)
         {
@@ -273,7 +286,7 @@ namespace KingdomIdle.UGUI
         }
 
         private static string RePullLabel(KingdomIdle.Gacha.GachaTableSO table, int count)
-            => table == null ? "다시 뽑기" : $"{count}회 다시 뽑기\n{RewardPresentation.GachaCost(KingdomIdle.Gacha.GachaManager.Instance, table, count)}";
+            => table == null ? "다시 뽑기" : $"{count}회 더 뽑기\n{RewardPresentation.GachaCost(KingdomIdle.Gacha.GachaManager.Instance, table, count)}";
 
         private static void OnWalletChanged(eCurrency currency, long amount)
         {
@@ -285,7 +298,7 @@ namespace KingdomIdle.UGUI
 
         private static void HandleRePull(GachaResultPopupView view, UnityEngine.UI.Button button, KingdomIdle.Gacha.GachaTableSO table, int count)
         {
-            if (_flaring) return;
+            if (_flaring || _host == null || !_host.AllowsRewardInput(_instanceGo)) return;
             var mgr = KingdomIdle.Gacha.GachaManager.Instance;
             if (mgr != null && mgr.IsPulling)
             {
@@ -300,15 +313,14 @@ namespace KingdomIdle.UGUI
                 return;
             }
 
-            void Pull() { Close(); GachaPanelController.PullAndShowResult(table, count); }
+            GachaPanelController.PullAgain(table, count);
             var flare = button.GetComponent<GachaButtonFlare>();
             if (table.gachaType == KingdomIdle.Gacha.eGachaType.Skill && flare != null)
             {
                 _flaring = true;
-                view.btnRePull1.interactable = view.btnRePullN.interactable = false;
-                flare.Play(Pull, () => { _flaring = false; _refreshRePull?.Invoke(); });
+                flare.Play(Close, Close);
             }
-            else Pull();
+            else Close();
         }
 
         // ═══════════════════════════════════════════

@@ -79,7 +79,7 @@ namespace Direction
         /// <summary>요청 당시의 실행과 일치하는 성공 영수증만 거래 초안에 넣어 소비·보상·증거를 함께 롤백한다.</summary>
         public static void RecordSuccess(ProgressionState draft, GuideAction action, string receiptNonce)
         {
-            if (receiptNonce != null && receiptNonce == _receiptNonce && CurrentAccount && Armed && Step.Completion == GuideCompletion.Action && Step.Action == action)
+            if (receiptNonce != null && receiptNonce == _receiptNonce && CurrentAccount && Step.Completion == GuideCompletion.Action && Step.Action == action)
                 draft.Modules[ReceiptKey(_sequence, Step.Id)] = receiptNonce;
         }
 
@@ -113,9 +113,11 @@ namespace Direction
                 response =>
                 {
                     if (account != LocalProgression.AccountGeneration) { completion.TrySetResult(false); return; }
+                    var loot = KingdomIdle.Rewards.LootNotifications.Capture(false, false);
                     bool saved = LocalProgression.Execute("server-guide-reward", draft => { UserManager.ApplyCurrency(draft, response.Currency); return true; });
                     Debug.Log($"[Guide] claim id={guideId} already={response.AlreadyClaimed} granted={response.GrantedAncientCoin} | server AncientCoin={response.Currency?.AncientCoin} | state AncientCoin={LocalProgression.Balance(eCurrency.AncientCoin)} | saved={saved}");
                     if (!saved) ReportSaveFailure();
+                    else if (!response.AlreadyClaimed) KingdomIdle.Rewards.LootNotifications.PublishCurrency(loot, eCurrency.AncientCoin, response.GrantedAncientCoin, "guide:" + guideId);
                     completion.TrySetResult(saved);
                 },
                 error =>
