@@ -609,6 +609,16 @@ namespace KingdomIdle.UGUI
         // ═══════════════════════════════════════════
 
         /// <summary>지정 패널을 스택에 열고 기존 바인딩·슬라이드를 실행한다. 안내는 등장 완료까지 기다리고 닫힘 정리는 기존 스택이 소유한다.</summary>
+        internal bool CanShowDailyCheckIn => Time.unscaledTime >= _guidePanelReadyAt && CanShowFeatureGuide &&
+            ActiveFeatureGuide?.IsVisible != true && !OfflineRewardPopupController.IsOpen;
+
+        internal bool TryOpenCheckInPanel()
+        {
+            if (catalog?.panelCheckIn == null) return false;
+            PushPanel(UIPanelId.CheckIn);
+            return _panelStack.Count > 0 && _panelStack.Peek().View is CheckInPanelView view && view.isActiveAndEnabled;
+        }
+
         public void PushPanel(UIPanelId id, object payload = null, bool clearBefore = false, bool isTabPanel = false)
         {
 #if LOBBY_DEVICE_QA && DEVELOPMENT_BUILD

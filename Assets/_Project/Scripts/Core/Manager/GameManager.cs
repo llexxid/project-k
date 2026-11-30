@@ -1,6 +1,8 @@
 ﻿using Cysharp.Threading.Tasks;
 using KingdomIdle.OfflineRewards;
 using KingdomIdle.Balance;
+using KingdomIdle.CheckIn;
+using KingdomIdle.UGUI;
 using Scripts.Core.Manager;
 using Scripts.Core.SO;
 using Scripts.Core.Utils;
@@ -27,6 +29,8 @@ namespace Scripts.Core
         public KingdomIdle.Mailbox.MailboxService Mailbox { get; private set; }
         private float _nextRewardSync;
         private bool _rewardsPaused;
+        private long _dailyCheckInLogin = -1;
+        private bool _dailyCheckInPending;
         private Action _retryEconomyEntry;
         private bool _economyEntryBusy;
         private GameplayLoading.Scope _entryLoading;
@@ -93,6 +97,19 @@ namespace Scripts.Core
             CheckIn ??= new KingdomIdle.CheckIn.CheckInService(ui.Catalog.checkInRewards);
             CheckIn.RecordVisit();
             Mailbox?.ResumeSummaryAfterSettlement();
+            if (_dailyCheckInPending && _dailyCheckInLogin == network.AccountGeneration &&
+                network.IsGameDataReady && ui.CanShowDailyCheckIn)
+                ShowDailyCheckIn(ui);
+        }
+
+        private void ShowDailyCheckIn(UIManager ui)
+        {
+            _dailyCheckInPending = false;
+            string key = $"AttendancePopup.LastShown.{LocalProgression.AccountKey}";
+            string day = QuestPeriod.At(CheckInService.ServerNow).Day;
+            if (PlayerPrefs.GetString(key) == day || !ui.TryOpenCheckInPanel()) return;
+            PlayerPrefs.SetString(key, day);
+            PlayerPrefs.Save();
         }
 
         
@@ -205,6 +222,11 @@ namespace Scripts.Core
                 if (network != null && NetworkManager.Instance == network && network.AccountGeneration == generation)
                     KingdomIdle.UGUI.NoticePopupController.BeginMainEntry();
                 Mailbox?.CheckAfterLogin();
+                if (_dailyCheckInLogin != generation)
+                {
+                    _dailyCheckInLogin = generation;
+                    _dailyCheckInPending = true;
+                }
             }
 
             void ClaimOffline()
