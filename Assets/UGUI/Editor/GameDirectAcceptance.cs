@@ -132,8 +132,8 @@ namespace KingdomIdle.UGUI.Editor
                 root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/UGUI/Prefabs/UGUI_UIRoot.prefab"));
                 var ui = root.GetComponent<UIManager>();
                 events = new GameObject("GuideAcceptance_EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
-                managerRoot = new GameObject("GuideAcceptance_Manager", typeof(GameDirectManager));
-                var manager = managerRoot.GetComponent<GameDirectManager>();
+                managerRoot = new GameObject("GuideAcceptance_Manager", typeof(TutorialManager));
+                var manager = managerRoot.GetComponent<TutorialManager>();
                 ui.ReplaceScreen(UIScreenId.Main);
                 await Settle();
                 Check(ui.CanShowFeatureGuide, "Main screen ready without overlay: " + JsonConvert.SerializeObject(new {
@@ -244,7 +244,7 @@ namespace KingdomIdle.UGUI.Editor
         }
 
         /// <summary>저사양에서 장식만 멈추고 안내·터치가 유지되는지 확인한다. 임시 설정은 원래 키 존재 여부까지 복원한다.</summary>
-        private static async UniTask ExerciseLowSpecAsync(GameDirectManager manager, UIManager ui, GameDirectSequenceSO menu)
+        private static async UniTask ExerciseLowSpecAsync(TutorialManager manager, UIManager ui, GameDirectSequenceSO menu)
         {
             string[] keys = { GamePresentationSettings.LowSpecKey, "title_ambientMotion" };
             bool[] existed = keys.Select(PlayerPrefs.HasKey).ToArray();
@@ -277,7 +277,7 @@ namespace KingdomIdle.UGUI.Editor
         private static async UniTask ExercisePlayerAsync(GameDirectSequenceSO definition)
         {
             var surface = new TestSurface();
-            using var player = new FeatureGuidePlayer(surface);
+            using var player = new TutorialPlayer(surface);
             using var token = new CancellationTokenSource();
             var running = player.PlayAsync(new GameDirectStep(definition.steps[0], 1, 4), token.Token);
             Check(!surface.IsVisible, "Pure C# player waits for target readiness");
@@ -323,7 +323,7 @@ namespace KingdomIdle.UGUI.Editor
         }
 
         /// <summary>실제 UGUI 프리팹을 세 비율의 RenderTexture로 렌더한다. 실기기/전투 화면으로 기록하지 않는다.</summary>
-        private static async UniTask CaptureLayoutsAsync(GameObject root, UIManager ui, GameDirectManager manager, GameDirectSequenceSO menu, GameDirectSequenceSO rebirth)
+        private static async UniTask CaptureLayoutsAsync(GameObject root, UIManager ui, TutorialManager manager, GameDirectSequenceSO menu, GameDirectSequenceSO rebirth)
         {
             var canvas = root.GetComponent<Canvas>();
             RenderMode oldMode = canvas.renderMode;
@@ -399,7 +399,7 @@ namespace KingdomIdle.UGUI.Editor
         }
 
         /// <summary>프레임 준비와 응답만 제공하는 테스트 연결부다. Unity 오브젝트나 저장소를 갖지 않는다.</summary>
-        private sealed class TestSurface : IFeatureGuideSurface
+        private sealed class TestSurface : ITutorialSurface
         {
             private Action<GameDirectResult> _responded;
             public bool Ready, Disposed;

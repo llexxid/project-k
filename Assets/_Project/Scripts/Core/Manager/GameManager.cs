@@ -218,7 +218,7 @@ namespace Scripts.Core
                         : "처리되지 않은 입력이 있습니다. 육성 화면에서 확인 후 재개해 주세요.");
                 if (StageManager.Instance != null)
                     StageManager.Instance.BeginStage(UserManager.Instance.GetUserCurrentStage());
-                Direction.GameDirectManager.Instance?.RequestIncompleteGuides();
+                Direction.TutorialManager.Instance?.RequestIncompleteGuides();
                 if (network != null && NetworkManager.Instance == network && network.AccountGeneration == generation)
                     KingdomIdle.UGUI.NoticePopupController.BeginMainEntry();
                 Mailbox?.CheckAfterLogin();

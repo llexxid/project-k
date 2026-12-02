@@ -7,8 +7,7 @@ namespace KingdomIdle.UGUI.Editor
 {
     /// <summary>
     /// 런타임 코드생성 UI → 프리팹 전환용 생성기 (가이드 패널).
-    /// GuidePanelController.BuildStepRow / AddEmptyHint 의 코드빌드 구조를
-    /// Item_GuideStepRow / Item_GuideEmptyHint 프리팹 + View 로 굽는다.
+    /// 단계 행과 빈 상태 힌트의 프리팹을 생성한다.
     /// </summary>
     public static class GuidePanelPrefabGens
     {

@@ -201,24 +201,24 @@ namespace KingdomIdle.Balance
                 typeof(NetworkManager).GetProperty("LoginState").SetValue(network, GameLoginState.Ready);
                 Check(!GameDirectProgressStore.Available && !GameDirectProgressStore.AcceptSavedProgress(finished, finished, generation, oldNetwork),
                     "same-account reauthentication invalidates cached progress and late responses");
-                var manager = owner.AddComponent<GameDirectManager>();
-                var requestType = typeof(GameDirectManager).GetNestedType("Request", BindingFlags.NonPublic);
+                var manager = owner.AddComponent<TutorialManager>();
+                var requestType = typeof(TutorialManager).GetNestedType("Request", BindingFlags.NonPublic);
                 object active = Activator.CreateInstance(requestType);
                 requestType.GetField("AccountGeneration").SetValue(active, generation);
                 requestType.GetField("NetworkGeneration").SetValue(active, oldNetwork);
-                typeof(GameDirectManager).GetField("_activeRequest", instance).SetValue(manager, active);
-                var cancellationField = typeof(GameDirectManager).GetField("_currentCancellation", instance);
+                typeof(TutorialManager).GetField("_activeRequest", instance).SetValue(manager, active);
+                var cancellationField = typeof(TutorialManager).GetField("_currentCancellation", instance);
                 using (var cancellation = new CancellationTokenSource())
                 {
                     cancellationField.SetValue(manager, cancellation);
-                    typeof(GameDirectManager).GetMethod("Update", instance).Invoke(manager, null);
+                    typeof(TutorialManager).GetMethod("Update", instance).Invoke(manager, null);
                     Check(cancellation.IsCancellationRequested, "reauthentication cancels an active tutorial save or retry wait");
                     cancellationField.SetValue(manager, null);
                 }
                 using (var cancellation = new CancellationTokenSource())
                 {
                     cancellationField.SetValue(manager, cancellation);
-                    typeof(GameDirectManager).GetMethod("OnDisable", instance).Invoke(manager, null);
+                    typeof(TutorialManager).GetMethod("OnDisable", instance).Invoke(manager, null);
                     Check(cancellation.IsCancellationRequested && manager.PendingCount == 0, "disabling the manager cancels the wait and clears queued guides");
                     cancellationField.SetValue(manager, null);
                 }

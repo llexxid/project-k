@@ -90,7 +90,7 @@ namespace KingdomIdle.UGUI
         public event Action PanelStackChanged;
 
         public FeatureGuideTargetRegistry GuideTargets { get; } = new();
-        internal FeatureGuideView ActiveFeatureGuide { get; set; }
+        internal TutorialView ActiveFeatureGuide { get; set; }
         private float _guidePanelReadyAt;
 
         /// <summary>단계가 허용한 메뉴·상세 창만 통과시킨다. 로딩·설정·무관한 모달이 있으면 입력을 풀고 대기한다.</summary>

@@ -5,10 +5,10 @@ using UnityEngine;
 namespace KingdomIdle.UGUI
 {
     /// <summary>일반 C# Player와 실제 UGUI 사이의 연결부다. View는 필요할 때 한 번 만들고 종료 시 소유 인스턴스만 정리한다.</summary>
-    public sealed class UguiFeatureGuideSurface : IFeatureGuideSurface, IInteractiveGuideSurface
+    public sealed class TutorialSurface : ITutorialSurface, IInteractiveTutorialSurface
     {
-        private UIManager _host;
-        private FeatureGuideView _view;
+        private UIManager _uiManager;
+        private TutorialView _view;
         private bool _disposed;
         public event Action<GameDirectResult> Responded;
         public bool IsVisible => _view != null && _view.IsVisible;
@@ -42,21 +42,21 @@ namespace KingdomIdle.UGUI
         /// <summary>현재 UI 루트에 카탈로그 프리팹을 생성하고 한 단계를 표시한다. 없는 프리팹은 무한 대기 대신 명시적으로 실패시킨다.</summary>
         public void Show(GameDirectStep step)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(UguiFeatureGuideSurface));
+            if (_disposed) throw new ObjectDisposedException(nameof(TutorialSurface));
             var host = UIManager.Instance;
             if (host == null || !host.GuideTargets.TryGet(DisplayTarget(step.Target), out var target))
                 throw new InvalidOperationException("안내 대상이 준비되지 않았습니다.");
-            if (_view == null || _host != host)
+            if (_view == null || _uiManager != host)
             {
                 ReleaseView();
                 if (host.Catalog == null || host.Catalog.overlayFeatureGuide == null)
                     throw new InvalidOperationException("기능 안내 프리팹이 카탈로그에 없습니다.");
-                _host = host;
-                var instance = UnityEngine.Object.Instantiate(host.Catalog.overlayFeatureGuide, host.LayerOverlays, false);
-                _view = instance.GetComponent<FeatureGuideView>();
-                if (_view == null) { UnityEngine.Object.Destroy(instance); throw new InvalidOperationException("FeatureGuideView 참조가 없습니다."); }
+                _uiManager = host;
+                var instance = GameObject.Instantiate(host.Catalog.overlayFeatureGuide, host.LayerOverlays, false);
+                _view = instance.GetComponent<TutorialView>();
+                if (_view == null) { UnityEngine.Object.Destroy(instance); throw new InvalidOperationException("TutorialView 참조가 없습니다."); }
                 _view.Responded += HandleResponse;
-                _host.ActiveFeatureGuide = _view;
+                _uiManager.ActiveFeatureGuide = _view;
             }
             _view.Show(step, target, () => IsReady(step.Target) && host.GuideTargets.TryGet(DisplayTarget(step.Target), out var current) && current == target);
         }
@@ -70,14 +70,14 @@ namespace KingdomIdle.UGUI
         /// <summary>UI 루트가 교체되거나 Player가 종료될 때 자신이 등록한 View만 해제한다.</summary>
         private void ReleaseView()
         {
-            if (_host != null && _host.ActiveFeatureGuide == _view) _host.ActiveFeatureGuide = null;
+            if (_uiManager != null && _uiManager.ActiveFeatureGuide == _view) _uiManager.ActiveFeatureGuide = null;
             if (_view != null)
             {
                 _view.Responded -= HandleResponse;
                 _view.Hide();
                 UnityEngine.Object.Destroy(_view.gameObject);
             }
-            _view = null; _host = null;
+            _view = null; _uiManager = null;
         }
 
         /// <summary>중복 호출에 안전한 종료다. 입력을 먼저 풀고 프리팹 인스턴스와 이벤트 참조를 해제한다.</summary>

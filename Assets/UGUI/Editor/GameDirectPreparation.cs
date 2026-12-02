@@ -61,7 +61,7 @@ namespace KingdomIdle.UGUI.Editor
             var root = PrefabUtility.LoadPrefabContents(OverlayPath);
             try
             {
-                var view = root.GetComponent<FeatureGuideView>();
+                var view = root.GetComponent<TutorialView>();
                 var blocker = root.transform.Find("InputBlocker").gameObject;
                 view.inputGate = blocker.GetComponent<FeatureGuideInputGate>() ?? blocker.AddComponent<FeatureGuideInputGate>();
                 // 카드 빈 곳의 터치가 뒤의 게임 UI로 흘러가지 않게 한다.
@@ -155,8 +155,8 @@ namespace KingdomIdle.UGUI.Editor
             {
                 if (scene.isDirty) throw new InvalidOperationException("bootstrap의 미저장 변경을 먼저 저장한 뒤 다시 실행하세요.");
                 var game = scene.GetRootGameObjects().SelectMany(x => x.GetComponentsInChildren<Scripts.Core.GameManager>(true)).Single();
-                var manager = game.GetComponent<GameDirectManager>();
-                if (manager == null) manager = Undo.AddComponent<GameDirectManager>(game.gameObject);
+                var manager = game.GetComponent<TutorialManager>();
+                if (manager == null) manager = Undo.AddComponent<TutorialManager>(game.gameObject);
                 var serialized = new SerializedObject(manager);
                 var array = serialized.FindProperty("sequences");
                 foreach (var definition in definitions)
@@ -179,7 +179,7 @@ namespace KingdomIdle.UGUI.Editor
         {
             var root = Rect("Overlay_FeatureGuide", null);
             Stretch(root);
-            var view = root.gameObject.AddComponent<FeatureGuideView>();
+            var view = root.gameObject.AddComponent<TutorialView>();
             view.inputGroup = root.gameObject.AddComponent<CanvasGroup>();
             // 시각적인 구멍에도 투명 입력 막은 남긴다. 실제 메뉴를 누르게 하는 안내는 후속 단계에서 별도 정책으로 확장한다.
             var blocker = Box("InputBlocker", root, Color.clear);
@@ -275,13 +275,13 @@ namespace KingdomIdle.UGUI.Editor
         /// <summary>미리보기 입력 오류를 콘솔에 명확히 알린다. Editor 명령은 게임 진행 이벤트를 대신 발행하지 않는다.</summary>
         private static void Preview(string id)
         {
-            var manager = GameDirectManager.Instance;
+            var manager = TutorialManager.Instance;
             if (!EditorApplication.isPlaying || manager == null) { Debug.LogWarning("bootstrap부터 Play 후 메인 화면에서 실행하세요."); return; }
             if (!manager.RequestPlay(id, true)) Debug.LogWarning(manager.LastError);
         }
 
         /// <summary>현재 수동 실행을 완료 기록 없이 취소한다. 입력 막은 Player의 정리 경로에서 해제된다.</summary>
         [MenuItem("KingdomIdle/Direction/Preview/Cancel current")]
-        public static void CancelPreview() => GameDirectManager.Instance?.CancelCurrent();
+        public static void CancelPreview() => TutorialManager.Instance?.CancelCurrent();
     }
 }
