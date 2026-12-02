@@ -1,6 +1,8 @@
 ﻿using Cysharp.Threading.Tasks;
 using KingdomIdle.OfflineRewards;
 using KingdomIdle.Balance;
+using KingdomIdle.CheckIn;
+using KingdomIdle.UGUI;
 using Scripts.Core.Manager;
 using Scripts.Core.SO;
 using Scripts.Core.Utils;
@@ -27,6 +29,8 @@ namespace Scripts.Core
         public KingdomIdle.Mailbox.MailboxService Mailbox { get; private set; }
         private float _nextRewardSync;
         private bool _rewardsPaused;
+        private long _dailyCheckInLogin = -1;
+        private bool _dailyCheckInPending;
         private Action _retryEconomyEntry;
         private bool _economyEntryBusy;
         private GameplayLoading.Scope _entryLoading;
@@ -93,6 +97,19 @@ namespace Scripts.Core
             CheckIn ??= new KingdomIdle.CheckIn.CheckInService(ui.Catalog.checkInRewards);
             CheckIn.RecordVisit();
             Mailbox?.ResumeSummaryAfterSettlement();
+            if (_dailyCheckInPending && _dailyCheckInLogin == network.AccountGeneration &&
+                network.IsGameDataReady && ui.CanShowDailyCheckIn)
+                ShowDailyCheckIn(ui);
+        }
+
+        private void ShowDailyCheckIn(UIManager ui)
+        {
+            _dailyCheckInPending = false;
+            string key = $"AttendancePopup.LastShown.{LocalProgression.AccountKey}";
+            string day = QuestPeriod.At(CheckInService.ServerNow).Day;
+            if (PlayerPrefs.GetString(key) == day || !ui.TryOpenCheckInPanel()) return;
+            PlayerPrefs.SetString(key, day);
+            PlayerPrefs.Save();
         }
 
         
@@ -201,17 +218,35 @@ namespace Scripts.Core
                         : "처리되지 않은 입력이 있습니다. 육성 화면에서 확인 후 재개해 주세요.");
                 if (StageManager.Instance != null)
                     StageManager.Instance.BeginStage(UserManager.Instance.GetUserCurrentStage());
-                Direction.GameDirectManager.Instance?.RequestIncompleteGuides();
+                Direction.TutorialManager.Instance?.RequestIncompleteGuides();
                 if (network != null && NetworkManager.Instance == network && network.AccountGeneration == generation)
                     KingdomIdle.UGUI.NoticePopupController.BeginMainEntry();
                 Mailbox?.CheckAfterLogin();
+                if (_dailyCheckInLogin != generation)
+                {
+                    _dailyCheckInLogin = generation;
+                    _dailyCheckInPending = true;
+                }
             }
 
             void ClaimOffline()
             {
                 if (!IsCurrent()) return;
-                if (OfflineReward != null) OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), BeginMainStage);
-                else BeginMainStage();
+                void AfterOnlineSettlement(bool ok)
+                {
+                    if (!IsCurrent()) return;
+                    if (!ok) { Failed(); return; }
+                    if (OfflineReward != null) OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), BeginMainStage);
+                    else BeginMainStage();
+                }
+                var state = LocalProgression.State;
+                if (EconomyBatchProgression.SupportsMainWaveBatch &&
+                    (EconomyBatchProgression.HasPendingMainCombat(state) || state.Economy.Hunts.Count != 0 ||
+                     EconomyBatchProgression.HasPendingWork))
+                {
+                    if (!EconomyBatchProgression.FlushBeforeWrite(AfterOnlineSettlement)) Failed();
+                }
+                else AfterOnlineSettlement(true);
             }
 
             void RecoverBatchAfterMain(bool ok)

@@ -12,7 +12,7 @@ namespace Direction
     }
 
     /// <summary>Player가 Unity 하이어라키를 검색하지 않도록 화면 준비·표시·입력을 제공하는 연결부다.</summary>
-    public interface IFeatureGuideSurface : IDisposable
+    public interface ITutorialSurface : IDisposable
     {
         event Action<GameDirectResult> Responded;
         bool IsVisible { get; }
@@ -25,7 +25,7 @@ namespace Direction
     }
 
     /// <summary>실제 화면만 제공하는 선택 계약이다. 기존 설명형 테스트 연결부와 Player 계약을 유지한다.</summary>
-    public interface IInteractiveGuideSurface
+    public interface IInteractiveTutorialSurface
     {
         /// <summary>미확인 단계의 화면을 복원한다. 관련 없는 모달이 있으면 아무 것도 변경하지 않는다.</summary>
         void Prepare(GameDirectStep step);
@@ -34,14 +34,14 @@ namespace Direction
     }
 
     /// <summary>일반 C# 안내 재생기. 화면이 가려지면 숨기고 같은 단계를 기다리며 게임 시간을 변경하지 않는다.</summary>
-    public sealed class FeatureGuidePlayer : IGameDirectPlayer
+    public sealed class TutorialPlayer : IGameDirectPlayer
     {
-        private readonly IFeatureGuideSurface _surface;
+        private readonly ITutorialSurface _surface;
         private bool _disposed;
         private bool _playing;
 
         /// <summary>실제 UGUI 연결부 또는 테스트 연결부를 받는다. 연결부의 종료도 이 Player가 책임진다.</summary>
-        public FeatureGuidePlayer(IFeatureGuideSurface surface)
+        public TutorialPlayer(ITutorialSurface surface)
             => _surface = surface ?? throw new ArgumentNullException(nameof(surface));
 
         /// <summary>
@@ -50,7 +50,7 @@ namespace Direction
         /// </summary>
         public async UniTask<GameDirectResult> PlayAsync(GameDirectStep step, CancellationToken cancellationToken)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(FeatureGuidePlayer));
+            if (_disposed) throw new ObjectDisposedException(nameof(TutorialPlayer));
             if (_playing) throw new InvalidOperationException("한 Player에서 두 단계를 동시에 재생할 수 없습니다.");
             _playing = true;
             GameDirectResult? response = null;
@@ -68,7 +68,7 @@ namespace Direction
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (GameDirectInteraction.SaveFailed) throw new InvalidOperationException("실습 결과를 저장하지 못했습니다. 다음 요청에서 이어갑니다.");
-                    var interactive = _surface as IInteractiveGuideSurface;
+                    var interactive = _surface as IInteractiveTutorialSurface;
                     // 클릭으로 원래 대상이 사라지기 전에 저장된 성공/화면 전환부터 확인한다.
                     if (interactive != null && interactive.IsComplete(step)) return GameDirectResult.Confirmed;
                     interactive?.Prepare(step);

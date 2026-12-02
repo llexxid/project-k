@@ -3,9 +3,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Core.Stage;
+using Core.Stage.Action;
 using KingdomIdle.Balance;
 using KingdomIdle.OfflineRewards;
 using Scripts.Core.Manager;
+using Scripts.Core.Utils;
+using Scripts.Monster;
+using UnityEngine;
+using StageMonster = Scripts.Monster.Monster;
 
 namespace Scripts.Core
 {
@@ -41,7 +46,50 @@ namespace Scripts.Core
                 Check(StageCatalogRules.MainEnemy(chapter, 10).HP > StageCatalogRules.MainEnemy(chapter - 1, 10).HP, $"continuous growth {chapter}");
             foreach (string flow in new[] { "GoldClear", "RubyClear" })
                 Check(StageCatalogRules.Database.TryGetKillCountFlow(flow, out var record) && record.DefeatAction == eStageFlowAction.AwaitDefeatChoice, $"timed defeat result {flow}");
+            CheckRepeatSession(Check);
             return new { passed = true, count = checks.Count, checks };
+        }
+
+        private static void CheckRepeatSession(Action<bool, string> check)
+        {
+            var owner = new GameObject("RepeatSessionAcceptance") { hideFlags = HideFlags.HideAndDontSave };
+            owner.SetActive(false);
+            try
+            {
+                var spawner = owner.AddComponent<MonsterSpawner>();
+                var monster = owner.AddComponent<StageMonster>();
+                var provider = new StageDefinitionProvider(StageCatalogRules.Database);
+                if (!provider.TryGet(eStage.Stage1_1, out var definition))
+                    throw new InvalidOperationException("Repeat acceptance requires stage 1-1.");
+                var session = new StageSession(definition, new MainStageRule(), spawner)
+                {
+                    UsesMainWaveBatch = true,
+                    IsRepeatHunt = true
+                };
+                string runId = session.RunId;
+                var controller = session.SpawnController;
+                StageActionSequence Sequence() => new(new StageActionContext(session, controller, null, null),
+                    Array.Empty<StageActionTask>());
+                int results = 0;
+                session.OnResultProduced += (_, _) => results++;
+                session.Enter(Sequence());
+                for (int set = 1; set <= 3; set++)
+                {
+                    check(session.RegisterMonster(monster), $"set {set} accepts the same pooled monster");
+                    session.CompleteSpawning();
+                    monster.OnDead();
+                    session.Tick(0f, 0f);
+                    check(session.IsCleared && results == set && session.TotalKillCount == 1 && session.LastKillSequence == set,
+                        $"set {set} records its kill exactly once and advances the session sequence");
+                    if (set == 3) break;
+                    check(session.RestartHunt(Sequence()) && session.RunId == runId &&
+                        ReferenceEquals(session.SpawnController, controller) && session.TotalKillCount == 0 &&
+                        session.LastKillSequence == set && !session.IsCleared && !session.HasPendingResult,
+                        $"set {set} resets wave counters and retains the session, spawn controller and kill sequence");
+                }
+                session.Exit();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(owner); }
         }
     }
 }

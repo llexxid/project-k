@@ -104,13 +104,13 @@ namespace KingdomIdle.UGUI
             {
                 case "state": Snapshot(command.id); break;
                 case "guide-preview":
-                    var guide = Direction.GameDirectManager.Instance;
-                    if (guide == null) throw new InvalidOperationException("GameDirectManager is not ready.");
+                    var guide = Direction.TutorialManager.Instance;
+                    if (guide == null) throw new InvalidOperationException("TutorialManager is not ready.");
                     bool accepted = guide.RequestPlay(command.value, true);
                     Write(command.id, new { accepted, guide.ActiveSequenceId, guide.PendingCount, guide.LastError });
                     break;
                 case "guide-cancel":
-                    Direction.GameDirectManager.Instance?.CancelCurrent();
+                    Direction.TutorialManager.Instance?.CancelCurrent();
                     Write(command.id, new { cancelled = true });
                     break;
                 case "language": _view.presentation.SetLanguage(command.value == "en", true); Snapshot(command.id); break;

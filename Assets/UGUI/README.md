@@ -125,15 +125,15 @@ Unity 메뉴 **GameTest → Notice Test → 타이틀 업데이트 안내 확인
 
 `UguiTypeNavPass.ApplyMainNavigation()`은 기존 `Screen_Main`에 상점 탭만 추가·연결한다. `GachaPanelPrefabGens.Prepare()`는 현재 뽑기 프리팹의 콘텐츠를 새 패널 크기에 맞춰 재배치한다. 정상 로그인 후 `GachaPanelValidation.Run()`으로 비율·안전 영역 모의·HUD와 하단바 유지·팝업·천장 표시를 검사한다. 0.20.0의 전체 화면 구성과 `Panel_Gacha_Old`, 당시 `Recordings/Gacha20261101`·`AI/validation/gacha-fullscreen-20261101` 기록은 과거 구현 출처이며 현재 레이아웃의 규격으로 사용하지 않는다. 새 캡처·성능 수치·QA 기록은 저장소 밖에 보관한다.
 
-`bootstrap/GameManager → Direction.GameDirectManager → FeatureGuidePlayer → UguiFeatureGuideSurface → FeatureGuideView`로 실행한다. Manager는 큐·저장·계정 수명을 소유하는 MonoBehaviour이고 Player와 화면 연결부는 일반 C# 클래스다. 실제 프리팹 참조·레이아웃·입력 필터는 MonoBehaviour View가 담당한다.
+`bootstrap/GameManager → Direction.TutorialManager → TutorialPlayer → TutorialSurface → TutorialView`로 실행한다. Manager는 큐·저장·계정 수명을 소유하는 MonoBehaviour이고 Player와 화면 연결부는 일반 C# 클래스다. 실제 프리팹 참조·레이아웃·입력 필터는 MonoBehaviour View가 담당한다.
 
 `Assets/_Project/Data/Direction/`의 `guide_development`, `guide_kingdom_army`, `guide_dungeon`, `guide_gacha`, `guide_mage_tower`는 독립 실습 SO다. 육성은 공격력 1회 강화, 왕국군은 대표 캐릭터의 종합·장비·전직 정보 열람, 던전은 입장 없는 정보 열람, 뽑기는 장비·마탑 스킬 각각 1회 실습이다. 기존 `first_start_menus`와 `first_reincarnation_guide`도 설명형으로 유지한다. 이전 설명형 완료를 새 실습 완료로 이관하지 않는다.
 
 ```csharp
 // SO를 직접 전달하면 카탈로그 등록 없이도 요청할 수 있다.
-bool accepted = Direction.GameDirectManager.Instance.RequestPlay(sequenceSO);
+bool accepted = Direction.TutorialManager.Instance.RequestPlay(sequenceSO);
 // ID 호출은 bootstrap의 sequences에 SO를 등록해야 한다.
-Direction.GameDirectManager.Instance.RequestPlay("guide_development");
+Direction.TutorialManager.Instance.RequestPlay("guide_development");
 ```
 
 반환값은 접수 여부이며 완료 여부가 아니다. 동일 ID가 실행·대기 중이거나 이미 완료·건너뛰기 상태이면 거절하며 `LastError`로 이유를 제공한다. 다른 ID는 FIFO로 진행한다. `CancelCurrent()` 또는 실습의 ‘나중에 계속’은 완료·건너뛰기를 기록하지 않는다. 설명형만 `preview:true`로 저장 없이 반복할 수 있으며 실습형 preview는 거절한다.
@@ -168,7 +168,7 @@ bootstrap부터 Play하고 메인 화면에 진입한다. Unity 상단 `GameTest
 
 과거 `Validate new player startup`은 로컬 원장에 의존한 검사이므로 실행을 거절한다. 새로운 서버 진행 검사는 원본 로컬 기록 보존, 누락 스냅샷 보류, 정상 빈 기록 시작, 완료 억제, 계정 전환과 저장 응답 처리를 구분한다. QA 결과는 레포지토리 밖에 보관한다.
 
-`GameTest` 순차 실행은 현재 계정에서 미완료인 안내만 요청한다. 완료·건너뛰기 항목은 ID와 함께 `안내 생략` 일반 로그를 남기며 기록을 초기화하지 않는다. 패널 복원 직후 대상이 화면·마스크 밖에 있으면 `FeatureGuideView.TryRefreshLayout`은 false를 반환하고 호출자가 입력·참조를 정리한다. Player가 같은 미확인 단계를 다시 표시하므로 일시적인 레이아웃 미준비를 완료나 오류로 취급하지 않는다.
+`GameTest` 순차 실행은 현재 계정에서 미완료인 안내만 요청한다. 완료·건너뛰기 항목은 ID와 함께 `안내 생략` 일반 로그를 남기며 기록을 초기화하지 않는다. 패널 복원 직후 대상이 화면·마스크 밖에 있으면 `TutorialView.TryRefreshLayout`은 false를 반환하고 호출자가 입력·참조를 정리한다. Player가 같은 미확인 단계를 다시 표시하므로 일시적인 레이아웃 미준비를 완료나 오류로 취급하지 않는다.
 
 튜토리얼 서버 초기화 API가 없으므로 기존 실제 계정의 안내 초기화 메뉴는 실행하지 않는다. 로컬 진행·실습 성공·체험 주화 지급 기록이나 보유 재화·강화·장비·스킬을 지우지 않는다. 순수 미리보기와 격리 응답 검증으로 재현하고, 실제 계정 테스트는 서버에 남아 있는 진행부터 이어간다.
 
@@ -189,7 +189,7 @@ bootstrap부터 Play하고 메인 화면에 진입한다. Unity 상단 `GameTest
 
 ## 퀘스트 패널
 
-`UIManager → GuidePanelController.Populate → BalanceQuestPanel.Bind`로 연결한다. `GuidePanelView`는 탭 부모·현재 가이드 카드·스크롤 목록의 직렬화 참조를 보관한다. 실제 패널 데이터는 `TutorialManager`가 아닌 `QuestManager.GetSnapshot(SelectedCategory)`에서 읽는다.
+`UIManager → GuidePanelController.Populate → BalanceQuestPanel.Bind`로 연결한다. `GuidePanelView`는 탭 부모·현재 가이드 카드·스크롤 목록의 직렬화 참조를 보관한다. 패널 데이터는 `QuestManager.GetSnapshot(SelectedCategory)`에서 읽는다.
 
 - 공용 `Items/Item_NavTabButton.prefab`을 패널마다 네 개 생성하고 `NavTabButtonView`로 선택 상태를 표시한다. 선택 탭이 바뀌면 기존 스크롤 목록 하나에 해당 범주만 바인딩한다.
 - 최초 열기는 가이드 탭이다. 다른 패널에 덮였다 돌아오면 선택을 유지하고 최신 값을 다시 읽는다. 완전히 닫힌 패널은 파괴되므로 새로 열면 가이드부터 시작한다.

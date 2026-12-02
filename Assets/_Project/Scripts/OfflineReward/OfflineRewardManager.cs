@@ -20,6 +20,7 @@ namespace KingdomIdle.OfflineRewards
         public PlayFabError LastFailure { get; private set; }
         private bool _ready;
         private bool _holdsHunts;
+        private StageManager _pausedStage;
         private OfflineRewardClaimResult _pendingAdBonus;
         private long _networkGeneration = -1;
         private GameplayLoading.Scope _claimLoading;
@@ -85,9 +86,30 @@ namespace KingdomIdle.OfflineRewards
             LastFailure = null;
             StageManager.Instance?.HoldHunts();
             _holdsHunts = StageManager.Instance != null;
-            decimal kpm = Math.Max(0m, Math.Min(30m, LocalProgression.State.OfflineKpm));
-            network.Call<OnClaimOfflineRewardRequestDTO, OnClaimOfflineRewardResponseDTO>(new OnClaimOfflineRewardRequestDTO { KillsPerMinute = kpm },
-                response => ApplyServerResult(kpm, response, onCompleted), error => RejectServerResult(kpm, error, onCompleted));
+            var stage = StageManager.Instance;
+            if (stage?.IsMainWaveBatchActive == true)
+            {
+                _pausedStage = stage;
+                _pausedStage.PauseMainBattleForOfflineClaim(true);
+            }
+            void SendClaim()
+            {
+                if (!IsBusy || !ReferenceEquals(network, NetworkManager.Instance) || generation != network.AccountGeneration) return;
+                decimal kpm = Math.Max(0m, Math.Min(30m, LocalProgression.State.OfflineKpm));
+                network.Call<OnClaimOfflineRewardRequestDTO, OnClaimOfflineRewardResponseDTO>(new OnClaimOfflineRewardRequestDTO { KillsPerMinute = kpm },
+                    response => ApplyServerResult(kpm, response, onCompleted), error => RejectServerResult(kpm, error, onCompleted));
+            }
+            if (EconomyBatchProgression.SupportsMainWaveBatch && EconomyBatchProgression.HasPendingMainCombat(LocalProgression.State))
+            {
+                void OnMainSettled(bool ok)
+                {
+                    if (!IsBusy || !ReferenceEquals(network, NetworkManager.Instance) || generation != network.AccountGeneration) return;
+                    if (ok) SendClaim();
+                    else RejectServerResult(0, NetworkManager.CreateError("IntegrationPending", "온라인 사냥 정산을 먼저 확인해야 합니다."), onCompleted);
+                }
+                if (!EconomyBatchProgression.FlushBeforeWrite(OnMainSettled)) OnMainSettled(false);
+            }
+            else SendClaim();
         }
 
         /// <summary>응답의 레벨·경험치·재화 절대값을 한 트랜잭션으로 쓴다. 획득량은 팝업 표시에만 쓴다.</summary>
@@ -185,6 +207,8 @@ namespace KingdomIdle.OfflineRewards
 
         private void ReleaseHunts()
         {
+            if (_pausedStage != null) _pausedStage.PauseMainBattleForOfflineClaim(false);
+            _pausedStage = null;
             if (!_holdsHunts) return;
             _holdsHunts = false;
             StageManager.Instance?.ReleaseHunts();

@@ -10,7 +10,7 @@ namespace Scripts.Core.Manager
         private bool _mainStageRequestPending;
 
         /// <summary>기존 처치를 정산한 뒤 서버가 확정한 메인 위치로 이동한다.</summary>
-        private bool RequestMainStageChange(eStage target, bool loop)
+        private bool RequestMainStageChange(eStage target, bool loop, bool repeatBossEntry = false)
         {
             var network = NetworkManager.Instance;
             var user = UserManager.Instance;
@@ -21,7 +21,7 @@ namespace Scripts.Core.Manager
                 _mainStageRequestPending || _dungeonRequestPending || _huntSyncFailed || _onHuntsSettled != null ||
                 _huntsHeld || RubyProgression.IsBusy || GameManager.Instance?.Reincarnation?.IsBusy == true ||
                 LocalProgression.State.PendingMainCompletion != null ||
-                (_currentState == eStageRunState.Resolving && _currentSession?.IsCleared == true && !IsMainDefeatSettlement) ||
+                (_currentState == eStageRunState.Resolving && _currentSession?.IsCleared == true && !IsMainDefeatSettlement && !repeatBossEntry) ||
                 !string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon) ||
                 !TryGetStageDefinition(target, out var definition) || !definition.Enabled)
                 return false;
@@ -92,7 +92,16 @@ namespace Scripts.Core.Manager
             if (FlushPendingHunts(ok =>
             {
                 if (!IsCurrent()) return;
-                if (!ok) { Stop("전투 보상 정산을 확인하지 못해 이동을 중단했습니다. 재접속해 주세요."); return; }
+                if (!ok)
+                {
+                    if (_mainBatchRollback)
+                    {
+                        _mainStageRequestPending = false;
+                        EndStageLoading();
+                    }
+                    else Stop("전투 보상 정산을 확인하지 못해 이동을 중단했습니다. 재접속해 주세요.");
+                    return;
+                }
                 // 정산 중 갱신될 수 있으므로 FromStage는 큐가 모두 끝난 뒤 읽는다.
                 fromStage = LocalProgression.State.MainStage;
                 _currentState = eStageRunState.Entering;

@@ -36,10 +36,15 @@ namespace Scripts.Core
         public StageRuleResult PendingResult { get; private set; }
         public bool IsCleared => _spawningCompleted && _monsters.Count <= 0;
         public int RemainingMonsterCount => _monsters.Count;
+        public bool UsesMainWaveBatch { get; set; }
+        public bool IsRepeatHunt { get; set; }
+        public int LastKillSequence { get; private set; }
+        internal StageSpawnController SpawnController { get; } = new();
         
         private IStageRule _rule;
         private readonly HashSet<Monster> _monsters = new();
         private readonly Dictionary<eMonsterType, int> _killCounts = new();
+        private readonly List<(Monster Monster, int Allocation)> _defeated = new();
         private readonly MonsterSpawner _monsterSpawner;
         private StageActionSequence _actionSequence;
 
@@ -71,6 +76,20 @@ namespace Scripts.Core
         /// <summary>몬스터 등록을 받을 수 있도록 세션을 시작한다.</summary>
         public void Enter(StageActionSequence actionSequence)
         {
+            StartSet(actionSequence);
+            _rule.Enter(this);
+        }
+
+        internal bool RestartHunt(StageActionSequence actionSequence)
+        {
+            if (!IsRepeatHunt || !IsRunning || !_resultDispatched || !IsCleared) return false;
+            ReleaseDefeated();
+            StartSet(actionSequence);
+            return true;
+        }
+
+        private void StartSet(StageActionSequence actionSequence)
+        {
             _actionSequence = actionSequence ?? throw new ArgumentNullException(nameof(actionSequence));
             IsRunning = true;
             IsBattleRunning = false;
@@ -84,7 +103,6 @@ namespace Scripts.Core
             EarnedGold = 0;
             
             SetTimeLimit(Definition.TimeLimitSec);
-            _rule.Enter(this);
         }
 
         public void Tick(float deltaTime, float unscaledDeltaTime)
@@ -147,6 +165,7 @@ namespace Scripts.Core
             IsRunning = false;
             IsBattleRunning = false;
             _rule.Exit(this);
+            ReleaseDefeated();
 
             var remainingMonsters = new List<Monster>(_monsters);
             foreach (Monster monster in remainingMonsters)
@@ -160,6 +179,14 @@ namespace Scripts.Core
             HasPendingResult = false;
             PendingResult = StageRuleResult.None;
             _actionSequence = null;
+        }
+
+        private void ReleaseDefeated()
+        {
+            foreach (var (monster, allocation) in _defeated)
+                if (monster != null && monster.IsActive && monster.AllocGen == allocation)
+                    _monsterSpawner.ReleaseMonster(monster.Type, monster);
+            _defeated.Clear();
         }
         public void NotifyPartyDefeated()
         {
@@ -194,6 +221,7 @@ namespace Scripts.Core
                 return;
 
             monster.OnDeath -= HandleMonsterKilled;
+            if (IsRepeatHunt) _defeated.Add((monster, monster.AllocGen));
 
             // 결과 연출 중 발생한 추가 사망은 진행도와 퀘스트 처치 수에 포함하지 않는다.
             if (HasPendingResult)
@@ -202,6 +230,7 @@ namespace Scripts.Core
             _killCounts.TryGetValue(monster.Type, out int killCount);
             _killCounts[monster.Type] = killCount + 1;
             _totalKillCount++;
+            LastKillSequence++;
             if (Definition.Type == eStageType.RubyDungeon && _monsters.Count == 0) TimerRunning = false;
             // 상태 갱신이 끝난 뒤 Rule 판정
             StageRuleResult result =

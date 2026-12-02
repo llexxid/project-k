@@ -56,7 +56,7 @@ namespace Scripts.Core.Manager
             TrySendNextHunt();
         }
 
-        private bool BindMainWaveRun(StageDefinition definition)
+        private bool BindMainWaveRun(StageDefinition definition, bool speculative = false)
         {
             _mainRunForSession = null;
             if (definition.Type != eStageType.Main) return true;
@@ -67,6 +67,8 @@ namespace Scripts.Core.Manager
                 return false;
             }
             var battle = LocalProgression.State.MainBattle;
+            if (speculative && EconomyBatchProgression.SupportsMainWaveBatch && battle != null &&
+                battle.Stage < (long)definition.Id) return true;
             if (battle == null || battle.Stage != (long)definition.Id)
             {
                 StopMainSettlement("서버의 메인 회차를 확인하지 못했습니다. 재접속해 주세요.");

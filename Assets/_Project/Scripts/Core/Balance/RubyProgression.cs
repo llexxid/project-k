@@ -128,8 +128,8 @@ namespace KingdomIdle.Balance
         private static IEnumerator CommitQueuedReset(long generation)
         {
             yield return null;
-            while (generation == LocalProgression.AccountGeneration &&
-                (StageManager.Instance?.CurrentRunState == eStageRunState.Transitioning || Time.timeScale <= 0f)) yield return null;
+            while (generation == LocalProgression.AccountGeneration && WaitingForWave &&
+                (StageManager.Instance?.CurrentRunState != eStageRunState.Running || Time.timeScale <= 0f)) yield return null;
             if (generation != LocalProgression.AccountGeneration || !WaitingForWave || IsBusy) yield break;
             bool experience = LocalProgression.State.PendingRubyReset == 2;
             if (!BeginRequest(true, experience))

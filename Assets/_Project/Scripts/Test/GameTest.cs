@@ -161,7 +161,7 @@ namespace Scripts.Test
 
         /// <summary>현재 안내를 미완료로 중단한다. 확인한 단계와 이미 지급·소비한 재화는 보존한다.</summary>
         [MenuItem("GameTest/Guide Test/현재 안내 나중에 계속")]
-        public static void DeferGuide() => GameDirectManager.Instance?.CancelCurrent();
+        public static void DeferGuide() => TutorialManager.Instance?.CancelCurrent();
 
         /// <summary>PlayMode의 상단 GameTest 메뉴에서 환생 버튼 안내를 요청한다. 실제 환생은 실행하지 않고 안내만 미리본다.</summary>
         [MenuItem("GameTest/Guide Test/환생 안내")]
@@ -180,10 +180,10 @@ namespace Scripts.Test
                 return;
             }
 
-            var directManager = GameDirectManager.Instance;
+            var directManager = TutorialManager.Instance;
             if (directManager == null)
             {
-                Debug.LogWarning("[GameTest] GameDirectManager가 준비되지 않았습니다. bootstrap부터 실행하세요.");
+                Debug.LogWarning("[GameTest] TutorialManager가 준비되지 않았습니다. bootstrap부터 실행하세요.");
                 return;
             }
 

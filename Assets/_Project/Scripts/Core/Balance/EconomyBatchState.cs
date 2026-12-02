@@ -12,14 +12,28 @@ namespace KingdomIdle.Balance
         public EconomyDungeonBattleDTO Dungeon;
         public string LastAppliedRequestId;
         public List<EconomyCommandDTO> Hunts = new();
+        public List<EconomyCommandDTO> MainCommands = new();
+        public List<MainOfflineSample> MainOfflineSamples = new();
+        public List<MainOfflineSample> OfflineSampleHistory = new();
         public List<EconomyRewardEpochCutoffDTO> Cutoffs = new();
 
         public EconomyLocalState Copy() => new()
         {
             Server = EconomyCopies.Copy(Server), Dungeon = EconomyCopies.Copy(Dungeon),
             LastAppliedRequestId = LastAppliedRequestId,
-            Hunts = Hunts.Select(EconomyCopies.Copy).ToList(), Cutoffs = Cutoffs.Select(EconomyCopies.Copy).ToList()
+            Hunts = Hunts.Select(EconomyCopies.Copy).ToList(), MainCommands = MainCommands.Select(EconomyCopies.Copy).ToList(),
+            MainOfflineSamples = new(MainOfflineSamples), OfflineSampleHistory = new(OfflineSampleHistory),
+            Cutoffs = Cutoffs.Select(EconomyCopies.Copy).ToList()
         };
+    }
+
+    [Serializable]
+    public struct MainOfflineSample
+    {
+        public long Stage, EndKillOrdinal;
+        public double Seconds;
+        public int Kills;
+        public bool Repeat;
     }
 
     internal static class EconomyCopies
@@ -29,6 +43,7 @@ namespace KingdomIdle.Balance
         {
             Kind = x.Kind, Mode = x.Mode, ExpectedLevel = x.ExpectedLevel, CountLimit = x.CountLimit, SpendLimit = x.SpendLimit,
             Stage = x.Stage, MainRunId = x.MainRunId, BattleId = x.BattleId, RewardEpoch = x.RewardEpoch, TotalKills = Kills(x.TotalKills),
+            KillDeltas = Kills(x.KillDeltas), EndKillOrdinal = x.EndKillOrdinal, NextAction = x.NextAction, LastKillUtcMs = x.LastKillUtcMs,
             SkillId = x.SkillId, EquipmentInstanceId = x.EquipmentInstanceId,
             QuestClaim = x.QuestClaim == null ? null : new()
             {
@@ -37,7 +52,7 @@ namespace KingdomIdle.Balance
             }
         };
         internal static EconomyRewardEpochCutoffDTO Copy(EconomyRewardEpochCutoffDTO x) => x == null ? null : new()
-        { Epoch = x.Epoch, Stage = x.Stage, MainRunId = x.MainRunId, BattleId = x.BattleId, TotalKills = Kills(x.TotalKills) };
+        { Epoch = x.Epoch, Stage = x.Stage, MainRunId = x.MainRunId, BattleId = x.BattleId, TotalKills = Kills(x.TotalKills), EndKillOrdinal = x.EndKillOrdinal };
         internal static EconomyDungeonBattleDTO Copy(EconomyDungeonBattleDTO x) => x == null ? null : new()
         { BattleId = x.BattleId, DungeonId = x.DungeonId, RunGold = x.RunGold, AcceptedKills = Kills(x.AcceptedKills) };
         internal static EconomyBatchReceiptDTO Copy(EconomyBatchReceiptDTO x) => x == null ? null : new()
@@ -50,14 +65,11 @@ namespace KingdomIdle.Balance
                 SpentGold = r.SpentGold, SpentRuby = r.SpentRuby, SpentArcaneKnowledge = r.SpentArcaneKnowledge, SpentEquipmentStone = r.SpentEquipmentStone,
                 GrantedGold = r.GrantedGold, GrantedExp = r.GrantedExp, ErrorCode = r.ErrorCode,
                 SkillId = r.SkillId, AwakeningLevel = r.AwakeningLevel, SpentFragments = r.SpentFragments,
+                IsFirstClear = r.IsFirstClear, GrantedRewards = CopyRewards(r.GrantedRewards),
                 QuestClaimResults = r.QuestClaimResults?.Select(t => new QuestClaimResultDTO
                 {
                     QuestId = t.QuestId, PeriodKey = t.PeriodKey, Status = t.Status, ErrorCode = t.ErrorCode,
-                    GrantedRewards = t.GrantedRewards?.Select(g => new QuestRewardDTO
-                    {
-                        Kind = g.Kind, CurrencyType = g.CurrencyType, DefinitionId = g.DefinitionId,
-                        Amount = g.Amount, IsDynamicGold = g.IsDynamicGold
-                    }).ToList()
+                    GrantedRewards = CopyRewards(t.GrantedRewards)
                 }).ToList()
             }).ToList()
         };
@@ -69,10 +81,16 @@ namespace KingdomIdle.Balance
             SupportsMageEnhance = x.SupportsMageEnhance, MageEnhanceMode = x.MageEnhanceMode,
             IndependentGrowthFailures = x.IndependentGrowthFailures, EquipmentEnhanceAvailable = x.EquipmentEnhanceAvailable,
             SupportsQuestAwakeningBatch = x.SupportsQuestAwakeningBatch, SupportsQuestAwakeningRecovery = x.SupportsQuestAwakeningRecovery,
+            SupportsMainWaveBatch = x.SupportsMainWaveBatch, AcceptedMainKillOrdinal = x.AcceptedMainKillOrdinal,
             QuestGoldPreview = x.QuestGoldPreview == null ? null : new()
             { BaseAmount = x.QuestGoldPreview.BaseAmount, UsesRubyMultiplier = x.QuestGoldPreview.UsesRubyMultiplier },
             RewardEpochs = x.RewardEpochs.Select(e => new EconomyRewardEpochDTO { Id = e.Id, GoldLevel = e.GoldLevel, ExpLevel = e.ExpLevel }).ToList()
         };
+        private static List<QuestRewardDTO> CopyRewards(List<QuestRewardDTO> rewards) => rewards?.Select(g => new QuestRewardDTO
+        {
+            Kind = g.Kind, CurrencyType = g.CurrencyType, DefinitionId = g.DefinitionId,
+            Amount = g.Amount, IsDynamicGold = g.IsDynamicGold
+        }).ToList();
         internal static bool SameRun(EconomyCommandDTO a, EconomyCommandDTO b) => a.Stage == b.Stage && a.MainRunId == b.MainRunId && a.BattleId == b.BattleId;
         internal static Dictionary<ulong, int> Counts(IEnumerable<HuntResult> kills) => kills?.ToDictionary(x => (ulong)x.MonsterType, x => (int)x.Count) ?? new();
         internal static List<HuntResult> Kills(IReadOnlyDictionary<ulong, int> counts) => counts.OrderBy(x => x.Key)

@@ -18,7 +18,7 @@ namespace Core.Stage.Action
         {
             var context = new StageActionContext(
                 session,
-                new StageSpawnController(),
+                session.SpawnController,
                 spawnLocation,
                 StageCameraDirector.Instance);
 

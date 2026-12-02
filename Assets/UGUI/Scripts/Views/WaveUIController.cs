@@ -343,7 +343,7 @@ namespace KingdomIdle.UGUI
 
             if (status.Failed) Set(_view.lblStage, "정산 확인 필요 · 재접속");
             else if (status.Moving) Set(_view.lblStage, "서버 이동 확인 중…");
-            else if (status.Run == eStageRunState.Resolving) Set(_view.lblStage, "웨이브 정산 중…");
+            else if (status.Run == eStageRunState.Resolving && !_sm.IsRepeatHunting) Set(_view.lblStage, "웨이브 정산 중…");
             else if (status.Run == eStageRunState.Transitioning) Set(_view.lblStage, "스테이지 전환 중…");
             else if (_sm.CurrentDefinition is StageDefinition definition)
                 Set(_view.lblStage, $"스테이지 {definition.StageNumber}-{definition.WaveNumber}  ›");

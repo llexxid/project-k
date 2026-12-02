@@ -27,9 +27,23 @@ namespace KingdomIdle.Balance
                 request.Commands == null || request.Commands.Count < 1 || request.Commands.Count > MaxCommands ||
                 request.RewardEpochCutoffs == null || request.RewardEpochCutoffs.Count > MaxEpochs)
                 Invalid("Invalid economy batch request.");
+            eStage? inferredMainStage = null;
             foreach (var command in request.Commands)
             {
                 if (command == null || !Enum.IsDefined(typeof(EconomyCommandKind), command.Kind)) Invalid("Invalid economy command.");
+                if (IsMainCommand(command))
+                {
+                    if (!ValidMainCommand(command) || command.MainRunId == null && command.Stage != inferredMainStage)
+                        Invalid("Invalid main battle command.");
+                    if (command.Kind == EconomyCommandKind.CompleteMainWave)
+                    {
+                        var transition = global::Core.Stage.MainStageRule.GetNextWave((Scripts.Core.eStage)command.Stage, out var next);
+                        inferredMainStage = command.NextAction == eStageClearAction.Advance && transition == eStageResult.WaveChanged
+                            ? (eStage)next : null;
+                    }
+                    continue;
+                }
+                if (command.KillDeltas != null || command.NextAction.HasValue || command.LastKillUtcMs.HasValue) Invalid("Unexpected main battle fields.");
                 if (command.Kind == EconomyCommandKind.QuestClaim)
                 {
                     if (!ValidQuestCommand(command)) Invalid("Invalid quest claim command.");
@@ -73,8 +87,8 @@ namespace KingdomIdle.Balance
             }
             foreach (var cutoff in request.RewardEpochCutoffs)
             {
-                if (cutoff == null || cutoff.Epoch < 1 || cutoff.Epoch > request.AppliedRewardEpoch) Invalid("Invalid reward epoch cutoff.");
-                ValidateHunt(cutoff.Stage, cutoff.MainRunId, cutoff.BattleId, cutoff.TotalKills);
+                if (!ValidCutoff(cutoff) || cutoff.Epoch > request.AppliedRewardEpoch) Invalid("Invalid reward epoch cutoff.");
+                if (!cutoff.EndKillOrdinal.HasValue) ValidateHunt(cutoff.Stage, cutoff.MainRunId, cutoff.BattleId, cutoff.TotalKills);
             }
             if (request.RewardEpochCutoffs.Select(x => x.Epoch).Distinct().Count() != request.RewardEpochCutoffs.Count)
                 Invalid("Duplicate reward epoch cutoff.");
@@ -82,6 +96,31 @@ namespace KingdomIdle.Balance
 
         internal static bool ValidIdentity(string id, long generation, long sequence) =>
             MainWaveProgression.ValidId(id) && generation > 0 && sequence > 0 && sequence < long.MaxValue;
+
+        internal static bool IsMainCommand(EconomyCommandDTO command) =>
+            command.Kind == EconomyCommandKind.CompleteMainWave || command.EndKillOrdinal.HasValue;
+
+        internal static bool IsBattleCommand(EconomyCommandDTO command) =>
+            command.Kind is EconomyCommandKind.Hunt or EconomyCommandKind.CompleteMainWave;
+
+        internal static bool ValidMainCommand(EconomyCommandDTO command) =>
+            MainWaveProgression.ValidStage((long)command.Stage) && command.BattleId == null &&
+            (command.MainRunId == null || MainWaveProgression.ValidId(command.MainRunId)) &&
+            command.Mode == 0 && command.ExpectedLevel == 0 && command.CountLimit == 0 && command.SpendLimit == 0 &&
+            command.SkillId == null && command.EquipmentInstanceId == null && command.QuestClaim == null &&
+            (command.Kind == EconomyCommandKind.CompleteMainWave
+                ? command.NextAction is eStageClearAction.Advance or eStageClearAction.Repeat && command.RewardEpoch == 0 &&
+                    command.EndKillOrdinal == null && command.TotalKills == null && command.KillDeltas == null && command.LastKillUtcMs == null
+                : command.Kind == EconomyCommandKind.Hunt && command.NextAction == null && command.RewardEpoch > 0 &&
+                    command.EndKillOrdinal > 0 && command.LastKillUtcMs > 0 && (command.KillDeltas == null
+                        ? EconomyCopies.ValidKills(command.TotalKills) && command.TotalKills.Count != 0
+                        : command.TotalKills == null && EconomyCopies.ValidKills(command.KillDeltas) &&
+                            command.KillDeltas.Count != 0 && command.KillDeltas.Sum(x => x.Count) <= 149));
+
+        internal static bool ValidCutoff(EconomyRewardEpochCutoffDTO cutoff) => cutoff != null && cutoff.Epoch > 0 &&
+            (cutoff.EndKillOrdinal.HasValue
+                ? cutoff.EndKillOrdinal >= 0 && (long)cutoff.Stage == 0 && cutoff.MainRunId == null && cutoff.BattleId == null && cutoff.TotalKills == null
+                : EconomyCopies.ValidRun((long)cutoff.Stage, cutoff.MainRunId, cutoff.BattleId) && EconomyCopies.ValidKills(cutoff.TotalKills));
 
         internal static bool ValidEquipmentCommand(EconomyCommandDTO command) =>
             command.EquipmentInstanceId > 0 && !command.SkillId.HasValue && command.Mode == 1 && command.CountLimit == 1 &&
@@ -159,7 +198,7 @@ namespace KingdomIdle.Balance
         {
             if (state == null || state.Version < 1 || !Enum.IsDefined(typeof(MageEnhanceBatchMode), state.MageEnhanceMode) ||
                 !MainWaveProgression.ValidId(state.OwnerClientId) || state.Generation < 1 ||
-                state.NextSequence < 1 || state.RewardEpoch < 1 || revision == null || revision < 0 ||
+                state.NextSequence < 1 || state.RewardEpoch < 1 || state.AcceptedMainKillOrdinal < 0 || revision == null || revision < 0 ||
                 state.GoldRemainderMicros < 0 || state.GoldRemainderMicros >= 1000000 ||
                 state.ExpRemainderMicros < 0 || state.ExpRemainderMicros >= 1000000 ||
                 state.RewardEpochs == null || state.RewardEpochs.Count < 1 || state.RewardEpochs.Count > MaxEpochs ||
@@ -195,6 +234,21 @@ namespace KingdomIdle.Balance
                     Invalid("Invalid economy command result.");
                 bool awaken = result.Kind == EconomyCommandKind.MageAwakening;
                 bool quest = result.Kind == EconomyCommandKind.QuestClaim;
+                bool main = result.Kind == EconomyCommandKind.CompleteMainWave;
+                if (main && result.Status == EconomyCommandStatus.Applied)
+                {
+                    if (result.AppliedCount != 1 || result.GrantedRewards == null || result.GrantedRewards.Any(g =>
+                        g == null || g.Amount <= 0 || g.Amount > long.MaxValue || g.Amount != decimal.Truncate(g.Amount) || g.IsDynamicGold ||
+                        (g.Kind switch
+                        {
+                            RewardKind.Currency => !g.CurrencyType.HasValue || !Enum.IsDefined(typeof(eCurrency), g.CurrencyType.Value) || g.DefinitionId.HasValue,
+                            RewardKind.Equipment => g.CurrencyType.HasValue || g.DefinitionId.GetValueOrDefault() <= 0,
+                            RewardKind.Skill => g.CurrencyType.HasValue || !g.DefinitionId.HasValue || !MageSkillRules.IsAvailable(g.DefinitionId.Value),
+                            _ => true
+                        })))
+                        Invalid("Invalid main wave rewards.");
+                }
+                else if (result.IsFirstClear || result.GrantedRewards != null) Invalid("Unexpected main wave rewards.");
                 if (awaken ? !result.SkillId.HasValue || !MageSkillRules.IsAvailable(result.SkillId.Value) :
                     result.SkillId.HasValue || result.AwakeningLevel.HasValue || result.SpentFragments.HasValue)
                     Invalid("Invalid awakening result target.");
@@ -350,10 +404,13 @@ namespace KingdomIdle.Balance
             for (int i = 0; i < submitted.Commands.Count; i++)
             {
                 var command = submitted.Commands[i]; var result = response.Receipt.Results[i];
-                if (command.Kind != result.Kind || command.Kind is not (EconomyCommandKind.Hunt or EconomyCommandKind.QuestClaim) && result.Status == EconomyCommandStatus.Applied &&
+                if (command.Kind != result.Kind || !IsBattleCommand(command) && command.Kind != EconomyCommandKind.QuestClaim && result.Status == EconomyCommandStatus.Applied &&
                     (result.AppliedCount > command.CountLimit || result.SpentGold > command.SpendLimit || result.SpentRuby > command.SpendLimit ||
                      result.SpentArcaneKnowledge > command.SpendLimit || result.SpentEquipmentStone > command.SpendLimit))
                     Invalid("Economy result exceeds requested limits.");
+                if (command.EndKillOrdinal.HasValue && result.Status == EconomyCommandStatus.Applied &&
+                    command.EndKillOrdinal > response.CurrentState.EconomyBatchState.AcceptedMainKillOrdinal)
+                    Invalid("The confirmed main kill ordinal does not include the applied hunt.");
                 if (command.Kind == EconomyCommandKind.QuestClaim && result.QuestClaimResults != null)
                 {
                     var targets = command.QuestClaim.Targets;

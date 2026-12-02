@@ -17,7 +17,7 @@ namespace KingdomIdle.UGUI.Editor
     {
         private static string Output => Environment.GetEnvironmentVariable("TUTORIAL_PREVIEW_QA_OUTPUT") ?? "C:/GitHub/QA/TutorialPreview-20261104";
 
-        public static UniTask RunAsync(GameObject root, UIManager ui, GameDirectManager manager, Action<bool, string> check)
+        public static UniTask RunAsync(GameObject root, UIManager ui, TutorialManager manager, Action<bool, string> check)
             => throw new InvalidOperationException("로컬 진행·실습 성공·보상 초기화 기반 검증은 중단되었습니다. KingdomIdle.Balance.ServerTutorialAcceptance.Run()으로 서버 계약을 검증하세요.");
 
         public static UniTask RunPreviewAsync(UIManager ui, Action<bool, string> check)
@@ -31,7 +31,7 @@ namespace KingdomIdle.UGUI.Editor
         private static async UniTask ExerciseHiddenGeometry(UIManager ui, Action<bool, string> check)
         {
             var overlay = Object.Instantiate(ui.Catalog.overlayFeatureGuide, ui.LayerOverlays, false);
-            var view = overlay.GetComponent<FeatureGuideView>();
+            var view = overlay.GetComponent<TutorialView>();
             var viewport = new GameObject("GuideGeometryViewport", typeof(RectTransform), typeof(UnityEngine.UI.RectMask2D));
             var target = new GameObject("GuideGeometryTarget", typeof(RectTransform));
             try

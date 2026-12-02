@@ -14,6 +14,12 @@ public sealed class HpBarManager : MonoBehaviour
 
     [Header("World Position")]
     [SerializeField] private float worldGap = 0.15f;
+    [SerializeField] private CanvasGroup battlefieldCanvas;
+
+    internal void SetBattlefieldOpacity(float opacity)
+    {
+        if (battlefieldCanvas != null && battlefieldCanvas.alpha != opacity) battlefieldCanvas.alpha = opacity;
+    }
 
     private readonly Dictionary<Monster, Binding> _bindings = new();
     private readonly List<Monster> _pendingRemoval = new();

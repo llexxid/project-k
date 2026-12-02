@@ -9,7 +9,7 @@ namespace KingdomIdle.UGUI
     /// <summary>투명 입력 막에서 실제 최상단 UI를 검사한다. 강조 구멍의 좌표만으로 무관한 버튼을 통과시키지 않는다.</summary>
     public sealed class FeatureGuideInputGate : MonoBehaviour, ICanvasRaycastFilter
     {
-        public FeatureGuideView Owner { get; set; }
+        public TutorialView Owner { get; set; }
         private readonly List<Canvas> _canvases = new();
 
         /// <summary>안내가 숨겨질 때 임시 탐색 참조를 비운다. 다음 표시의 입력 검사에서 현재 Canvas 목록을 다시 수집한다.</summary>

@@ -7,7 +7,7 @@ using UnityEngine.EventSystems;
 namespace KingdomIdle.UGUI
 {
     /// <summary>표시와 터치만 담당하는 프리팹 View다. 실제 버튼을 옮기지 않고 같은 위치에 강조 테두리를 그린다.</summary>
-    public sealed class FeatureGuideView : MonoBehaviour
+    public sealed class TutorialView : MonoBehaviour
     {
         [SerializeField] internal CanvasGroup inputGroup;
         [SerializeField] internal RectTransform[] dimPanels;

@@ -9,7 +9,7 @@ namespace Protocol.Message.Dto
     public enum EconomyCommandKind
     {
         Hunt = 0, GoldAttack = 1, GoldHealth = 2, RubyGold = 3, RubyExperience = 4,
-        MageEnhance = 5, EquipmentEnhance = 6, QuestClaim = 7, MageAwakening = 8
+        MageEnhance = 5, EquipmentEnhance = 6, QuestClaim = 7, MageAwakening = 8, CompleteMainWave = 9
     }
     public enum EconomyCommandStatus { Applied = 0, Rejected = 1, Unprocessed = 2 }
     public enum EconomyBatchStatus { Completed = 0, NotFound = 1, Conflict = 2, Retired = 3 }
@@ -53,6 +53,20 @@ namespace Protocol.Message.Dto
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? SkillId { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? EquipmentInstanceId { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public EconomyQuestClaimDTO QuestClaim { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<HuntResult> KillDeltas { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? EndKillOrdinal { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public eStageClearAction? NextAction { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? LastKillUtcMs { get; set; }
+
+        private bool UsesMainWaveBatch => Kind == EconomyCommandKind.CompleteMainWave || EndKillOrdinal.HasValue;
+        public bool ShouldSerializeMode() => !UsesMainWaveBatch;
+        public bool ShouldSerializeExpectedLevel() => !UsesMainWaveBatch;
+        public bool ShouldSerializeCountLimit() => !UsesMainWaveBatch;
+        public bool ShouldSerializeSpendLimit() => !UsesMainWaveBatch;
+        public bool ShouldSerializeBattleId() => !UsesMainWaveBatch;
+        public bool ShouldSerializeMainRunId() => !UsesMainWaveBatch || MainRunId != null;
+        public bool ShouldSerializeRewardEpoch() => Kind != EconomyCommandKind.CompleteMainWave;
+        public bool ShouldSerializeTotalKills() => !UsesMainWaveBatch || TotalKills != null;
     }
 
     public sealed class EconomyQuestClaimDTO
@@ -88,6 +102,8 @@ namespace Protocol.Message.Dto
         public int? SkillId { get; set; }
         public int? AwakeningLevel { get; set; }
         public int? SpentFragments { get; set; }
+        public bool IsFirstClear { get; set; }
+        public List<QuestRewardDTO> GrantedRewards { get; set; }
     }
 
     public sealed class EconomyBatchReceiptDTO
@@ -153,6 +169,8 @@ namespace Protocol.Message.Dto
         public bool EquipmentEnhanceAvailable { get; set; }
         public bool SupportsQuestAwakeningBatch { get; set; }
         public bool SupportsQuestAwakeningRecovery { get; set; }
+        public bool SupportsMainWaveBatch { get; set; }
+        public long AcceptedMainKillOrdinal { get; set; }
         public QuestGoldPreviewDTO QuestGoldPreview { get; set; }
         public MageEnhanceBatchMode MageEnhanceMode { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore), JsonConverter(typeof(IndependentGrowthFailuresConverter))]
@@ -188,6 +206,12 @@ namespace Protocol.Message.Dto
         public string MainRunId { get; set; }
         public string BattleId { get; set; }
         public List<HuntResult> TotalKills { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? EndKillOrdinal { get; set; }
+
+        public bool ShouldSerializeStage() => !EndKillOrdinal.HasValue;
+        public bool ShouldSerializeMainRunId() => !EndKillOrdinal.HasValue;
+        public bool ShouldSerializeBattleId() => !EndKillOrdinal.HasValue;
+        public bool ShouldSerializeTotalKills() => !EndKillOrdinal.HasValue;
     }
 
     internal sealed class IndependentGrowthFailuresConverter : JsonConverter<bool>

@@ -50,27 +50,34 @@ namespace KingdomIdle.Balance
             _seconds = 0;
             return LocalProgression.Execute("battle-start", s => {
                 var type = session.Definition.Type;
-                if (type == eStageType.Main) s.CycleFrontierStage = Math.Max(s.CycleFrontierStage, (long)session.Definition.Id);
+                if (type == eStageType.Main && !session.UsesMainWaveBatch) s.CycleFrontierStage = Math.Max(s.CycleFrontierStage, (long)session.Definition.Id);
                 if (type != eStageType.Main && (s.ServerDungeonId != (long)session.Definition.Id || string.IsNullOrEmpty(s.ActiveDungeon))) return false;
                 s.ActiveBattleId = session.RunId; s.LastKillSequence = 0;
                 s.LastActiveUtc = LocalProgression.UtcNow;
                 return true;
             });
         }
-        public static bool Kill(StageSession session, Monster monster)
+        public static bool Kill(StageSession session, Monster monster, Protocol.Message.Data.eStageClearAction? mainCompletion = null)
         {
             long committedGold = 0;
             // 정의 보상은 전투 HUD에만 표시한다. 지갑·경험치·드롭은 서버 응답으로 확정한다.
             bool ok = LocalProgression.Execute("battle-kill", s => {
-                if (s.ActiveBattleId != session.RunId || session.TotalKillCount <= s.LastKillSequence) return false;
-                if (EconomyBatchProgression.Available && !RecordHunt(s, session)) return false;
+                if (s.ActiveBattleId != session.RunId || session.LastKillSequence <= s.LastKillSequence) return false;
+                if (session.UsesMainWaveBatch)
+                {
+                    if (!EconomyBatchProgression.RecordMainCombat(s, session, monster.Type, mainCompletion)) return false;
+                    if (session.IsCleared && session.Definition.WaveNumber <= 10)
+                        EconomyBatchProgression.RecordMainOfflineSample(s, session, Math.Max(.01, _seconds));
+                }
+                else if (EconomyBatchProgression.Available && !RecordHunt(s, session)) return false;
                 committedGold = monster.BalanceReward.Gold;
-                s.Kills = checked(s.Kills + 1); s.LastKillSequence = session.TotalKillCount;
+                s.Kills = checked(s.Kills + 1); s.LastKillSequence = session.LastKillSequence;
                 s.LastActiveUtc = LocalProgression.UtcNow;
                 return true;
             });
             if (!ok) { UnityEngine.Time.timeScale = 0; KingdomIdle.UGUI.UIManager.Instance?.ShowToast("보상 저장에 실패해 전투를 멈췄습니다. 저장 공간 확인 후 재접속해 주세요."); }
             if (ok) session.EarnedGold = checked(session.EarnedGold + committedGold);
+            if (ok && session.IsRepeatHunt && session.IsCleared) _seconds = 0;
             return ok;
         }
 

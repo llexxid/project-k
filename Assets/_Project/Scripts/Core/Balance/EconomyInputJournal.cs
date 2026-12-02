@@ -113,6 +113,8 @@ namespace KingdomIdle.Balance
         internal static bool ValidCommand(EconomyCommandDTO c)
         {
             if (c == null || !Enum.IsDefined(typeof(EconomyCommandKind), c.Kind)) return false;
+            if (EconomyBatchProtocol.IsMainCommand(c)) return EconomyBatchProtocol.ValidMainCommand(c);
+            if (c.NextAction.HasValue || c.KillDeltas != null || c.LastKillUtcMs.HasValue) return false;
             if (c.Kind == EconomyCommandKind.QuestClaim) return EconomyBatchProtocol.ValidQuestCommand(c);
             if (c.QuestClaim != null) return false;
             if (c.Kind == EconomyCommandKind.EquipmentEnhance) return EconomyBatchProtocol.ValidEquipmentCommand(c);
@@ -137,6 +139,15 @@ namespace KingdomIdle.Balance
             {
                 var fields = new { Kind = (int)x.Kind, x.Mode, x.ExpectedLevel, x.CountLimit, x.SpendLimit, Stage = (long)x.Stage,
                     x.MainRunId, x.BattleId, x.RewardEpoch, TotalKills = Kills(x.TotalKills) };
+                if (EconomyBatchProtocol.IsMainCommand(x))
+                {
+                    var main = JObject.FromObject(fields);
+                    if (x.KillDeltas != null) main.Add(nameof(x.KillDeltas), JArray.FromObject(Kills(x.KillDeltas)));
+                    if (x.EndKillOrdinal.HasValue) main.Add(nameof(x.EndKillOrdinal), x.EndKillOrdinal.Value);
+                    if (x.NextAction.HasValue) main.Add(nameof(x.NextAction), (int)x.NextAction.Value);
+                    if (x.LastKillUtcMs.HasValue) main.Add(nameof(x.LastKillUtcMs), x.LastKillUtcMs.Value);
+                    return main;
+                }
                 if (x.QuestClaim != null)
                 {
                     var quest = JObject.FromObject(fields);
@@ -159,11 +170,18 @@ namespace KingdomIdle.Balance
                 mage.Add(nameof(x.SkillId), x.SkillId.Value);
                 return mage;
             }
+            object Cutoff(EconomyRewardEpochCutoffDTO x)
+            {
+                var fields = new { x.Epoch, Stage = (long)x.Stage, x.MainRunId, x.BattleId, TotalKills = Kills(x.TotalKills) };
+                if (!x.EndKillOrdinal.HasValue) return fields;
+                var cutoff = JObject.FromObject(fields);
+                cutoff.Add(nameof(x.EndKillOrdinal), x.EndKillOrdinal.Value);
+                return cutoff;
+            }
             var body = new
             {
                 r.RequestId, r.Generation, r.Sequence, r.ExpectedEconomyRevision, r.AppliedRewardEpoch, r.AcknowledgedRequestId,
-                RewardEpochCutoffs = r.RewardEpochCutoffs.OrderBy(x => x.Epoch).Select(x => new
-                { x.Epoch, Stage = (long)x.Stage, x.MainRunId, x.BattleId, TotalKills = Kills(x.TotalKills) }).ToArray(),
+                RewardEpochCutoffs = r.RewardEpochCutoffs.OrderBy(x => x.Epoch).Select(Cutoff).ToArray(),
                 Commands = r.Commands.Select(Command).ToArray()
             };
             string json;

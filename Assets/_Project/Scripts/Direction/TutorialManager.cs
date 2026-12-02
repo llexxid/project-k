@@ -14,9 +14,9 @@ namespace Direction
     /// GameManager 오브젝트에 붙고 각 연출 Player의 생성·취소·폐기를 소유한다.
     /// </summary>
     [DisallowMultipleComponent]
-    public sealed class GameDirectManager : MonoBehaviour
+    public sealed class TutorialManager : MonoBehaviour
     {
-        public static GameDirectManager Instance { get; private set; }
+        public static TutorialManager Instance { get; private set; }
         [SerializeField] private GameDirectSequenceSO[] sequences = Array.Empty<GameDirectSequenceSO>();
         private readonly Queue<Request> _queue = new();
         private readonly HashSet<string> _requestedIds = new(StringComparer.Ordinal);
@@ -52,7 +52,7 @@ namespace Direction
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
-            _player = new FeatureGuidePlayer(new UguiFeatureGuideSurface());
+            _player = new TutorialPlayer(new TutorialSurface());
         }
 
         /// <summary>활성 기간에만 계정 변경을 관찰한다. 계정마다 별도 실행 세대를 사용한다.</summary>
