@@ -38,6 +38,7 @@ namespace KingdomIdle.UGUI.Editor
             // 전체 화면 기준이 정확하다. (팀원 HP바 구조 병합, 2026-08-26)
             var battleArea = F.Container(rootRt, "BattleUIArea");
             F.Stretch(battleArea);
+            var battlefieldCanvas = battleArea.gameObject.AddComponent<CanvasGroup>();
 
             // 데미지 텍스트 레이어 — 중첩 Canvas로 리빌드 격리(레이캐스터 없음 = 입력 통과).
             var damageLayer = F.Container(battleArea, "DamageTextLayer");
@@ -49,7 +50,10 @@ namespace KingdomIdle.UGUI.Editor
             F.Stretch(hpbarLayer);
             hpbarLayer.gameObject.AddComponent<Canvas>();
             var hpBarPool = hpbarLayer.gameObject.AddComponent<HpBarPool>();
-            hpbarLayer.gameObject.AddComponent<HpBarManager>();
+            var hpBarManager = hpbarLayer.gameObject.AddComponent<HpBarManager>();
+            var hpBarManagerSo = new SerializedObject(hpBarManager);
+            hpBarManagerSo.FindProperty("battlefieldCanvas").objectReferenceValue = battlefieldCanvas;
+            hpBarManagerSo.ApplyModifiedPropertiesWithoutUndo();
 
             // HpBarPool.hpBar 는 전역 네임스페이스의 private 필드 — SerializedObject 로 배선
             var hpBarPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(

@@ -306,8 +306,71 @@ namespace KingdomIdle.Balance
                 CheckFencesAndDiscard(Check);
                 CheckStorageRetry(Check);
                 CheckIndependentGrowthRecovery(Check);
+                CheckMainStartupReplay(Check);
             }
             return new { passed = checks.Count, checks };
+        }
+
+        private static void CheckMainStartupReplay(Action<bool, string> check)
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var core = typeof(EconomyBatchProgression);
+            FieldInfo Field(string name) => core.GetField(name, flags);
+            void Set(string name, object value) => Field(name).SetValue(null, value);
+            void Call(string name, params object[] args) => core.GetMethod(name, flags).Invoke(null, args);
+            var previousNetwork = NetworkManager.Instance;
+            var previousClientId = Field("_clientId").GetValue(null);
+            var owner = new GameObject("MainBatchStartupAcceptance");
+            owner.SetActive(false);
+            try
+            {
+                Call("ResetAccount");
+                var network = owner.AddComponent<NetworkManager>();
+                NetworkManager.Instance = network;
+                typeof(NetworkManager).GetProperty(nameof(NetworkManager.LoginState)).SetValue(network, GameLoginState.Ready);
+                Set("_clientId", Id);
+                LocalProgression.OpenTestAccount("main-recovery-" + Guid.NewGuid().ToString("N"));
+
+                var absent = EconomyBatchContractAcceptance.Fixture();
+                absent.Status = EconomyBatchStatus.NotFound; absent.Receipt = null;
+                absent.CurrentState.EconomyBatchState.NextSequence = 1;
+                absent.CurrentState.EconomyBatchState.OwnerClientId = Id;
+                absent.CurrentState.EconomyBatchState.SupportsMainWaveBatch = true;
+                check(LocalProgression.Execute("main-recovery-snapshot", state =>
+                    EconomyBatchProgression.ApplyServerState(state, absent.CurrentState, absent.EconomyRevision.Value)), "main recovery snapshot saves");
+                EconomyBatchProgression.ReceiveServerState(true);
+                var journal = (EconomyInputJournal)Field("_journal").GetValue(null);
+                var hunt = Hunt(2); hunt.EndKillOrdinal = 2; hunt.LastKillUtcMs = 1796173200000;
+                var gold = new EconomyCommandDTO { Kind = EconomyCommandKind.GoldAttack, Mode = 1, ExpectedLevel = 1, CountLimit = 1, SpendLimit = 100 };
+                var request = new OnEconomyBatchRequestDTO
+                {
+                    RequestId = absent.RequestId, Generation = 1, Sequence = 1, ExpectedEconomyRevision = absent.EconomyRevision.Value,
+                    AppliedRewardEpoch = 1, Commands = new() { hunt, gold }
+                };
+                journal.Data.InFlight = request;
+                journal.Data.InFlightInputs.Add(new() { Sequence = 1, Command = hunt });
+                journal.Data.InFlightInputs.Add(new() { Sequence = 2, Command = gold });
+                journal.Data.Inputs.Add(new()
+                {
+                    Sequence = 3, Held = true, Command = new() { Kind = EconomyCommandKind.RubyGold, Mode = 1, CountLimit = 1, SpendLimit = 20 }
+                });
+                journal.Data.NextInputSequence = 4;
+                journal.Changed(); journal.Pump(true);
+                string hash = EconomyInputJournal.Hash(request);
+                Set("_retryAt", float.MaxValue);
+                check(EconomyBatchProgression.RecoverPending(_ => { }, previousSessionReplaced: true), "same device begins recovery with mixed battle and saved growth");
+                Call("ApplyResult", absent, true);
+                journal.Pump(true);
+                check(journal.Committed.InFlight?.RequestId == request.RequestId && EconomyInputJournal.Hash(journal.Committed.InFlight) == hash &&
+                    journal.Committed.AbandonedRequest == null && journal.Committed.Inputs.Single().Sequence == 3 && !journal.Committed.Inputs.Single().Held,
+                    "NotFound keeps the frozen mixed body and resumes durable queued growth in order");
+            }
+            finally
+            {
+                Call("ResetAccount"); Set("_clientId", previousClientId);
+                NetworkManager.Instance = previousNetwork;
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
         }
 
         private static void CheckFencesAndDiscard(Action<bool, string> check)

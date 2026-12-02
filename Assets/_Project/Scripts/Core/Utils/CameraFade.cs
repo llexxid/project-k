@@ -6,7 +6,7 @@ namespace Scripts.Core.Utils
 {
     /// <summary>
     /// 카메라 앞에 검은 SpriteRenderer를 배치해 게임 화면만 페이드한다.
-    /// UI Toolkit 요소는 별도 렌더링 파이프라인이므로 영향받지 않는다.
+    /// 월드에 고정된 체력바와 피해 숫자도 함께 페이드한다. 공용 HUD는 유지한다.
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public class CameraFade : MonoBehaviour
@@ -68,6 +68,7 @@ namespace Scripts.Core.Utils
         {
             if (_fadeRenderer != null)
                 _fadeRenderer.color = new Color(0, 0, 0, _alpha);
+            HpBarManager.Instance?.SetBattlefieldOpacity(1f - _alpha);
         }
 
         public bool IsFading => _fading;
@@ -88,7 +89,7 @@ namespace Scripts.Core.Utils
         public void FadeOut(float duration, Action onComplete = null)
         {
             StopAllCoroutines();
-            StartCoroutine(FadeRoutine(0f, 1f, duration, onComplete));
+            StartCoroutine(FadeRoutine(_alpha, 1f, duration, onComplete));
         }
 
         public void FadeIn(float duration, Action onComplete = null)
@@ -154,7 +155,9 @@ namespace Scripts.Core.Utils
 
         private void OnDestroy()
         {
-            if (Instance == this) Instance = null;
+            if (Instance != this) return;
+            HpBarManager.Instance?.SetBattlefieldOpacity(1f);
+            Instance = null;
         }
     }
 }

@@ -32,7 +32,7 @@ namespace KingdomIdle.Balance
         }
     }
 
-    public static class EconomyBatchProgression
+    public static partial class EconomyBatchProgression
     {
         public const string FailureMessage = "서버 불안정으로 강화 시도가 실패했습니다. 다시 시도해주세요";
         private const int MaxInputs = 64, MaxBatchKills = 149;
@@ -47,6 +47,7 @@ namespace KingdomIdle.Balance
         private static bool _storageRetryActive, _storageRetryPaused, _storageRetryAllowsInput;
         private static int _storageRetryRemaining, _storageRetrySends;
         private static float _sealAfter, _nextHuntAt, _retryAt;
+        private static float _nextMainSplitAt;
         private static Action<bool> _recoveryDone;
         private sealed class Fence
         {
@@ -92,12 +93,12 @@ namespace KingdomIdle.Balance
                     state.Economy.LastAppliedRequestId != request.RequestId;
             }
         }
-        public static bool HasHeldSpending => _journal?.Data.Inputs.Any(x => x.Held && x.Command.Kind != EconomyCommandKind.Hunt) == true;
+        public static bool HasHeldSpending => _journal?.Data.Inputs.Any(x => x.Held && !EconomyBatchProtocol.IsBattleCommand(x.Command)) == true;
         internal static bool HasPendingFailureNotice => _discardedInputs.Count != 0;
         public static bool IsStorageRetryWaiting => Available && RecoveryComplete && !_recovering && !_externalUnknown && !_blocked &&
             _storageRetryActive && !_storageRetryPaused && _storageRetryAllowsInput && _journal?.Data.InFlight != null;
         public static int PendingSpendingCount => CurrentSession && _journal != null
-            ? _journal.Data.Inputs.Concat(_journal.Data.InFlightInputs).Count(x => x.Command.Kind != EconomyCommandKind.Hunt) : 0;
+            ? _journal.Data.Inputs.Concat(_journal.Data.InFlightInputs).Count(x => !EconomyBatchProtocol.IsBattleCommand(x.Command)) : 0;
         // A quest refresh keeps its place in the send queue while local inputs accumulate behind it.
         public static bool CanAcceptGrowth => Available && RecoveryComplete && (!HasUnknownResult || IsStorageRetryWaiting) && !HasHeldSpending &&
             (!_externalWrite || _externalQuestSnapshotOnly) && !_huntsHeld &&
@@ -134,7 +135,7 @@ namespace KingdomIdle.Balance
             _recovering = _startupMaySplit = _sentThisSession = _huntsHeld = _blocked = false;
             _network = null;
             _recoveryDone = null; _fences.Clear(); _discardedInputs.Clear(); _questCompletions.Clear(); _discardAfterRevision = 0;
-            _retryAt = _sealAfter = _nextHuntAt = 0;
+            _retryAt = _sealAfter = _nextHuntAt = _nextMainSplitAt = 0;
             ResetStorageRetry();
             Status = null; Notify();
         }
@@ -151,7 +152,8 @@ namespace KingdomIdle.Balance
                 _journal ??= new EconomyInputJournal(LocalProgression.EconomyJournalPath, LocalProgression.AccountKey);
                 if (!_supported)
                 {
-                    if (_journal.Data.InFlight != null || _journal.Data.Inputs.Count != 0 || LocalProgression.State.Economy.Hunts.Count != 0)
+                    if (_journal.Data.InFlight != null || _journal.Data.Inputs.Count != 0 ||
+                        LocalProgression.State.Economy.Hunts.Count != 0 || HasPendingMainCombat(LocalProgression.State))
                         MarkBlocked("보존된 경제 입력을 지원하는 서버에서 결과를 먼저 확인해야 합니다.");
                     Notify(); return;
                 }
@@ -162,6 +164,13 @@ namespace KingdomIdle.Balance
                 if (_journal.Data.Generation != 0 && _journal.Data.Generation != metadata.Generation) RetireInputs();
                 if (_journal.Data.Generation != metadata.Generation)
                 { _journal.Data.Generation = metadata.Generation; SaveJournal(); }
+                if (!metadata.SupportsMainWaveBatch && (HasPendingMainCombat(LocalProgression.State) ||
+                    _journal.Data.InFlight?.Commands.Exists(EconomyBatchProtocol.IsMainCommand) == true))
+                {
+                    _supported = false;
+                    MarkBlocked("보존된 메인 전투 기록을 지원하는 서버에서 먼저 확인해야 합니다.");
+                    return;
+                }
                 ReconcileMageInputs(metadata);
                 ReconcileQuestAwakeningInputs(metadata);
                 RestoreStorageRetryDeadline();
@@ -266,6 +275,7 @@ namespace KingdomIdle.Balance
                 foreach (var input in _journal.Data.Inputs) if (!input.Held) yield return input.Command;
             }
             foreach (var hunt in RemainingHunts(state)) yield return hunt;
+            foreach (var command in RemainingMainCommands(state)) yield return command;
         }
 
         public static EconomyInputStatus TryQueueGold(bool attack, int mode, string guideReceipt, out long localSequence) =>
@@ -358,8 +368,11 @@ namespace KingdomIdle.Balance
                 _journal.Data.InFlight == null && LocalProgression.State.PendingMainCompletion != null)
                 return false;
             ResetStorageRetry();
-            _recovering = true; _recoveryDone = completed; _startupMaySplit = previousSessionReplaced && !_sentThisSession;
-            foreach (var input in _journal.Data.Inputs) if (input.Command.Kind != EconomyCommandKind.Hunt) input.Held = true;
+            _recovering = true; _recoveryDone = completed;
+            _startupMaySplit = previousSessionReplaced && !_sentThisSession;
+            bool resumeSavedInputs = SupportsMainWaveBatch;
+            foreach (var input in _journal.Data.Inputs)
+                if (!EconomyBatchProtocol.IsBattleCommand(input.Command)) input.Held = !resumeSavedInputs;
             SaveJournal();
             if (_journal.Data.InFlight != null) { _queryRequired = true; _batchUnknown = true; }
             else
@@ -505,10 +518,14 @@ namespace KingdomIdle.Balance
                 return true;
             })) return false;
             AppendHunts();
+            var main = LocalProgression.State.MainBattle;
             _journal.Data.Inputs.Add(NewInput(new EconomyCommandDTO
             {
-                Kind = EconomyCommandKind.Hunt, RewardEpoch = cutoff.Epoch, Stage = cutoff.Stage,
-                MainRunId = cutoff.MainRunId, BattleId = cutoff.BattleId, TotalKills = EconomyCopies.Kills(cutoff.TotalKills)
+                Kind = EconomyCommandKind.Hunt, RewardEpoch = cutoff.Epoch,
+                Stage = cutoff.EndKillOrdinal.HasValue ? (Protocol.Message.Data.eStage)main.Stage : cutoff.Stage,
+                MainRunId = cutoff.EndKillOrdinal.HasValue ? main.RunId : cutoff.MainRunId,
+                BattleId = cutoff.BattleId,
+                TotalKills = cutoff.EndKillOrdinal.HasValue ? EconomyCopies.Kills(main.AcceptedKills) : EconomyCopies.Kills(cutoff.TotalKills)
             }));
             EnqueueFence(completed);
             _sealAfter = 0; SaveJournal(); Pump(); return true;
@@ -532,6 +549,7 @@ namespace KingdomIdle.Balance
                     return;
                 }
                 if (_recovering && _journal.Data.InFlight == null) FinishRecovery(true);
+                if (_recovering && _journal.Data.InFlight != null) { SendBatch(); return; }
                 if (_storageRetryActive && _journal.Data.InFlight != null) { SendBatch(); return; }
                 if (!_recovered || HasUnknownResult || _externalWrite || LocalProgression.State.PendingMainCompletion != null) return;
                 if (_journal.Data.InFlight != null) { SendBatch(); return; }
@@ -551,21 +569,45 @@ namespace KingdomIdle.Balance
         private static void SealBatch()
         {
             var state = LocalProgression.State;
-            if (RubyProgression.HasPendingRequest && _journal.Data.Inputs.Any(x => !x.Held && x.Command.Kind != EconomyCommandKind.Hunt))
+            if (RubyProgression.HasPendingRequest && _journal.Data.Inputs.Any(x => !x.Held && !EconomyBatchProtocol.IsBattleCommand(x.Command)))
             { MarkUnknown("기존 루비 요청의 결과를 먼저 확인해 주세요."); return; }
             var inputs = new List<EconomyInput>();
             var accepted = Accepted(state);
+            long mainStage = state.MainBattle?.Stage ?? 0;
+            string mainRun = state.MainBattle?.RunId;
+            long ordinal = state.Economy.Server.AcceptedMainKillOrdinal;
+            bool split = false;
             int kills = 0;
             foreach (var input in _journal.Data.Inputs.Where(x => !x.Held))
             {
                 if (_fences.Count != 0 && input.Sequence > _fences.Peek().Sequence) break;
-                if (inputs.Count == EconomyBatchProtocol.MaxCommands) break;
+                bool main = EconomyBatchProtocol.IsMainCommand(input.Command);
+                if (inputs.Count == EconomyBatchProtocol.MaxCommands)
+                { split = main || inputs.Any(x => EconomyBatchProtocol.IsMainCommand(x.Command)); break; }
+                if (main)
+                {
+                    if (Time.realtimeSinceStartup < _nextMainSplitAt) break;
+                    var command = EconomyCopies.Copy(input.Command);
+                    if (!BindMainCommand(command, ref mainStage, ref mainRun))
+                    { MarkUnknown("정산할 메인 전투 회차를 확인하지 못했습니다."); return; }
+                    if (command.EndKillOrdinal is long end)
+                    {
+                        long delta = end - ordinal;
+                        if (delta <= 0 || delta > MaxBatchKills) { MarkUnknown("메인 처치 순번이 올바르지 않습니다."); return; }
+                        if (kills + delta > MaxBatchKills) { split = true; break; }
+                        kills += (int)delta;
+                        ordinal = end;
+                    }
+                    inputs.Add(new EconomyInput { Sequence = input.Sequence, Command = command });
+                    continue;
+                }
                 if (input.Command.Kind == EconomyCommandKind.Hunt)
                 {
                     string run = input.Command.MainRunId ?? input.Command.BattleId;
                     if (!accepted.TryGetValue(run, out var counts)) { MarkUnknown("정산할 전투 회차를 확인하지 못했습니다."); return; }
                     int delta = input.Command.TotalKills.Sum(x => Math.Max(0, x.Count - counts.GetValueOrDefault((ulong)x.MonsterType)));
-                    if (kills + delta > MaxBatchKills) break;
+                    if (kills + delta > MaxBatchKills)
+                    { split = inputs.Any(x => EconomyBatchProtocol.IsMainCommand(x.Command)); break; }
                     kills += delta;
                     foreach (var total in input.Command.TotalKills) counts[(ulong)total.MonsterType] = Math.Max(counts.GetValueOrDefault((ulong)total.MonsterType), total.Count);
                 }
@@ -585,7 +627,8 @@ namespace KingdomIdle.Balance
             };
             EconomyBatchProtocol.ValidateRequest(request);
             _journal.Data.InFlight = request; _journal.Data.InFlightInputs = inputs;
-            foreach (var input in inputs) _journal.Data.Inputs.Remove(input);
+            _journal.Data.Inputs.RemoveAll(x => inputs.Exists(i => i.Sequence == x.Sequence));
+            if (split) _nextMainSplitAt = Time.realtimeSinceStartup + HuntWindow;
             _sealAfter = 0; SaveJournal();
         }
 
@@ -593,6 +636,8 @@ namespace KingdomIdle.Balance
         {
             var request = _journal.Data.InFlight;
             if (request == null || _requestPending || _externalWrite || !TryBeginRetrySend()) return;
+            if (request.Commands.Exists(EconomyBatchProtocol.IsMainCommand))
+                _nextHuntAt = Math.Max(_nextHuntAt, Time.realtimeSinceStartup + HuntWindow);
             _requestPending = true; _sentThisSession = true; _startupMaySplit = false;
             long generation = _localGeneration, networkGeneration = _networkGeneration;
             NetworkManager.Instance.Call<OnEconomyBatchRequestDTO, OnEconomyBatchResponseDTO>(request,
@@ -698,15 +743,19 @@ namespace KingdomIdle.Balance
                 EconomyBatchProtocol.ValidateResponse(response);
                 EconomyBatchProtocol.MatchRequest(response, request);
                 bool alreadyApplied = LocalProgression.State.Economy.LastAppliedRequestId == request.RequestId;
+                bool skillReward = response.Receipt?.Results.Any(x => x.GrantedRewards?.Any(g => g.Kind == RewardKind.Skill) == true) == true;
                 var loot = !alreadyApplied && !_recovering && response.Status == EconomyBatchStatus.Completed &&
                     response.Receipt.Results.Any(x => x.Status == EconomyCommandStatus.Applied &&
-                        (x.Kind == EconomyCommandKind.QuestClaim || x.Kind == EconomyCommandKind.Hunt && x.GrantedGold > 0))
-                    ? KingdomIdle.Rewards.LootNotifications.Capture(false, false) : null;
+                         (x.Kind is EconomyCommandKind.QuestClaim or EconomyCommandKind.CompleteMainWave ||
+                          x.Kind == EconomyCommandKind.Hunt && x.GrantedGold > 0))
+                    ? KingdomIdle.Rewards.LootNotifications.Capture(false, skillReward) : null;
+                bool resetMain = response.Status == EconomyBatchStatus.Completed && RejectsMainCombat(request, response.Receipt);
                 bool saved = LocalProgression.Execute("server-economy-batch", state =>
                 {
                     if (!ApplyServerState(state, response.CurrentState, response.EconomyRevision.Value)) return false;
                     if (response.Status == EconomyBatchStatus.Completed)
                     {
+                        if (!alreadyApplied) ApplyMainReceipt(state, request, response.Receipt, resetMain);
                         state.Economy.LastAppliedRequestId = request.RequestId;
                         for (int i = 0; i < response.Receipt.Results.Count; i++)
                             if (response.Receipt.Results[i].Status == EconomyCommandStatus.Applied && request.Commands[i].Kind == EconomyCommandKind.GoldAttack)
@@ -731,7 +780,7 @@ namespace KingdomIdle.Balance
                         _journal.Data.AbandonedRequest = request; _journal.Data.AbandonedAtRevision = response.EconomyRevision.Value;
                         foreach (var input in _journal.Data.InFlightInputs)
                         {
-                            input.Held = _recovering && input.Command.Kind != EconomyCommandKind.Hunt;
+                            input.Held = _recovering && !metadata.SupportsMainWaveBatch && !EconomyBatchProtocol.IsBattleCommand(input.Command);
                             _journal.Data.Inputs.Add(input);
                         }
                         ClearInFlight(); ResetStorageRetry();
@@ -740,12 +789,15 @@ namespace KingdomIdle.Balance
                         SaveJournal(); Notify();
                         return;
                     }
+                    bool replaySaved = query && _recovering && metadata.SupportsMainWaveBatch &&
+                        metadata.Generation == request.Generation && metadata.NextSequence == request.Sequence;
+                    if (replaySaved) return;
                     bool split = query && _recovering && _startupMaySplit && !_sentThisSession &&
                         response.CurrentState.EconomyBatchState.Generation == request.Generation && response.CurrentState.EconomyBatchState.NextSequence == request.Sequence;
                     if (split)
                     {
                         _journal.Data.AbandonedRequest = request; _journal.Data.AbandonedAtRevision = response.EconomyRevision.Value;
-                        foreach (var input in _journal.Data.InFlightInputs) { input.Held = input.Command.Kind != EconomyCommandKind.Hunt; _journal.Data.Inputs.Add(input); }
+                        foreach (var input in _journal.Data.InFlightInputs) { input.Held = !EconomyBatchProtocol.IsBattleCommand(input.Command); _journal.Data.Inputs.Add(input); }
                         ClearInFlight(); _journal.Data.Inputs.Sort((a, b) => a.Sequence.CompareTo(b.Sequence));
                         SaveJournal(); ReconcileMageInputs(response.CurrentState.EconomyBatchState); return;
                     }
@@ -775,6 +827,15 @@ namespace KingdomIdle.Balance
                         quests?.RequestRefresh("economy-batch");
                 }
                 ResolveCompletedInputs(response.Receipt, alreadyApplied);
+                if (!alreadyApplied || resetMain) PublishMainReceipt(request, response.Receipt, resetMain);
+                if (resetMain) FinishFences(false);
+                else if (request.Commands.Exists(EconomyBatchProtocol.IsMainCommand) &&
+                    HasPendingMainCombat(LocalProgression.State))
+                    _nextMainSplitAt = Time.realtimeSinceStartup + HuntWindow;
+                if (!alreadyApplied && response.Receipt.Results.Any(x => x.Kind == EconomyCommandKind.CompleteMainWave &&
+                    x.Status == EconomyCommandStatus.Applied && x.GrantedRewards.Any(g => g.Kind == RewardKind.Equipment)) &&
+                    EquipmentManager.IsInstanceInventory && LocalProgression.State.Equipment.Count >= EquipmentManager.InventoryCapacity)
+                    GameManager.Instance?.Mailbox?.RefreshAfterDelivery("main-completion-overflow");
                 ReconcileQuestAwakeningInputs(response.CurrentState.EconomyBatchState);
             }
             catch (Exception error)
@@ -797,13 +858,29 @@ namespace KingdomIdle.Balance
 
         private static void ResolveCompletedInputs(EconomyBatchReceiptDTO receipt, bool alreadyApplied)
         {
+            bool resetMain = RejectsMainCombat(_journal.Data.InFlight, receipt);
             bool stopSpending = false, invalidHunt = false;
+            bool stoppedByMain = false;
             var failedTargets = new HashSet<(EconomyCommandKind, int?, long?)>();
             var discarded = new List<EconomyInput>();
             var resolved = new List<(EconomyInput Input, EconomyCommandResultDTO Result)>();
             for (int i = 0; i < receipt.Results.Count; i++)
             {
                 var result = receipt.Results[i]; var input = _journal.Data.InFlightInputs[i];
+                if (EconomyBatchProtocol.IsMainCommand(input.Command))
+                {
+                    if (result.Status == EconomyCommandStatus.Rejected)
+                        stoppedByMain = true;
+                    if (result.Status != EconomyCommandStatus.Applied && !resetMain)
+                        _journal.Data.Inputs.Add(input);
+                    continue;
+                }
+                if (stoppedByMain && result.Status == EconomyCommandStatus.Unprocessed)
+                {
+                    input.Held = _recovering && !SupportsMainWaveBatch && !EconomyBatchProtocol.IsBattleCommand(input.Command);
+                    _journal.Data.Inputs.Add(input);
+                    continue;
+                }
                 if (result.Status == EconomyCommandStatus.Rejected)
                 {
                     if (EconomyBatchProtocol.IsIsolatedGrowthRejection(result, receipt.IndependentGrowthFailures))
@@ -829,11 +906,13 @@ namespace KingdomIdle.Balance
             }
             if (stopSpending || failedTargets.Count != 0)
             {
-                bool Cancel(EconomyInput input) => input.Command.Kind != EconomyCommandKind.Hunt &&
+                bool Cancel(EconomyInput input) => !EconomyBatchProtocol.IsBattleCommand(input.Command) &&
                     (stopSpending || failedTargets.Contains(EconomyBatchProtocol.GrowthTarget(input.Command)));
                 discarded.AddRange(_journal.Data.Inputs.Where(Cancel));
                 _journal.Data.Inputs.RemoveAll(Cancel);
             }
+            if (resetMain)
+                _journal.Data.Inputs.RemoveAll(input => EconomyBatchProtocol.IsMainCommand(input.Command));
             ClearInFlight(); _journal.Data.Inputs.Sort((a, b) => a.Sequence.CompareTo(b.Sequence));
             if (!HasUnknownResult) Status = null;
             if (invalidHunt) { MarkBlocked("보존된 사냥 기록을 서버가 거절했습니다. 기록을 유지하고 실행을 보류했습니다."); FinishFences(false); }
@@ -908,7 +987,7 @@ namespace KingdomIdle.Balance
         {
             string error = _journal.Error;
             var committed = _journal.Committed.Inputs.Select(x => x.Sequence).Concat(_journal.Committed.InFlightInputs.Select(x => x.Sequence)).ToHashSet();
-            var lost = _journal.Data.Inputs.Where(x => !committed.Contains(x.Sequence) && x.Command.Kind != EconomyCommandKind.Hunt).ToArray();
+            var lost = _journal.Data.Inputs.Where(x => !committed.Contains(x.Sequence) && !EconomyBatchProtocol.IsBattleCommand(x.Command)).ToArray();
             _discardedInputs.Clear(); _discardAfterRevision = 0;
             _journal.RestoreCommitted(); MarkBlocked("경제 입력 저장 실패: " + error); FinishFences(false); FinishRecovery(false);
             if (_journal.Data.InFlight != null) _queryRequired = _batchUnknown = true;
@@ -946,7 +1025,8 @@ namespace KingdomIdle.Balance
             var countsByRun = Accepted(state);
             if (_journal != null)
             {
-                var queued = _journal.Data.InFlightInputs.Concat(_journal.Data.Inputs).Select(x => x.Command).Where(x => x.Kind == EconomyCommandKind.Hunt);
+                var queued = _journal.Data.InFlightInputs.Concat(_journal.Data.Inputs).Select(x => x.Command)
+                    .Where(x => x.Kind == EconomyCommandKind.Hunt && !x.EndKillOrdinal.HasValue);
                 foreach (var c in queued)
                     if (countsByRun.TryGetValue(c.MainRunId ?? c.BattleId, out var counts))
                         foreach (var t in c.TotalKills) counts[(ulong)t.MonsterType] = Math.Max(counts.GetValueOrDefault((ulong)t.MonsterType), t.Count);
@@ -970,7 +1050,8 @@ namespace KingdomIdle.Balance
         }
         private static bool AppendHunts()
         {
-            var hunts = RemainingHunts(LocalProgression.State).ToArray();
+            var state = LocalProgression.State;
+            var hunts = RemainingHunts(state).Concat(RemainingMainCommands(state)).ToArray();
             foreach (var hunt in hunts) _journal.Data.Inputs.Add(NewInput(hunt));
             return hunts.Length != 0;
         }
@@ -1000,8 +1081,10 @@ namespace KingdomIdle.Balance
             var old = state.Economy.Server;
             if (old != null && old.Generation != metadata.Generation)
             {
-                if (state.Economy.Hunts.Count != 0 || state.Economy.Cutoffs.Count != 0) state.Modules["retired-economy-hunts"] = JsonConvert.SerializeObject(state.Economy);
-                state.Economy.Hunts.Clear(); state.Economy.Cutoffs.Clear(); state.Economy.LastAppliedRequestId = null;
+                if (state.Economy.Hunts.Count != 0 || state.Economy.Cutoffs.Count != 0 || HasPendingMainCombat(state))
+                    state.Modules["retired-economy-hunts"] = JsonConvert.SerializeObject(state.Economy);
+                state.Economy.Hunts.Clear(); state.Economy.MainCommands.Clear(); state.Economy.MainOfflineSamples.Clear();
+                state.Economy.Cutoffs.Clear(); state.Economy.LastAppliedRequestId = null;
             }
             else if (old != null && old.RewardEpoch != metadata.RewardEpoch)
             {
@@ -1016,6 +1099,8 @@ namespace KingdomIdle.Balance
         private static EconomyRewardEpochCutoffDTO CaptureCutoff(ProgressionState state, long epoch)
         {
             var last = state.Economy.Hunts.LastOrDefault(x => x.RewardEpoch == epoch);
+            if (last == null && state.ActiveDungeon == null && state.Economy.Server.SupportsMainWaveBatch)
+                return new EconomyRewardEpochCutoffDTO { Epoch = epoch, EndKillOrdinal = MainOrdinal(state.Economy) };
             if (last == null && state.ActiveDungeon != null && state.Economy.Dungeon != null) last = new EconomyCommandDTO
             { Stage = (Protocol.Message.Data.eStage)state.Economy.Dungeon.DungeonId, BattleId = state.Economy.Dungeon.BattleId, TotalKills = EconomyCopies.Kills(state.Economy.Dungeon.AcceptedKills) };
             if (last == null && state.MainBattle != null) last = new EconomyCommandDTO
@@ -1052,9 +1137,13 @@ namespace KingdomIdle.Balance
             var economy = state.Economy;
             if (economy == null) return;
             if (economy.Server != null) EconomyBatchProtocol.ValidateMetadata(economy.Server, state.ServerEconomyRevision);
-            if (economy.Hunts == null || economy.Cutoffs == null || economy.Hunts.Count > 104 || economy.Cutoffs.Count > 102 ||
-                economy.Hunts.Any(x => !EconomyInputJournal.ValidCommand(x)) || economy.Cutoffs.Any(x => x == null || x.Epoch < 1 ||
-                    !EconomyCopies.ValidRun((long)x.Stage, x.MainRunId, x.BattleId) || !EconomyCopies.ValidKills(x.TotalKills)) ||
+            if (economy.Hunts == null || economy.MainCommands == null || economy.MainOfflineSamples == null || economy.OfflineSampleHistory == null ||
+                economy.Cutoffs == null || economy.Hunts.Count > 104 || economy.Cutoffs.Count > 102 ||
+                economy.Hunts.Any(x => x?.Kind != EconomyCommandKind.Hunt || !EconomyInputJournal.ValidCommand(x)) ||
+                economy.MainCommands.Any(x => x == null || !EconomyBatchProtocol.ValidMainCommand(x)) ||
+                economy.MainOfflineSamples.Concat(economy.OfflineSampleHistory).Any(x => !MainWaveProgression.ValidStage(x.Stage) ||
+                    x.EndKillOrdinal < 0 || x.Kills <= 0 || x.Seconds < .01 || double.IsNaN(x.Seconds) || double.IsInfinity(x.Seconds)) ||
+                economy.Cutoffs.Any(x => !EconomyBatchProtocol.ValidCutoff(x)) ||
                 economy.Cutoffs.Select(x => x.Epoch).Distinct().Count() != economy.Cutoffs.Count)
                 throw new InvalidDataException("Invalid saved economy state.");
         }

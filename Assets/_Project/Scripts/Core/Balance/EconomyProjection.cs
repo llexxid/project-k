@@ -108,6 +108,8 @@ namespace KingdomIdle.Balance
             var accepted = new Dictionary<string, Dictionary<ulong, int>>();
             if (state.MainBattle != null) accepted[state.MainBattle.RunId] = new(state.MainBattle.AcceptedKills);
             if (state.Economy?.Dungeon != null) accepted[state.Economy.Dungeon.BattleId] = EconomyCopies.Counts(state.Economy.Dungeon.AcceptedKills);
+            var mainCounts = new Dictionary<long, Dictionary<ulong, int>>();
+            if (state.MainBattle != null) mainCounts[state.MainBattle.Stage] = new(state.MainBattle.AcceptedKills);
             long remainder = state.Economy?.Server?.GoldRemainderMicros ?? 0;
             var questGold = state.Economy?.Server?.QuestGoldPreview;
             var claimed = new HashSet<(long, string)>();
@@ -115,16 +117,31 @@ namespace KingdomIdle.Balance
             {
                 foreach (var command in commands)
                 {
+                    if (command.Kind == EconomyCommandKind.CompleteMainWave) continue;
                     if (command.Kind == EconomyCommandKind.Hunt)
                     {
                         string run = command.MainRunId ?? command.BattleId;
+                        long stageId = (long)command.Stage;
                         var epoch = state.Economy?.Server?.RewardEpochs?.FirstOrDefault(x => x.Id == command.RewardEpoch);
-                        var stage = definition != null ? definition((long)command.Stage) : GetDefinition((long)command.Stage);
-                        if (run == null || epoch == null || stage == null || !accepted.TryGetValue(run, out var counts)) { valid = false; break; }
+                        var stage = definition != null ? definition(stageId) : GetDefinition(stageId);
+                        if (epoch == null || stage == null) { valid = false; break; }
+                        Dictionary<ulong, int> counts;
+                        if (command.EndKillOrdinal.HasValue)
+                        {
+                            if (!mainCounts.TryGetValue(stageId, out counts)) mainCounts[stageId] = counts = new();
+                        }
+                        else if (run == null || !accepted.TryGetValue(run, out counts)) { valid = false; break; }
                         long basis = 0;
-                        foreach (var total in command.TotalKills)
+                        foreach (var total in command.KillDeltas ?? command.TotalKills)
                         {
                             ulong type = (ulong)total.MonsterType;
+                            if (command.KillDeltas != null)
+                            {
+                                var row = stage.MonsterEntries.FirstOrDefault(x => (ulong)x.MonsterType == type);
+                                if ((ulong)row.MonsterType != type) { valid = false; break; }
+                                basis = checked(basis + total.Count * row.Combat.Numbers.Gold);
+                                continue;
+                            }
                             int before = counts.GetValueOrDefault(type), remaining = Math.Max(0, total.Count - before), skip = before;
                             foreach (var row in stage.MonsterEntries.Where(x => (ulong)x.MonsterType == type))
                             {

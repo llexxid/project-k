@@ -213,6 +213,9 @@ namespace KingdomIdle.Rewards
                         Publish(reward.IsEquipment
                             ? new LootNotification(LootNotificationKind.Equipment, 0, reward.EquipmentId, reward.Amount)
                             : new LootNotification(LootNotificationKind.Currency, reward.Currency, 0, reward.Amount));
+                else if (result.Kind == EconomyCommandKind.CompleteMainWave)
+                    foreach (var reward in Declared(before, result.GrantedRewards))
+                        Publish(reward);
             }
         });
         public static void PublishGacha(Snapshot before, IEnumerable<GachaRewardDTO> rewards, string receipt = null) => Observe(() => Confirm(before, Gacha(rewards), receipt));
@@ -227,20 +230,24 @@ namespace KingdomIdle.Rewards
         static void Quest(Snapshot before, IEnumerable<QuestRewardDTO> rewards, string receipt, bool currencyIncrease = false)
         {
             if (before == null || before.Generation != LocalProgression.AccountGeneration || !LocalProgression.IsReady) return;
-            var entries = currencyIncrease ? CurrencyIncreases(before).ToList() : new List<LootNotification>();
+            var entries = Declared(before, rewards);
+            Confirm(before, currencyIncrease ? CurrencyIncreases(before).Concat(entries) : entries, receipt);
+        }
+        static IEnumerable<LootNotification> Declared(Snapshot before, IEnumerable<QuestRewardDTO> rewards)
+        {
             foreach (var r in rewards ?? Enumerable.Empty<QuestRewardDTO>())
             {
                 if (r == null || r.Amount <= 0 || r.Amount > long.MaxValue || r.Amount != decimal.Truncate(r.Amount)) continue;
-                if (r.Kind == RewardKind.Currency && r.CurrencyType.HasValue) entries.Add(new LootNotification(LootNotificationKind.Currency, (eCurrency)(int)r.CurrencyType.Value, 0, (long)r.Amount));
-                else if (r.Kind == RewardKind.Equipment && r.DefinitionId.HasValue) entries.Add(new LootNotification(LootNotificationKind.Equipment, 0, r.DefinitionId.Value, (long)r.Amount));
+                if (r.Kind == RewardKind.Currency && r.CurrencyType.HasValue) yield return new LootNotification(LootNotificationKind.Currency, (eCurrency)(int)r.CurrencyType.Value, 0, (long)r.Amount);
+                else if (r.Kind == RewardKind.Equipment && r.DefinitionId.HasValue) yield return new LootNotification(LootNotificationKind.Equipment, 0, r.DefinitionId.Value, (long)r.Amount);
                 else if (r.Kind == RewardKind.Skill && r.DefinitionId.HasValue)
                 {
-                    entries.Add(new LootNotification(LootNotificationKind.MageSkill, 0, r.DefinitionId.Value, 1));
+                    if (!before.Skills.Contains(r.DefinitionId.Value))
+                        yield return new LootNotification(LootNotificationKind.MageSkill, 0, r.DefinitionId.Value, 1);
                     if (LocalProgression.State.MageSkills.TryGetValue(r.DefinitionId.Value, out var skill))
-                        entries.Add(new LootNotification(LootNotificationKind.MageSkill, 0, r.DefinitionId.Value, Math.Max(0, skill.Fragments - Value(before.Fragments, r.DefinitionId.Value)), isFragment: true));
+                        yield return new LootNotification(LootNotificationKind.MageSkill, 0, r.DefinitionId.Value, Math.Max(0, skill.Fragments - Value(before.Fragments, r.DefinitionId.Value)), isFragment: true);
                 }
             }
-            Confirm(before, entries, receipt);
         }
     }
 }

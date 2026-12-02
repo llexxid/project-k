@@ -232,8 +232,21 @@ namespace Scripts.Core
             void ClaimOffline()
             {
                 if (!IsCurrent()) return;
-                if (OfflineReward != null) OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), BeginMainStage);
-                else BeginMainStage();
+                void AfterOnlineSettlement(bool ok)
+                {
+                    if (!IsCurrent()) return;
+                    if (!ok) { Failed(); return; }
+                    if (OfflineReward != null) OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), BeginMainStage);
+                    else BeginMainStage();
+                }
+                var state = LocalProgression.State;
+                if (EconomyBatchProgression.SupportsMainWaveBatch &&
+                    (EconomyBatchProgression.HasPendingMainCombat(state) || state.Economy.Hunts.Count != 0 ||
+                     EconomyBatchProgression.HasPendingWork))
+                {
+                    if (!EconomyBatchProgression.FlushBeforeWrite(AfterOnlineSettlement)) Failed();
+                }
+                else AfterOnlineSettlement(true);
             }
 
             void RecoverBatchAfterMain(bool ok)

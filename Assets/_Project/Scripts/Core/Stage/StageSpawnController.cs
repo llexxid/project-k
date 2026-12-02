@@ -55,7 +55,7 @@ public class StageSpawnController
             position = CombatViewport.Spawn(position, entry.IsBoss);
             MonsterSpawner.Instance.SpawnMonster(entry.MonsterType, 1, position, Quaternion.identity, out var monster);
             if (monster == null) throw new InvalidOperationException("Stage monster resource unavailable: " + entry.MonsterType);
-            if (_spawned == 0 && !BattleEconomy.Begin(_session)) { MonsterSpawner.Instance.ReleaseMonster(monster.Type,monster); throw new InvalidOperationException("Battle could not be committed."); }
+            if (_spawned == 0 && _session.LastKillSequence == 0 && !BattleEconomy.Begin(_session)) { MonsterSpawner.Instance.ReleaseMonster(monster.Type,monster); throw new InvalidOperationException("Battle could not be committed."); }
             bool boss = entry.IsBoss;
             monster.ApplyBalance(entry.Combat.Numbers, boss, entry.IsRanged, d.Type == eStageType.GoldDungeon, entry.Combat.MoveSpeed, entry.Combat.AttackIntervalSec);
             _session.RegisterMonster(monster); if (boss) _boss = monster;

@@ -1217,9 +1217,12 @@ namespace Scripts.Core.Manager
         public static bool TryGetStorageThrottle(PlayFabError error, out int? retryAfterSeconds)
         {
             retryAfterSeconds = null;
-            if (!TryGetBusinessError(error, out var business) ||
-                business.ErrorCode != Protocol.Message.Data.eErrorCode.StorageFailure || business.StorageThrottled != true) return false;
-            if (business.RetryAfterSeconds is >= 0) retryAfterSeconds = business.RetryAfterSeconds;
+            bool wrappedThrottle = TryGetBusinessError(error, out var business) &&
+                business.ErrorCode == Protocol.Message.Data.eErrorCode.StorageFailure && business.StorageThrottled == true;
+            if (!wrappedThrottle && error?.HttpCode != 429) return false;
+            if (wrappedThrottle && business.RetryAfterSeconds is >= 0) retryAfterSeconds = business.RetryAfterSeconds;
+            if (error.RetryAfterSeconds is uint transportDelay)
+                retryAfterSeconds = Math.Max(retryAfterSeconds ?? 0, (int)Math.Min(transportDelay, int.MaxValue));
             return true;
         }
 

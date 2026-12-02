@@ -120,6 +120,7 @@ namespace Scripts.Core.Manager
         public eStageRunState CurrentRunState => _currentState;
         internal bool IsMainStageMovePending => _mainStageRequestPending;
         internal bool IsHuntSyncFailed => _huntSyncFailed;
+        internal bool IsRepeatHunting => _currentSession?.IsRepeatHunt == true;
         public bool IsBossWave => _isBossWave;
         public bool IsLoopMode => _isLoopMode;
         public bool BossAutoChallenge => _bossAutoChallenge;
@@ -245,6 +246,7 @@ namespace Scripts.Core.Manager
 
             }
 	        _currentSession?.Tick(Time.deltaTime, Time.unscaledDeltaTime);
+            PumpMainWaveBatch();
             if (_defeatPopupActive)
             {
 				_defeatPopupTimer -= Time.unscaledDeltaTime;
@@ -285,10 +287,14 @@ namespace Scripts.Core.Manager
 
 			_huntBuffer = new Dictionary<long, Dictionary<eMonsterType, int>>();
 			_currentState = eStageRunState.None;
+            EconomyBatchProgression.MainCompletionSettled += OnBatchedMainCompletionSettled;
+            EconomyBatchProgression.MainProgressReset += OnBatchedMainProgressReset;
 		}
 		/// <summary>사냥 결과 자동 전송 루프를 중단하고 토큰을 정리한다</summary>
 		private void OnDestroy()
 		{
+            EconomyBatchProgression.MainCompletionSettled -= OnBatchedMainCompletionSettled;
+            EconomyBatchProgression.MainProgressReset -= OnBatchedMainProgressReset;
 			EndStageLoading();
 			EndSession();
 			_token?.Cancel();
@@ -454,7 +460,13 @@ namespace Scripts.Core.Manager
 			ResetHuntTransport();
 			SendHuntResultLoop(_token.Token).Forget();
 			if (ResumePendingMainCompletion()) return;
-			ResetStage((long)_currentStage == 0 ? stage : _currentStage);
+            if (MainWaveProgression.Available && LocalProgression.State.MainBattle != null)
+            {
+                // 씬 로드 뒤 복구 배치가 확정한 위치는 기존 리소스 로드 기준보다 앞설 수 있다.
+                ResetStage(stage);
+                stage = (eStage)LocalProgression.State.MainStage;
+            }
+            else ResetStage((long)_currentStage == 0 ? stage : _currentStage);
             ReviveAllPlayers();
             if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
             {
@@ -471,6 +483,8 @@ namespace Scripts.Core.Manager
         private void ResetHuntTransport()
         {
 	        EndStageLoading();
+            _mainBatchRollback = false;
+            _bossAfterRepeat = null;
 	        _token?.Cancel();
 	        _token?.Dispose();
 			_token = new CancellationTokenSource();
@@ -515,11 +529,11 @@ namespace Scripts.Core.Manager
             CameraFade.Instance?.FadeIn(.3f);
         }
 
-        private void StartPreparedStage(StageDefinition definition)
+        private void StartPreparedStage(StageDefinition definition, bool speculative = false)
         {
             var loading = _stageLoading;
             var token = _token;
-			if (!BindMainWaveRun(definition)) return;
+			if (!BindMainWaveRun(definition, speculative)) return;
 			_bossTimerActive = false;
 			_defeatPopupActive = false;
 			Time.timeScale = 1f;
@@ -528,9 +542,7 @@ namespace Scripts.Core.Manager
             ChangeJob.RefreshPartyAura();
             EquipmentManager.Instance?.RestoreEquipment();
             StatEnhanceManager.Instance?.ApplyToAllPlayers();
-            ReviveAllPlayers();
-            foreach (var player in UserManager.Instance.GetPlayers())
-                if (player != null) player.transform.position = CombatViewport.Formation(player.PlayerIndex);
+            RestorePartyFormation();
             OnWaveChanged?.Invoke(_currentStageNumber, _currentWaveNumber, _isBossWave);
 
 			_currentState = eStageRunState.Entering;
@@ -678,7 +690,8 @@ namespace Scripts.Core.Manager
 			switch (result.Action)
 			{
 				case eStageFlowAction.MoveToStage:
-					NotifyStageCleared(session);
+                    if (session.UsesMainWaveBatch) BeginBatchedMainTransition(session, false);
+                    else NotifyStageCleared(session);
 					break;
 				case eStageFlowAction.RestartStage:
 					Debug.Log("스테이지를 재시작 합니다");
@@ -688,7 +701,8 @@ namespace Scripts.Core.Manager
 					Debug.Log("스테이지 클리어 후 결과를 보고 있습니다");
                     if (session.Definition.Type == eStageType.Main)
                     {
-                        NotifyStageCleared(session, true);
+                        if (session.UsesMainWaveBatch) BeginBatchedMainTransition(session, true);
+                        else NotifyStageCleared(session, true);
                     }
                     else CompleteServerDungeon(session);
 					break;
@@ -828,6 +842,7 @@ var definition = _currentSession?.Definition;
         public void SetBossAutoChallenge(bool value)
         {
 			CustomLogger.Log($"[StageManager] : BossAutoChallenge is Changed : {value}");
+            if (_bossAutoChallenge != value) QueueRepeatBossAfterSet(value);
 			_bossAutoChallenge = value;
 			OnBossAutoChallengeChanged?.Invoke(value);
         }
@@ -847,6 +862,10 @@ var definition = _currentSession?.Definition;
 				rule,
 				MonsterSpawner.Instance
 				);
+            session.UsesMainWaveBatch = definition.Type == eStageType.Main && EconomyBatchProgression.SupportsMainWaveBatch;
+            session.IsRepeatHunt = session.UsesMainWaveBatch && !StageParser.IsBossWave(definition.Id) &&
+                (long)definition.Id < LocalProgression.State.CycleFrontierStage;
+            if (session.UsesMainWaveBatch) _isLoopMode = session.IsRepeatHunt;
 			
 			session.OnMonsterKilled += HandleMonsterKilled;
 			session.OnBattleStarted += HandleBattleStarted;
@@ -862,6 +881,7 @@ var definition = _currentSession?.Definition;
         }
 		private void SetCurrentStage(eStage stage)
 		{
+            if (_currentStage != stage) _bossAfterRepeat = null;
 			_currentStage = stage;
 
 			_currentStageNumber = StageParser.GetStageNumber(stage);
@@ -909,7 +929,21 @@ var definition = _currentSession?.Definition;
 
 		private void HandleMonsterKilled(StageSession session, Monster monster)
 		{
-			if (!BattleEconomy.Kill(session, monster)) throw new InvalidOperationException("Kill reward could not be committed.");
+            var action = GetBatchedClearAction(session);
+			if (!BattleEconomy.Kill(session, monster, action))
+            {
+                if (session.UsesMainWaveBatch)
+                {
+                    StopMainSettlement("메인 전투 기록을 저장하지 못했습니다. 저장 공간 확인 후 재접속해 주세요.");
+                    return;
+                }
+                throw new InvalidOperationException("Kill reward could not be committed.");
+            }
+            if (action.HasValue)
+            {
+                _mainBatchClear = session;
+                _mainBatchAction = action.Value;
+            }
             CountKill(session.Definition, monster);
 			OnMonsterKilled?.Invoke(session.Definition, monster);
 		}
@@ -919,6 +953,7 @@ var definition = _currentSession?.Definition;
 			if (session != _currentSession)
 				return;
 
+            if (_repeatFadeActive) return;
 			_currentState = eStageRunState.Running;
 			if (session.Definition.TimeLimitSec > 0)
 			{
@@ -965,6 +1000,10 @@ var definition = _currentSession?.Definition;
 
 			StageSession session = _currentSession;
 			_currentSession = null;
+            EndRepeatFade();
+            _mainBatchClear = null;
+            _mainBatchClearAccepted = false;
+            _mainBatchAdvanceStarted = false;
 
 			session.OnMonsterKilled -= HandleMonsterKilled;
 			session.OnBattleStarted -= HandleBattleStarted;
@@ -1028,20 +1067,22 @@ var definition = _currentSession?.Definition;
 		/// <summary>현재 유저의 모든 플레이어를 부활시키고 생존 카운트를 갱신한다</summary>
 		public void ReviveAllPlayers()
         {
-			var um = UserManager.Instance;
-			if (um == null) return;
-			var userField = typeof(UserManager).GetField("_user",
-				System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-			if (userField == null) return;
-			var user = userField.GetValue(um) as User;
-			if (user?._players == null) return;
+			var players = UserManager.Instance?.GetPlayers();
+			if (players == null) return;
 
-			foreach (var p in user._players)
+			foreach (var p in players)
 			{
 				if (p != null) p.Revive();
 			}
 
-			_totalCharacterCnt = user._players.Count;
+			_totalCharacterCnt = players.Count;
+        }
+
+        private void RestorePartyFormation()
+        {
+            ReviveAllPlayers();
+            foreach (var player in UserManager.Instance.GetPlayers())
+                if (player != null) player.transform.position = CombatViewport.Formation(player.PlayerIndex);
         }
 
 		#endregion

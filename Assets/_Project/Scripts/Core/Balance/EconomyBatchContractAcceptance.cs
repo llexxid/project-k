@@ -67,6 +67,8 @@ namespace KingdomIdle.Balance
             throttle.RetryAfterSeconds = null;
             Check(NetworkManager.TryGetStorageThrottle(NetworkManager.CreateError("Business", throttle.Message, details: throttle), out int? withoutDelay) && withoutDelay == null,
                 "storage throttle without a server delay can use local backoff");
+            Check(NetworkManager.TryGetStorageThrottle(new PlayFab.PlayFabError { HttpCode = 429, RetryAfterSeconds = 12 }, out int? rawRetry) && rawRetry == 12,
+                "native PlayFab HTTP 429 retains its Retry-After");
             foreach (string path in new[] { "EconomyRevision", "Receipt", "CurrentState", "Receipt.Results[1].Status", "CurrentState.EconomyBatchState.RewardEpochs" })
                 Check(!Read(Change(body, path, null)), "missing recovery evidence rejected: " + path);
             Check(!Read(Change(body, "Receipt.Results[2].Status", 0)), "success after business rejection cannot be applied");
@@ -128,7 +130,57 @@ namespace KingdomIdle.Balance
             CheckMageContract(request, Check, Rejected, Read);
             CheckIndependentGrowthContract(Check, Rejected, Read);
             CheckQuestAwakeningContract(Check, Rejected, Read);
+            CheckMainWaveContract(Check, Rejected);
             return new { passed = checks.Count, checks };
+        }
+
+        private static void CheckMainWaveContract(Action<bool, string> check, Func<Action, bool> rejected)
+        {
+            var request = new OnEconomyBatchRequestDTO
+            {
+                RequestId = Id, Generation = 1, Sequence = 1, ExpectedEconomyRevision = 3, AppliedRewardEpoch = 2,
+                RewardEpochCutoffs = new() { new() { Epoch = 1, EndKillOrdinal = 2 } },
+                Commands = new()
+                {
+                    new() { Kind = EconomyCommandKind.Hunt, Stage = eStage.Stage1_2, MainRunId = Id, RewardEpoch = 1, EndKillOrdinal = 2, LastKillUtcMs = 1796173200000,
+                        TotalKills = new() { new() { MonsterType = eMonsterType.MON_GOBLIN, Count = 2 } } },
+                    new() { Kind = EconomyCommandKind.CompleteMainWave, Stage = eStage.Stage1_2, MainRunId = Id, NextAction = eStageClearAction.Advance },
+                    new() { Kind = EconomyCommandKind.Hunt, Stage = eStage.Stage1_3, RewardEpoch = 2, EndKillOrdinal = 5, LastKillUtcMs = 1796173202500,
+                        TotalKills = new() { new() { MonsterType = eMonsterType.MON_GOBLIN, Count = 3 } } }
+                }
+            };
+            EconomyBatchProtocol.ValidateRequest(request);
+            const string hash = "F33BD3927CE1AD0769CE5007583612D7AE89E794CDCCB9C1571E9133BD8D4631";
+            check(EconomyInputJournal.Hash(EconomyInputJournal.Clone(request)) == hash,
+                "mixed main waves and reward epochs keep the canonical payload hash after restart");
+            var completion = JObject.FromObject(request.Commands[1]);
+            check(completion.Count == 4 && (int)completion["NextAction"] == 0,
+                "main completion adds only stage, explicit run and intent to the command kind");
+            var response = Fixture();
+            response.CurrentState.EconomyBatchState.AcceptedMainKillOrdinal = 2;
+            response.CurrentState.EconomyBatchState.SupportsMainWaveBatch = true;
+            response.Receipt.PayloadHash = hash;
+            response.Receipt.Results = new()
+            {
+                new() { Index = 0, Kind = EconomyCommandKind.Hunt, Status = EconomyCommandStatus.Applied, AppliedCount = 2 },
+                new() { Index = 1, Kind = EconomyCommandKind.CompleteMainWave, Status = EconomyCommandStatus.Rejected, ErrorCode = eErrorCode.BattleIncomplete },
+                new() { Index = 2, Kind = EconomyCommandKind.Hunt, Status = EconomyCommandStatus.Unprocessed }
+            };
+            EconomyBatchProtocol.ValidateReceipt(response.Receipt);
+            EconomyBatchProtocol.MatchRequest(response, request);
+            check(EconomyCopies.Copy(response.CurrentState.EconomyBatchState).AcceptedMainKillOrdinal == 2,
+                "a rejected completion retains the preceding hunt ordinal across snapshot copies");
+            response.CurrentState.EconomyBatchState.AcceptedMainKillOrdinal = 1;
+            check(rejected(() => EconomyBatchProtocol.MatchRequest(response, request)),
+                "an applied hunt must be represented by the confirmed ordinal");
+            var saved = EconomyInputJournal.Clone(request);
+            saved.Commands[0].LastKillUtcMs = null;
+            check(EconomyInputJournal.Hash(saved) != hash && rejected(() => EconomyBatchProtocol.ValidateRequest(saved)),
+                "the durable last kill time is required and part of the replay identity");
+            saved = EconomyInputJournal.Clone(request);
+            saved.Commands[0].MainRunId = null;
+            check(rejected(() => EconomyBatchProtocol.ValidateRequest(saved)),
+                "the first main operation cannot omit the confirmed run");
         }
 
         private static void CheckQuestAwakeningContract(Action<bool, string> check, Func<Action, bool> rejected,
