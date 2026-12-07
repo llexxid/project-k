@@ -11,6 +11,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Scripts.Core.Parser;
 using UnityEditor;
 using UnityEditor.U2D;
 using UnityEditor.AddressableAssets;
@@ -245,7 +246,7 @@ namespace KingdomIdle.EditorTools.Optimization
             log.AppendLine($"[BUILT] {Path.GetFileName(path)} includeInBuild={includeInBuild} filter={filter} fmt={androidFmt} pad={padding} tight={tight} packables={packables.Count}");
         }
 
-        // Preparation atlases remain editable. Only assets in the integrated stage groups ship.
+        // Only atlases used by local stage entries are included directly in the player.
         static void ConfigurePreparedAtlases(System.Text.StringBuilder log)
         {
             var settings = AddressableAssetSettingsDefaultObject.Settings;
@@ -258,7 +259,10 @@ namespace KingdomIdle.EditorTools.Optimization
                 var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
                 var importer = AssetImporter.GetAtPath(path) as SpriteAtlasImporter;
                 if (atlas == null || importer == null) continue;
-                bool active = !path.Contains("/RoyalGuard/") && atlas.GetPackables().Any(p => dependencies.Contains(AssetDatabase.GetAssetPath(p)));
+                var entry = settings.FindAssetEntry(AssetDatabase.AssetPathToGUID(path));
+                bool active = !StageDataGenerator.IsRemoteGroup(entry?.parentGroup) &&
+                              !path.Contains("/RoyalGuard/") &&
+                              atlas.GetPackables().Any(p => dependencies.Contains(AssetDatabase.GetAssetPath(p)));
                 if (importer.includeInBuild != active) { importer.includeInBuild = active; importer.SaveAndReimport(); }
                 if (active) enabled++; else excluded++;
             }

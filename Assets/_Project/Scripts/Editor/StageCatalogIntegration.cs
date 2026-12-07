@@ -231,6 +231,15 @@ namespace Scripts.Core.Parser
                 throw RowError(sheet, n, "프로젝트 작업용 프리팹 경로가 필요합니다: " + path);
             return path;
         }
+        internal static bool IsRemoteGroup(AddressableAssetGroup group)
+        {
+            if (group == null || !group.Name.StartsWith("Remote-", StringComparison.Ordinal)) return false;
+            var schema = group.GetSchema<BundledAssetGroupSchema>();
+            return schema != null &&
+                   schema.BuildPath.GetName(group.Settings) == AddressableAssetSettings.kRemoteBuildPath &&
+                   schema.LoadPath.GetName(group.Settings) == AddressableAssetSettings.kRemoteLoadPath;
+        }
+
         private static void CommitCatalog(CatalogImport import)
         {
             var settings = AddressableAssetSettingsDefaultObject.Settings;
@@ -248,7 +257,17 @@ namespace Scripts.Core.Parser
                 foreach (var obsolete in group.entries.Where(x => !wanted.Contains(x.guid)).ToArray()) settings.RemoveAssetEntry(obsolete.guid);
                 foreach (var asset in import.Addresses.Where(x => x.environment == environment))
                 {
-                    var entry = settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(asset.path), group);
+                    string guid = AssetDatabase.AssetPathToGUID(asset.path);
+                    var entry = settings.FindAssetEntry(guid);
+                    if (IsRemoteGroup(entry?.parentGroup))
+                    {
+                        entry.SetLabel("Remote", true, true);
+                        if (!environment) entry.SetLabel("Monster", true, true);
+                    }
+                    else
+                    {
+                        entry = settings.CreateOrMoveEntry(guid, group);
+                    }
                     entry.address = asset.address;
                 }
                 EditorUtility.SetDirty(group); EditorUtility.SetDirty(schema);

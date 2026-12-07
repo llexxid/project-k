@@ -1,5 +1,9 @@
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using KingdomIdle.UGUI;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.ResourceManagement.AsyncOperations;
 
 namespace KingdomIdle.Combat
 {
@@ -8,18 +12,36 @@ namespace KingdomIdle.Combat
     {
         private static CombatAudio _instance;
         private CombatAudioPalette _palette;
+        private AsyncOperationHandle<CombatAudioPalette> _paletteHandle;
         private readonly AudioSource[] _voices=new AudioSource[6];
         private readonly SoundChannel[] _channels=new SoundChannel[6];
         private readonly float[] _gains=new float[6],_lastCue=new float[6];
         private float _lastAny=-1;
         private int _sequence;
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Install()
+        internal static async UniTask PrepareAsync(CancellationToken cancellationToken)
         {
-            if(_instance!=null)return;
-            var palette=Resources.Load<CombatAudioPalette>("CombatAudioPalette");if(palette==null)return;
-            _instance=new GameObject("CombatAudio").AddComponent<CombatAudio>();
-            _instance._palette=palette;DontDestroyOnLoad(_instance.gameObject);
+            if (_instance != null) return;
+            var handle = Addressables.LoadAssetAsync<CombatAudioPalette>(nameof(CombatAudioPalette));
+            bool adopted = false;
+            try
+            {
+                var palette = await handle.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (palette == null)
+                {
+                    Debug.LogWarning("[CombatAudio] The shared combat palette could not be loaded.");
+                    return;
+                }
+                _instance = new GameObject(nameof(CombatAudio)).AddComponent<CombatAudio>();
+                _instance._palette = palette;
+                _instance._paletteHandle = handle;
+                adopted = true;
+                DontDestroyOnLoad(_instance.gameObject);
+            }
+            finally
+            {
+                if (!adopted && handle.IsValid()) Addressables.Release(handle);
+            }
         }
         private void Awake()
         {
@@ -30,7 +52,12 @@ namespace KingdomIdle.Combat
             }
             GameAudioSettings.Changed+=RefreshVolumes;
         }
-        private void OnDestroy(){GameAudioSettings.Changed-=RefreshVolumes;if(_instance==this)_instance=null;}
+        private void OnDestroy()
+        {
+            GameAudioSettings.Changed -= RefreshVolumes;
+            if (_paletteHandle.IsValid()) Addressables.Release(_paletteHandle);
+            if (_instance == this) _instance = null;
+        }
         private void RefreshVolumes(){for(int i=0;i<_voices.Length;i++)_voices[i].volume=_gains[i]*GameAudioSettings.Gain(_channels[i]);}
         public static void PlayerImpact(Player player, bool projectile=false)
         {

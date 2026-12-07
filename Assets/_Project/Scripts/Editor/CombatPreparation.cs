@@ -5,6 +5,7 @@ using KingdomIdle.Combat;
 using Scripts.Core;
 using Scripts.Monster;
 using UnityEditor;
+using UnityEditor.AddressableAssets;
 using UnityEditor.Animations;
 using UnityEditor.U2D.Sprites;
 using UnityEngine;
@@ -98,9 +99,9 @@ namespace KingdomIdle.EditorTools
                 settings.compressionFormat=AudioCompressionFormat.PCM;settings.sampleRateSetting=AudioSampleRateSetting.OverrideSampleRate;settings.sampleRateOverride=22050;
                 importer.defaultSampleSettings=settings;importer.SaveAndReimport();
             }
-            const string palettePath="Assets/_Project/Resources/CombatAudioPalette.asset";
+            const string palettePath="Assets/_Project/Audio/Combat/CombatAudioPalette.asset";
             var palette=AssetDatabase.LoadAssetAtPath<CombatAudioPalette>(palettePath);
-            if(palette==null) { Directory.CreateDirectory("Assets/_Project/Resources");AssetDatabase.Refresh();palette=ScriptableObject.CreateInstance<CombatAudioPalette>();AssetDatabase.CreateAsset(palette,palettePath); }
+            if(palette==null) { Directory.CreateDirectory(Path.GetDirectoryName(palettePath));AssetDatabase.Refresh();palette=ScriptableObject.CreateInstance<CombatAudioPalette>();AssetDatabase.CreateAsset(palette,palettePath); }
             AudioClip Load(string name)=>AssetDatabase.LoadAssetAtPath<AudioClip>(folder+"/"+name+".wav");
             palette.steel=Load("Steel");palette.heavy=Load("Heavy");palette.thrust=Load("Thrust");palette.throwing=Load("Throw");palette.magic=Load("Magic");palette.whip=Load("Whip");EditorUtility.SetDirty(palette);
         }
@@ -113,15 +114,19 @@ namespace KingdomIdle.EditorTools
             importer.textureType=TextureImporterType.Sprite;importer.spriteImportMode=SpriteImportMode.Single;
             importer.spritePixelsPerUnit=26;importer.filterMode=FilterMode.Point;importer.mipmapEnabled=false;importer.isReadable=false;
             importer.textureCompression=TextureImporterCompression.Uncompressed;importer.npotScale=TextureImporterNPOTScale.None;importer.SaveAndReimport();
-            // Keep the new working projectile on its owning monster's Point / ASTC 4x4 atlas.
-            const string atlasPath="Assets/_Project/Art/Atlases/Prepared/Goblins/Atlas_GoblinBomber.spriteatlasv2";
-            var atlas=new UnityEditor.U2D.SpriteAtlasAsset();
-            atlas.Add(new UnityEngine.Object[] {
-                AssetDatabase.LoadMainAssetAtPath("Assets/_Project/Art/Sprites/Goblins/GoblinBomber/Goblin Bomber Sprite Sheet.png"),
-                AssetDatabase.LoadMainAssetAtPath(texture)
-            });
-            UnityEditor.U2D.SpriteAtlasAsset.Save(atlas,atlasPath);
-            AssetDatabase.ImportAsset(atlasPath,ImportAssetOptions.ForceSynchronousImport);
+            const string monsterPath = "Assets/_Project/Prefabs/Monster/Goblins/GoblinBomber.prefab";
+            var entry = AddressableAssetSettingsDefaultObject.Settings?.FindAssetEntry(AssetDatabase.AssetPathToGUID(monsterPath));
+            if (!Scripts.Core.Parser.StageDataGenerator.IsRemoteGroup(entry?.parentGroup))
+            {
+                const string atlasPath = "Assets/_Project/Art/Atlases/Prepared/Goblins/Atlas_GoblinBomber.spriteatlasv2";
+                var atlas = new UnityEditor.U2D.SpriteAtlasAsset();
+                atlas.Add(new[] {
+                    AssetDatabase.LoadMainAssetAtPath("Assets/_Project/Art/Sprites/Goblins/GoblinBomber/Goblin Bomber Sprite Sheet.png"),
+                    AssetDatabase.LoadMainAssetAtPath(texture)
+                });
+                UnityEditor.U2D.SpriteAtlasAsset.Save(atlas, atlasPath);
+                AssetDatabase.ImportAsset(atlasPath, ImportAssetOptions.ForceSynchronousImport);
+            }
             const string folder="Assets/_Project/Prefabs/VFX/Prepared/Goblins/GoblinBomber/Projectiles";
             Directory.CreateDirectory(folder);AssetDatabase.Refresh();
             var root=new GameObject("GoblinBomb_Flight");

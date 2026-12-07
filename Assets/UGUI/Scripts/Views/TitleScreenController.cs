@@ -18,7 +18,6 @@ namespace KingdomIdle.UGUI
         private UIManager _host;
         private long _requestedMainGeneration = -1;
         private TermsConsentDialog _termsDialog;
-        private bool _titlePatchPending;
 
         public void Bind(TitleScreenView view, UIManager host)
         {
@@ -30,6 +29,7 @@ namespace KingdomIdle.UGUI
             if (SFXManager.Instance != null) SFXManager.Instance.PlayBGM(eSFXType.TITLE);
             if (_view.btnSettings != null) _view.btnSettings.onClick.AddListener(() =>
             {
+                if (NetworkManager.Instance != null && NetworkManager.Instance.IsAuthenticating) return;
                 HideLoginPopup(); _view.presentation?.CloseLanguagePopup(); _host.OpenSettings();
             });
 
@@ -84,13 +84,7 @@ namespace KingdomIdle.UGUI
             }
 
             HideLoginPopup();
-            _titlePatchPending = true;
-            NoticePopupController.ShowTitlePatchThen(host, () =>
-            {
-                if (_view != view || _host != host) return;
-                _titlePatchPending = false;
-                PrepareLogin();
-            });
+            PrepareLogin();
         }
 
         private void PrepareLogin()
@@ -101,7 +95,7 @@ namespace KingdomIdle.UGUI
                 return;
             }
 #if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR && !ENVIRONMENT_SIMULATION_QA
-            // 패치 안내가 끝나면 지난 Google 계정으로 한 번만 시도한다. 실패 뒤에는 버튼으로 다시 로그인한다.
+            // 지난 Google 계정으로 한 번만 시도한다. 실패 뒤에는 버튼으로 다시 로그인한다.
             if (NetworkManager.Instance?.LoginState == GameLoginState.SignedOut && Authentication.HasSavedGoogleAccount &&
                 !GameTermsConsent.HasActiveAgeRestriction && GameTermsConsent.VerifiedOnDevice &&
                 GameTermsConsent.HasEligibleProvider(eAuthType.GoogleWebLogin))
@@ -125,14 +119,12 @@ namespace KingdomIdle.UGUI
             if (NetworkManager.Instance != null)
                 NetworkManager.Instance.LoginStateChanged -= HandleLoginStateChanged;
             if (_termsDialog != null) _termsDialog.Cancel();
-            _titlePatchPending = false;
             _view = null;
             _host = null;
         }
 
         private void SignIn(eAuthType type, bool silent = false)
         {
-            if (_titlePatchPending) return;
             var net = NetworkManager.Instance;
             if (net == null)
             {
@@ -164,7 +156,8 @@ namespace KingdomIdle.UGUI
 
         private void ShowLoginPopup()
         {
-            if (_view == null || _view.popupLogin == null || _titlePatchPending || IsAuthenticatedSession()) return;
+            if (_view == null || _view.popupLogin == null || IsAuthenticatedSession() ||
+                (NetworkManager.Instance != null && NetworkManager.Instance.IsAuthenticating)) return;
             if (_view.presentation != null) _view.presentation.CloseLanguagePopup();
             _view.popupLogin.SetActive(true);
             _view.popupLogin.transform.SetAsLastSibling();
@@ -180,7 +173,7 @@ namespace KingdomIdle.UGUI
         private void LoadMainOnce()
         {
             var net = NetworkManager.Instance;
-            if (_view == null || _host == null || _titlePatchPending || net == null || !net.IsGameDataReady ||
+            if (_view == null || _host == null || net == null || !net.IsGameDataReady ||
                 _requestedMainGeneration == net.AccountGeneration) return;
 
             long generation = net.AccountGeneration;

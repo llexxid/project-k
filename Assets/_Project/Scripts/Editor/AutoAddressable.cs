@@ -466,10 +466,16 @@ namespace Scripts.Core.Parser
         {
             //Addressable ����
             AddressableAssetSettings settings = AddressableAssetSettingsDefaultObject.Settings;
-            AddressableAssetGroup group = settings.FindGroup(groupName);
+            string destination = groupName switch
+            {
+                VFX_STRING => "Local-Shared-VFX",
+                SFX_STRING => "Local-Shared-SFX",
+                _ => groupName
+            };
+            AddressableAssetGroup group = settings.FindGroup(destination);
             if (group == null)
             {
-                group = settings.CreateGroup(groupName, false, false, true, null);
+                group = settings.CreateGroup(destination, false, false, true, settings.DefaultGroup.Schemas);
             }
             //AssetDatabase.StartAssetEditing();
             //���鼭, �ش� fileName�� GUID ��ȸ.
@@ -481,6 +487,14 @@ namespace Scripts.Core.Parser
                     if (flag == false)
                     {
                         Debug.Log("FileName is not found");
+                        continue;
+                    }
+                    var existing = settings.FindAssetEntry(guid);
+                    if (StageDataGenerator.IsRemoteGroup(existing?.parentGroup))
+                    {
+                        existing.SetLabel("Remote", true, true);
+                        existing.SetLabel(groupName, true, true);
+                        continue;
                     }
                     //�̰� ������ Addressable�������ִ� API
                     AddressableAssetEntry entry = settings.CreateOrMoveEntry(guid, group);
