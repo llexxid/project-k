@@ -27,9 +27,9 @@ namespace KingdomIdle.Balance
                 "login honors the rate-limit wait reported by PlayFab");
             Check(!Scripts.Server.Auth.Authentication.TryGetLoginRetrySeconds(new PlayFab.PlayFabError { HttpCode = 403 }, out _),
                 "a permanent authentication refusal is not retried");
-            bool Read<T>(JObject body, out T response) where T : ApiResponseDTO
+            bool Read<T>(JObject body, out T response, string function = "fixture") where T : ApiResponseDTO
             {
-                object[] args = { "fixture", new ExecuteFunctionResult { FunctionName = "fixture", FunctionResult = body.ToString() }, null, null };
+                object[] args = { function, new ExecuteFunctionResult { FunctionName = function, FunctionResult = body.ToString() }, null, null };
                 bool valid = (bool)typeof(NetworkManager).GetMethod("TryReadResponse", BindingFlags.Static | BindingFlags.NonPublic)
                     .MakeGenericMethod(typeof(T)).Invoke(null, args);
                 response = (T)args[2];
@@ -131,6 +131,53 @@ namespace KingdomIdle.Balance
             var legacyMain = Body(LegacyLogin());
             ((JProperty)legacyMain["MainBattle"].Parent).Remove();
             Check(Read<UserInitResponseDTO>(legacyMain, out _), "server without main-wave capability retains legacy login");
+
+            var bossResult = EconomyBatchContractAcceptance.Fixture();
+            bossResult.Replayed = true;
+            bossResult.Receipt.Generation = bossResult.CurrentState.EconomyBatchState.Generation = 5;
+            bossResult.Receipt.Sequence = 111;
+            bossResult.CurrentState.EconomyBatchState.NextSequence = 112;
+            bossResult.CurrentState.EconomyBatchState.SupportsMainWaveBatch = true;
+            bossResult.Receipt.Results = new()
+            {
+                new() { Index = 0, Kind = EconomyCommandKind.Hunt, Status = EconomyCommandStatus.Applied, AppliedCount = 1 },
+                new()
+                {
+                    Index = 1, Kind = EconomyCommandKind.CompleteMainWave, Status = EconomyCommandStatus.Applied, AppliedCount = 1,
+                    IsFirstClear = true,
+                    GrantedRewards = new()
+                    {
+                        new() { Kind = RewardKind.Currency, CurrencyType = Protocol.Message.Data.eCurrency.AncientCoin, Amount = 300 },
+                        new() { Kind = RewardKind.Currency, CurrencyType = Protocol.Message.Data.eCurrency.ClassFragment, Amount = 40 }
+                    }
+                }
+            };
+            var stage4 = (Protocol.Message.Data.eStage)(long)StageParser.MakeStage(eStageType.Main, 4);
+            bossResult.CurrentState.StageState = new()
+            {
+                CurrentStage = stage4, HighestStage = stage4,
+                MainClear = (Protocol.Message.Data.eStage)(long)StageParser.MakeStage(eStageType.Main, 3, 11)
+            };
+            bossResult.CurrentState.MainBattle.Stage = stage4;
+            var resultBody = Body(bossResult);
+            var bossLogin = LegacyLogin();
+            bossLogin.EconomyRevision = bossResult.EconomyRevision;
+            bossLogin.StageState = bossResult.CurrentState.StageState;
+            bossLogin.MainBattle = bossResult.CurrentState.MainBattle;
+            bossLogin.EconomyBatchState = bossResult.CurrentState.EconomyBatchState;
+            bossLogin.EconomyBatchState.PendingReceipt = bossResult.Receipt;
+            var loginBody = Body(bossLogin);
+            Check(Read(loginBody, out UserInitResponseDTO recoveredLogin, "OnLogIn") &&
+                recoveredLogin.EconomyBatchState.PendingReceipt.Sequence == 111 && recoveredLogin.EconomyBatchState.NextSequence == 112,
+                "login snapshot accepts the pending first-clear receipt after the 3-11 hunt");
+            Check(Read(resultBody, out OnEconomyBatchResponseDTO recoveredBatch, "OnGetEconomyBatchResult") &&
+                recoveredBatch.Receipt.Results[1].GrantedRewards[0].Amount == 300 && recoveredBatch.Receipt.Results[1].GrantedRewards[1].Amount == 40,
+                "result query preserves both 3-11 first-clear currency rewards");
+            const string rewardCurrency = "Results[1].GrantedRewards[0].CurrencyType";
+            Check(!Read<UserInitResponseDTO>(Changed(loginBody, "EconomyBatchState.PendingReceipt." + rewardCurrency, 999), out _, "OnLogIn"),
+                "login snapshot rejects an undefined first-clear currency");
+            Check(!Read<OnEconomyBatchResponseDTO>(Changed(resultBody, "Receipt." + rewardCurrency, 999), out _, "OnGetEconomyBatchResult"),
+                "result query rejects an undefined first-clear currency");
 
             var battleSave = new MainBattleSave { RunId = Nonce, Stage = (long)mainStage, AcceptedKills = new() { [(ulong)mainMonster] = 2 } };
             var observed = new Dictionary<Scripts.Core.eMonsterType, int> { [(Scripts.Core.eMonsterType)(ulong)mainMonster] = 1 };
