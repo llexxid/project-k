@@ -241,7 +241,7 @@ namespace KingdomIdle.Balance
                         g == null || g.Amount <= 0 || g.Amount > long.MaxValue || g.Amount != decimal.Truncate(g.Amount) || g.IsDynamicGold ||
                         (g.Kind switch
                         {
-                            RewardKind.Currency => !g.CurrencyType.HasValue || !Enum.IsDefined(typeof(eCurrency), g.CurrencyType.Value) || g.DefinitionId.HasValue,
+                            RewardKind.Currency => !g.CurrencyType.HasValue || !Enum.IsDefined(typeof(Protocol.Message.Data.eCurrency), g.CurrencyType.Value) || g.DefinitionId.HasValue,
                             RewardKind.Equipment => g.CurrencyType.HasValue || g.DefinitionId.GetValueOrDefault() <= 0,
                             RewardKind.Skill => g.CurrencyType.HasValue || !g.DefinitionId.HasValue || !MageSkillRules.IsAvailable(g.DefinitionId.Value),
                             _ => true

@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using PlayFab;
 using PlayFab.ClientModels;
 using Scripts.Core;
+using Scripts.Core.Manager;
 using TMPro;
 using UnityEngine;
 
@@ -12,13 +15,20 @@ namespace KingdomIdle.UGUI
     public sealed class ClientAccessGate : MonoBehaviour
     {
         private readonly TaskCompletionSource<bool> _completion = new();
+        private readonly CancellationTokenSource _lifetime = new();
+        private UIManager _host;
         private PlayFabClientInstanceAPI _client;
         private Func<bool> _isCurrent;
-        private TMP_Text _title, _message;
+        private RectTransform _panel, _progress, _progressFill;
+        private UnityEngine.UI.Image _dim;
+        private TMP_Text _title, _message, _retryLabel, _progressLabel;
         private UnityEngine.UI.Button _retry, _update;
+        private UniTaskCompletionSource _confirmation;
         private string _updateUrl;
-        private bool _checking;
-        private int _requestId;
+        private bool _checking, _showingPatch;
+        private long _displayedBytes = -1, _displayedTotal = -1;
+
+        private bool IsCurrent => this != null && !_completion.Task.IsCompleted && _host != null && _isCurrent();
 
 #if UNITY_EDITOR
         public static bool SkipInEditor
@@ -30,18 +40,12 @@ namespace KingdomIdle.UGUI
 
         public static Task<bool> WaitAsync(PlayFabClientInstanceAPI client, Func<bool> isCurrent)
         {
-#if UNITY_EDITOR
-            if (SkipInEditor)
-            {
-                Debug.LogWarning("[ClientAccessGate] Editor-only access check bypass is enabled.");
-                return Task.FromResult(true);
-            }
-#endif
             var host = UIManager.Instance;
             if (host == null || host.Catalog == null || host.Catalog.defaultFont == null || host.LayerOverlays == null)
                 throw new InvalidOperationException("Client access UI is not ready.");
             var root = Rect("ClientAccessGate", host.LayerOverlays);
             var gate = root.gameObject.AddComponent<ClientAccessGate>();
+            gate._host = host;
             gate._client = client;
             gate._isCurrent = isCurrent;
             gate.BuildView(host.Catalog);
@@ -51,36 +55,68 @@ namespace KingdomIdle.UGUI
 
         private async void Check()
         {
-            if (_checking || _completion.Task.IsCompleted) return;
+            if (_checking || !IsCurrent) return;
             _checking = true;
-            int request = ++_requestId;
             UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
             _retry.interactable = false;
             _update.gameObject.SetActive(false);
+            try
+            {
+                if (!await CheckAccessPolicy() || !IsCurrent || !await PrepareResources() || !IsCurrent) return;
+
+                _panel.gameObject.SetActive(false);
+                _progress.gameObject.SetActive(false);
+                _dim.enabled = false;
+                GetComponent<ModalBackHandler>().enabled = false;
+                _showingPatch = true;
+                NoticePopupController.ShowTitlePatchThen(_host, () =>
+                {
+                    _showingPatch = false;
+                    Finish(IsCurrent);
+                });
+            }
+            finally
+            {
+                _checking = false;
+                if (IsCurrent && !_showingPatch)
+                {
+                    _retry.gameObject.SetActive(true);
+                    _retry.interactable = true;
+                    UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(_retry.gameObject);
+                }
+            }
+        }
+
+        private async Task<bool> CheckAccessPolicy()
+        {
+#if UNITY_EDITOR
+            if (SkipInEditor)
+            {
+                Debug.LogWarning("[ClientAccessGate] Editor-only access check bypass is enabled.");
+                return true;
+            }
+#endif
             _title.text = "접속 확인";
             _message.text = "게임 접속 가능 여부를 확인하고 있습니다.";
+            _retryLabel.text = Localize("다시 확인", "Check again");
             try
             {
                 var received = new TaskCompletionSource<GetTitleDataResult>();
                 _client.GetTitleData(new GetTitleDataRequest { Keys = new List<string> { ClientAccessPolicy.TitleDataKey } },
                     result => received.TrySetResult(result), error => received.TrySetResult(null));
-                await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-                if (this == null || request != _requestId || !_isCurrent()) return;
+                await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(15), _lifetime.Token));
+                if (!IsCurrent) return false;
                 if (!received.Task.IsCompleted || received.Task.Result == null)
                     throw new InvalidOperationException("Client access settings could not be retrieved.");
                 var data = received.Task.Result.Data;
                 // A successful response without the key keeps pre-configuration clients working.
                 if (data == null || !data.TryGetValue(ClientAccessPolicy.TitleDataKey, out string json))
-                {
-                    Finish(true);
-                    return;
-                }
+                    return true;
                 var policy = ClientAccessPolicy.Parse(json);
                 switch (policy.Evaluate(Application.version))
                 {
                     case ClientAccessState.Allowed:
-                        Finish(true);
-                        return;
+                        return true;
                     case ClientAccessState.Maintenance:
                         _title.text = "서버 점검 중";
                         _message.text = string.IsNullOrWhiteSpace(policy.Message)
@@ -96,26 +132,107 @@ namespace KingdomIdle.UGUI
             }
             catch (Exception ex)
             {
-                if (this == null || request != _requestId || !_isCurrent()) return;
+                if (!IsCurrent) return false;
                 Debug.LogWarning("[ClientAccessGate] Access check failed: " + ex.GetType().Name);
                 _title.text = "접속 확인 실패";
                 _message.text = "접속 정보를 확인하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.";
             }
-            finally
+            return false;
+        }
+
+        private async UniTask<bool> PrepareResources()
+        {
+            _retry.gameObject.SetActive(false);
+            _title.text = Localize("리소스 확인", "Checking resources");
+            _message.text = Localize("다운로드할 리소스를 확인하고 있습니다.", "Checking for resource downloads.");
+            try
             {
-                if (this != null && request == _requestId)
-                {
-                    _checking = false;
-                    _retry.interactable = true;
-                    if (gameObject.activeInHierarchy)
-                        UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(_retry.gameObject);
-                }
+                await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (!IsCurrent) return false;
+                Debug.LogWarning("[ClientAccessGate] Resource preparation failed: " + ex);
+                _progress.gameObject.SetActive(false);
+                _panel.gameObject.SetActive(true);
+                _dim.color = UguiTheme.DimHeavy;
+                _title.text = Localize("리소스 준비 실패", "Resources unavailable");
+                _message.text = ex is RemoteContentStartupException { CheckingRelease: true }
+                    ? Localize("리소스 릴리스를 확인하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+                        "Could not verify the resource release.\nCheck your internet connection and try again.")
+                    : Localize("리소스를 다운로드하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+                        "Could not download resources.\nCheck your internet connection and try again.");
+                _retryLabel.text = Localize("다시 시도", "Retry");
+                return false;
             }
         }
 
+        private async UniTask ConfirmDownload(long total)
+        {
+            _lifetime.Token.ThrowIfCancellationRequested();
+            if (!IsCurrent) throw new OperationCanceledException();
+            _progress.gameObject.SetActive(false);
+            _panel.gameObject.SetActive(true);
+            _dim.color = UguiTheme.DimHeavy;
+            _title.text = Localize("리소스 다운로드", "Resource download");
+            _message.text = Localize($"다운로드 용량 {FormatSize(total)}\n\nWi-Fi 환경이 아닐 경우 추가 요금이 발생할 수 있습니다",
+                $"Download size {FormatSize(total)}\n\nAdditional charges may apply outside Wi-Fi.");
+            _retryLabel.text = Localize("확인", "OK");
+            _confirmation = new UniTaskCompletionSource();
+            _retry.gameObject.SetActive(true);
+            _retry.interactable = true;
+            UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(_retry.gameObject);
+
+            await _confirmation.Task;
+            ShowProgress(0, total);
+        }
+
+        private void UsePrimaryAction()
+        {
+            if (_confirmation == null)
+            {
+                Check();
+                return;
+            }
+            var confirmation = _confirmation;
+            _confirmation = null;
+            _retry.interactable = false;
+            UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
+            confirmation.TrySetResult();
+        }
+
+        private void ShowProgress(long downloaded, long total)
+        {
+            if (!IsCurrent || total <= 0) return;
+            downloaded = Math.Clamp(downloaded, 0, total);
+            if (!_progress.gameObject.activeSelf)
+            {
+                _panel.gameObject.SetActive(false);
+                _dim.color = new Color(0, 0, 0, .15f);
+                _progress.gameObject.SetActive(true);
+                _displayedBytes = _displayedTotal = -1;
+            }
+            if (_displayedBytes == downloaded && _displayedTotal == total) return;
+            _displayedBytes = downloaded;
+            _displayedTotal = total;
+            double fraction = (double)downloaded / total;
+            _progressFill.anchorMax = new Vector2((float)fraction, 1);
+            _progressLabel.text = $"{Math.Floor(fraction * 100)}% ({FormatSize(downloaded)} / {FormatSize(total)})";
+        }
+
+        private static string FormatSize(long bytes)
+        {
+            if (bytes < 1_000) return $"{bytes} B";
+            if (bytes < 1_000_000) return $"{bytes / 1_000d:0.##} KB";
+            return $"{bytes / 1_000_000d:0.##} MB";
+        }
+
+        private static string Localize(string korean, string english) => TitleLobbyPresentation.SavedEnglish ? english : korean;
+
         private void Update()
         {
-            if (_isCurrent != null && !_isCurrent()) Finish(false);
+            if (!IsCurrent) Finish(false);
         }
 
         private void Finish(bool allowed)
@@ -127,17 +244,22 @@ namespace KingdomIdle.UGUI
 
         private void OnDestroy()
         {
-            _requestId++;
             _completion.TrySetResult(false);
+            if (_showingPatch) NoticePopupController.CloseForScreenChange();
+            _lifetime.Cancel();
+            _confirmation?.TrySetCanceled(_lifetime.Token);
+            _lifetime.Dispose();
         }
 
         private void BuildView(UIViewCatalog catalog)
         {
             var root = (RectTransform)transform;
             Stretch(root);
-            root.gameObject.AddComponent<UnityEngine.UI.Image>().color = UguiTheme.DimHeavy;
+            _dim = root.gameObject.AddComponent<UnityEngine.UI.Image>();
+            _dim.color = UguiTheme.DimHeavy;
             ModalBackHandler.Bind(gameObject, () => { });
             var panel = Rect("Panel", root);
+            _panel = panel;
             panel.anchorMin = panel.anchorMax = new Vector2(.5f, .5f);
             panel.sizeDelta = new Vector2(960, 860);
             var background = panel.gameObject.AddComponent<UnityEngine.UI.Image>();
@@ -151,8 +273,30 @@ namespace KingdomIdle.UGUI
             _message.fontSizeMin = 26;
             _message.fontSizeMax = 34;
             _update = Button("Update", "업데이트", panel, catalog, 564, () => Application.OpenURL(_updateUrl));
-            _retry = Button("Retry", "다시 확인", panel, catalog, 700, Check);
+            _retry = Button("Primary", "다시 확인", panel, catalog, 700, UsePrimaryAction);
+            _retryLabel = _retry.GetComponentInChildren<TMP_Text>();
             UITween.PopIn(panel, .2f, .96f);
+
+            _progress = Rect("DownloadProgress", root);
+            _progress.anchorMin = Vector2.zero;
+            _progress.anchorMax = new Vector2(1, 0);
+            _progress.offsetMin = Vector2.zero;
+            _progress.offsetMax = new Vector2(0, 88);
+            var progressBackground = _progress.gameObject.AddComponent<UnityEngine.UI.Image>();
+            progressBackground.color = UguiTheme.RusticPanelDeep;
+            progressBackground.raycastTarget = false;
+            _progressLabel = Text("DownloadSize", _progress, catalog, 32, UguiTheme.Parchment, 0, 64);
+            var track = Rect("ProgressTrack", _progress);
+            Position(track, 64, 16);
+            var trackImage = track.gameObject.AddComponent<UnityEngine.UI.Image>();
+            trackImage.color = UguiTheme.RusticPanel;
+            trackImage.raycastTarget = false;
+            _progressFill = Rect("ProgressFill", track);
+            Stretch(_progressFill);
+            var progressImage = _progressFill.gameObject.AddComponent<UnityEngine.UI.Image>();
+            progressImage.color = UguiTheme.ActionGold;
+            progressImage.raycastTarget = false;
+            _progress.gameObject.SetActive(false);
         }
 
         private static RectTransform Rect(string name, Transform parent)

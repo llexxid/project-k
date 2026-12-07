@@ -19,12 +19,16 @@ namespace Scripts.Server.Auth
 		private readonly NetworkManager _network;
 		// PlayFab display name of the account being signed in. The server snapshot has no nickname.
 		private string _displayName;
+		private const string LastGoogleAccountKey = "login.lastGoogleAccount";
+		private string _googleAccountHint;
+		internal static bool HasSavedGoogleAccount => !string.IsNullOrEmpty(PlayerPrefs.GetString(LastGoogleAccountKey));
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 		// Development-only shared master account. Release builds never compile this ID.
 		private const string MasterCustomId = "516A4AAD45F1CC09";
 #endif
 		private const double AuthenticationTimeoutSeconds = 30;
 		private const double GoogleInteractiveTimeoutSeconds = 180;
+		private const double GoogleSilentTimeoutSeconds = 5;
 		private static readonly object GoogleSignInGate = new object();
 		private static Task<GoogleSignInUser> _pendingGoogleSignIn;
 		private const string WebClientId = "222024339558-o157jmef5jhip2s9vtfo3kto1ojfpejf.apps.googleusercontent.com";
@@ -32,9 +36,10 @@ namespace Scripts.Server.Auth
 		private bool _retriedLogin;
 		public Authentication(NetworkManager network) => _network = network;
 
-		public async void Authenticate(eAuthType type, Func<Task<bool>> requestTerms)
+		public async void Authenticate(eAuthType type, Func<Task<bool>> requestTerms, bool silent = false)
 		{
 			long generation = _network.BeginAuthentication();
+			_googleAccountHint = null;
 			_retriedLogin = false;
 			try
 			{
@@ -72,17 +77,27 @@ namespace Scripts.Server.Auth
 				else if (type == eAuthType.GoogleWebLogin)
 				{
 					ConfigureGoogleSignIn();
-					var google = await WithTimeout(BeginGoogleSignIn(GoogleSignIn.DefaultInstance.SignIn), GoogleInteractiveTimeoutSeconds);
+					// 앱을 다시 켰을 때만 계정 선택창 없이 시도하고, 직접 누른 로그인 버튼은 예전처럼 처리한다.
+					var google = silent
+						? await TryGoogleSilentSignIn(generation)
+						: await WithTimeout(BeginGoogleSignIn(GoogleSignIn.DefaultInstance.SignIn), GoogleInteractiveTimeoutSeconds);
 					if (!IsCurrent(generation)) return;
-					googleAccountHint = GameTermsConsent.GoogleHint(google.UserId);
+					googleAccountHint = GameTermsConsent.GoogleHint(google?.UserId);
+					// 마지막으로 플레이한 계정이 맞는지 확인한 뒤 이번에 받은 인증 코드만 사용한다.
+					if (silent && !CanResumeGoogleAccount(PlayerPrefs.GetString(LastGoogleAccountKey), googleAccountHint, google?.AuthCode))
+					{
+						_network.FailLogin(NetworkManager.CreateError("GoogleLoginRequired", "Google 계정을 선택해 주세요."));
+						return;
+					}
 					if (acceptedAt == null && !GameTermsConsent.RecognizesGoogleAccount(googleAccountHint))
 					{
 						// The last player's agreement cannot authorize creation of this player's account.
 						acceptedAt = await GameTermsConsent.RequestAsync(requestTerms);
 						if (!IsCurrent(generation)) return;
 					}
+					// 자동 로그인은 기존 계정만 열고, 새 계정은 로그인 버튼을 눌렀을 때만 만든다.
 					client.LoginWithGoogleAccount(new LoginWithGoogleAccountRequest
-					{ ServerAuthCode = google.AuthCode, CreateAccount = true, InfoRequestParameters = info },
+					{ ServerAuthCode = google.AuthCode, CreateAccount = !silent, InfoRequestParameters = info },
 						result => completion.TrySetResult(result), fail);
 				}
 				else
@@ -118,6 +133,7 @@ namespace Scripts.Server.Auth
 				_network.SetAuthenticatedAccount(login.PlayFabId, login.SessionTicket, client.authenticationContext);
 				if (!await KingdomIdle.UGUI.ClientAccessGate.WaitAsync(client, () => IsCurrent(generation)) || !IsCurrent(generation)) return;
 				_displayName = login.InfoResultPayload?.PlayerProfile?.DisplayName;
+				_googleAccountHint = googleAccountHint;
 				// A missing display name does not prove that the player's data needs initialization.
 				if (login.NewlyCreated)
 				{
@@ -133,9 +149,13 @@ namespace Scripts.Server.Auth
 				if (!IsCurrent(generation)) return;
 				if (ex is GoogleSignInPendingException)
 					_network.FailLogin(NetworkManager.CreateError("GooglePending",
-						"이전 Google 로그인 요청이 아직 진행 중입니다. Google 창에서 처리를 마친 뒤 다시 시도해 주세요."));
+						"이전 Google 로그인 요청이 끝나면 다시 시도해 주세요. 계속 기다리게 되면 게임을 완전히 종료한 뒤 다시 열어 주세요."));
 				else if (ex is GameTermsConsent.TermsDeclinedException)
 					_network.FailLogin(NetworkManager.CreateError("ConsentDeclined", "게임을 시작하려면 필수 항목에 동의해 주세요."));
+				else if (silent && ex is AuthenticationException rejected &&
+					(rejected.Error.Error == PlayFabErrorCode.AccountNotFound || rejected.Error.Error == PlayFabErrorCode.InvalidGoogleToken ||
+					 rejected.Error.Error == PlayFabErrorCode.GoogleOAuthError))
+					_network.FailLogin(NetworkManager.CreateError("GoogleLoginRequired", "Google 계정을 선택해 주세요."));
 				else if (ex is AuthenticationException auth)
 					_network.FailLogin(auth.Error);
 				else
@@ -145,6 +165,27 @@ namespace Scripts.Server.Auth
 		}
 
 		private bool IsCurrent(long generation) => _network != null && _network.AccountGeneration == generation;
+
+		private static bool CanResumeGoogleAccount(string savedHint, string currentHint, string authCode) =>
+			!string.IsNullOrEmpty(savedHint) && savedHint == currentHint && !string.IsNullOrWhiteSpace(authCode);
+
+		private async Task<GoogleSignInUser> TryGoogleSilentSignIn(long generation)
+		{
+			// 계정 선택이 필요하거나 응답이 늦으면 타이틀에서 로그인 버튼을 다시 보여준다.
+			try { return await WithTimeout(BeginGoogleSignIn(GoogleSignIn.DefaultInstance.SignInSilently), GoogleSilentTimeoutSeconds); }
+			catch (GoogleSignIn.SignInException) { return null; }
+			catch (OperationCanceledException) { return null; }
+			catch (TimeoutException)
+			{
+				// Google 요청이 멈췄더라도 게임을 다시 켜면 바로 수동 로그인을 할 수 있게 한다.
+				if (IsCurrent(generation))
+				{
+					PlayerPrefs.DeleteKey(LastGoogleAccountKey);
+					PlayerPrefs.Save();
+				}
+				return null;
+			}
+		}
 
 		private static void ConfigureGoogleSignIn()
 		{
@@ -233,6 +274,13 @@ namespace Scripts.Server.Auth
 			users.SetJobTreeData(response.JobTrees);
 
 			_network.SetGameSession(response.SessionID);
+			// 진행도를 모두 불러온 계정만 기억한다. 게스트로 들어오면 이전 Google 계정 기록을 지운다.
+			if (PlayerPrefs.GetString(LastGoogleAccountKey) != (_googleAccountHint ?? ""))
+			{
+				if (string.IsNullOrEmpty(_googleAccountHint)) PlayerPrefs.DeleteKey(LastGoogleAccountKey);
+				else PlayerPrefs.SetString(LastGoogleAccountKey, _googleAccountHint);
+				PlayerPrefs.Save();
+			}
 			_network.CompleteLogin();
 		}
 

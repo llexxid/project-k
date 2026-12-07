@@ -215,6 +215,7 @@ namespace Scripts.Core
                     LoadSceneResources(type);
         
                     await WaitForLoadingResources(cache, _loadingToken.Token);
+                    await KingdomIdle.Combat.CombatAudio.PrepareAsync(_loadingToken.Token);
                     await LoadUnitySceneAsync(type);
                 }
         /// <summary> 타이틀 씬 로딩</summary>

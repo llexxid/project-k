@@ -25,12 +25,8 @@ public sealed class StageBackgroundController : MonoBehaviour
         var choices = new List<StageEnvironmentPreset>();
         foreach (var item in database.EnvironmentPresets) if (item.PoolId == pool && item.Weight > 0) choices.Add(item);
         if (choices.Count == 0) throw new InvalidOperationException("Empty stage environment pool: " + pool);
-        _previous.TryGetValue(pool, out var previous);
-        if (choices.Count > 1) choices.RemoveAll(x => x.PresetId == previous);
-        int total = 0; foreach (var item in choices) total = checked(total + item.Weight);
-        int ticket = UnityEngine.Random.Range(0, total); var selected = choices[0];
-        foreach (var item in choices) { selected = item; ticket -= item.Weight; if (ticket < 0) break; }
-        var pending = Addressables.LoadAssetAsync<GameObject>(selected.PresetId);
+        var selected = ChoosePreset(pool, choices);
+        var pending = RemoteContentStartup.LoadStagePrefab(selected.PresetId);
         bool adopted = false;
         try
         {
@@ -48,6 +44,16 @@ public sealed class StageBackgroundController : MonoBehaviour
             return true;
         }
         finally { if (!adopted && pending.IsValid()) Addressables.Release(pending); }
+    }
+
+    private StageEnvironmentPreset ChoosePreset(string pool, List<StageEnvironmentPreset> choices)
+    {
+        _previous.TryGetValue(pool, out var previous);
+        if (choices.Count > 1) choices.RemoveAll(x => x.PresetId == previous);
+        int total = 0; foreach (var item in choices) total = checked(total + item.Weight);
+        int ticket = UnityEngine.Random.Range(0, total); var selected = choices[0];
+        foreach (var item in choices) { selected = item; ticket -= item.Weight; if (ticket < 0) break; }
+        return selected;
     }
     private void OnDestroy()
     {

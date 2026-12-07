@@ -215,8 +215,9 @@ namespace Scripts.Core.Manager
 
         public void AuthenticateTest() => Authenticate(eAuthType.CustomLogin);
         public void DummyLogin() => Authenticate(eAuthType.DummyLogin);
-        public void Authenticate(eAuthType type, Func<System.Threading.Tasks.Task<bool>> requestTerms = null)
-        { if (!IsAuthenticating) _authentication.Authenticate(type, requestTerms); }
+        // 타이틀이 자동 로그인을 요청할 때만 silent를 켠다. 로그인 버튼을 누르면 기존 방식으로 진행한다.
+        public void Authenticate(eAuthType type, Func<System.Threading.Tasks.Task<bool>> requestTerms = null, bool silent = false)
+        { if (!IsAuthenticating) _authentication.Authenticate(type, requestTerms, silent); }
 
         public void CheckDuplicatedNickName(string nickname, Action<UpdateUserTitleDisplayNameResult> success, Action<PlayFabError> failure)
         {
