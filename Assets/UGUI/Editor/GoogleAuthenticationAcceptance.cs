@@ -13,7 +13,7 @@ using UnityEditor;
 
 namespace KingdomIdle.UGUI.Editor
 {
-    /// <summary>SDK setter/timeout policy only. No native sign-in, service, account, preferences or network work.</summary>
+    /// <summary>Checks Google configuration, account matching and timeouts without native sign-in or network calls.</summary>
     public static class GoogleAuthenticationAcceptance
     {
         private const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
@@ -28,6 +28,7 @@ namespace KingdomIdle.UGUI.Editor
             Collect(cases, "ActualSdkRejectsReplacementAfterFailedAttempt", VerifySdkRule);
             Collect(cases, "ProductionConfigurationRetryAndSignOut", VerifyProductionConfiguration);
             Collect(cases, "InteractiveAndNetworkTimeoutBudgets", VerifyTimeouts);
+            Collect(cases, "ResumePreviousGoogleAccount", VerifyResumeAccount);
             Collect(cases, "ProductionCallsiteBoundaries", VerifyCallsites);
             var failures = cases.SelectMany(value => value.Failures.Select(failure => value.Name + ": " + failure)).ToArray();
             return new Dictionary<string, object>
@@ -142,18 +143,40 @@ namespace KingdomIdle.UGUI.Editor
                 "A late provider result cannot turn a timed-out attempt into a successful wrapper result");
         }
 
+        private static void VerifyResumeAccount(Result result)
+        {
+            var method = typeof(Authentication).GetMethod("CanResumeGoogleAccount", StaticPrivate, null,
+                new[] { typeof(string), typeof(string), typeof(string) }, null);
+            result.Check(method != null, "Google 자동 로그인 계정 확인 함수를 찾을 수 있다");
+            if (method == null) return;
+            var canResume = (Func<string, string, string, bool>)method.CreateDelegate(typeof(Func<string, string, string, bool>));
+
+            // 기기에 남긴 계정 힌트와 이번 인증 결과를 비교한다.
+            result.Check(canResume("first", "first", "new-code"), "같은 계정의 새 인증 코드로 복귀한다");
+            result.Check(!canResume(null, null, "new-code"), "두 계정 힌트가 모두 없어도 같은 계정으로 간주하지 않는다");
+            result.Check(!canResume(null, "first", "new-code"), "저장된 계정 힌트가 없으면 복귀를 중단한다");
+            result.Check(!canResume("first", null, "new-code"), "인증 결과에 계정 힌트가 없으면 복귀를 중단한다");
+            result.Check(!canResume("first", "second", "new-code"), "다른 Google 계정으로 자동 전환하지 않는다");
+            result.Check(!canResume("first", "first", ""), "인증 코드가 비어 있으면 복귀를 중단한다");
+            result.Check(!canResume("first", "first", "  "), "공백으로만 구성된 인증 코드를 거절한다");
+        }
+
         private static void VerifyCallsites(Result result)
         {
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>("Assets/_Project/Scripts/Server/Auth/Authentication.cs");
             result.Check(script != null, "Current production Authentication source is available for callsite policy checks");
             if (script == null) return;
             var code = script.text;
-            result.Check(Regex.IsMatch(code, @"ConfigureGoogleSignIn\(\);\s*var google = await WithTimeout\(BeginGoogleSignIn\(GoogleSignIn.DefaultInstance.SignIn\),\s*GoogleInteractiveTimeoutSeconds\);"),
-                "Google interactive sign-in alone selects its 180-second budget through the production configuration step");
+            result.Check(Regex.IsMatch(code, @"WithTimeout\(BeginGoogleSignIn\(GoogleSignIn\.DefaultInstance\.SignIn\),\s*GoogleInteractiveTimeoutSeconds\)"),
+                "Google interactive sign-in uses its existing timeout and provider guard");
+            result.Check(Regex.IsMatch(code, @"WithTimeout\(BeginGoogleSignIn\(GoogleSignIn\.DefaultInstance\.SignInSilently\),\s*GoogleSilentTimeoutSeconds\)"),
+                "Google 자동 로그인도 SDK 중복 호출을 막고 별도 제한 시간을 사용한다");
+            result.Check(Regex.IsMatch(code, @"new LoginWithGoogleAccountRequest\s*\{[^}]*\bCreateAccount\s*=\s*!silent\b"),
+                "자동 로그인에서는 PlayFab 계정을 생성하지 않는다");
             result.Check(code.Contains("var login = await WithTimeout(completion.Task);"), "PlayFab login keeps the default network timeout");
             result.Check(code.Contains("await WithTimeout(GameTermsConsent.StoreAsync(client, acceptedAt));"), "Terms storage keeps the default network timeout");
-            result.Check(Regex.IsMatch(code, @"var google = await WithTimeout\([^;]+;\s*if \(!IsCurrent\(generation\)\) return;"),
-                "The account generation guard remains immediately after interactive completion");
+            result.Check(Regex.IsMatch(code, @"var google\s*=\s*silent\s*\?\s*await TryGoogleSilentSignIn\(generation\)\s*:\s*await WithTimeout\([^;]+;\s*if \(!IsCurrent\(generation\)\) return;"),
+                "두 Google 인증 경로 모두 응답 직후 현재 계정 요청인지 확인한다");
         }
 
         private static void Collect(List<Result> cases, string name, Action<Result> action)

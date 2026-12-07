@@ -100,6 +100,16 @@ namespace KingdomIdle.UGUI
                 LoadMainOnce();
                 return;
             }
+#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR && !ENVIRONMENT_SIMULATION_QA
+            // 패치 안내가 끝나면 지난 Google 계정으로 한 번만 시도한다. 실패 뒤에는 버튼으로 다시 로그인한다.
+            if (NetworkManager.Instance?.LoginState == GameLoginState.SignedOut && Authentication.HasSavedGoogleAccount &&
+                !GameTermsConsent.HasActiveAgeRestriction && GameTermsConsent.VerifiedOnDevice &&
+                GameTermsConsent.HasEligibleProvider(eAuthType.GoogleWebLogin))
+            {
+                SignIn(eAuthType.GoogleWebLogin, silent: true);
+                return;
+            }
+#endif
 #if (UNITY_EDITOR || DEVELOPMENT_BUILD) && !ENVIRONMENT_SIMULATION_QA
             // 재실행 시에도 기존 인증과 서버 동의 기록 검사를 그대로 거친다.
             var network = NetworkManager.Instance;
@@ -120,7 +130,7 @@ namespace KingdomIdle.UGUI
             _host = null;
         }
 
-        private void SignIn(eAuthType type)
+        private void SignIn(eAuthType type, bool silent = false)
         {
             if (_titlePatchPending) return;
             var net = NetworkManager.Instance;
@@ -131,7 +141,7 @@ namespace KingdomIdle.UGUI
             }
             if (net.IsGameDataReady) return;
             HideLoginPopup();
-            net.Authenticate(type, RequestTerms);
+            net.Authenticate(type, RequestTerms, silent);
         }
 
         private Task<bool> RequestTerms()
@@ -201,8 +211,14 @@ namespace KingdomIdle.UGUI
                 if (kind == "AgeRestricted")
                     _host.ShowToast(Localize("이전 연령 확인 24시간 후 다시 시도해 주세요.",
                         "Try again 24 hours after your last age check."));
-                else if (kind == "ConsentDeclined")
+                // 저장된 계정으로 접속할 수 없으면 직접 계정을 선택할 수 있게 한다.
+                else if (kind == "GoogleLoginRequired" || kind == "ConsentDeclined")
                     ShowLoginPopup();
+                else if (kind == "GooglePending")
+                {
+                    ShowLoginPopup();
+                    _host.ShowToast(failure.ErrorMessage);
+                }
                 else if (kind == "ConsentSaveFailed")
                     _host.ShowToast(Localize("약관 동의 기록을 저장하지 못했습니다. 연결을 확인하고 다시 로그인해 주세요.",
                         "Could not save your agreement. Check your connection and sign in again."));
