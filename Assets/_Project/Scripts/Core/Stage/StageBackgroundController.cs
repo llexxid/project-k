@@ -26,7 +26,7 @@ public sealed class StageBackgroundController : MonoBehaviour
         foreach (var item in database.EnvironmentPresets) if (item.PoolId == pool && item.Weight > 0) choices.Add(item);
         if (choices.Count == 0) throw new InvalidOperationException("Empty stage environment pool: " + pool);
         var selected = ChoosePreset(pool, choices);
-        var pending = RemoteContentStartup.LoadStagePrefab(selected.PresetId);
+        var pending = Addressables.LoadAssetAsync<GameObject>(selected.PresetId);
         bool adopted = false;
         try
         {

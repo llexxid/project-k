@@ -183,7 +183,7 @@ namespace Scripts.Core.Utils
 				if(_monsterCache.ContainsKey(id) || cache.Handles.ContainsKey(id))
 					continue;
 				
-				var handle = RemoteContentStartup.LoadStagePrefab(id.ToString());
+				var handle = Addressables.LoadAssetAsync<GameObject>(id.ToString());
 				cache.Handles.Add(id, handle);
 				tasks.Add(CacheMonster(id, handle));
 			}
