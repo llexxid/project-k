@@ -69,7 +69,7 @@ namespace Scripts.Monster
 	    public Animator Animator => _am;
 	    public eMonsterAction MonAction => _monAction;
 	    public bool IsActive { get; set; }
-	    public Combatant Combatant { get; } = new();
+	    public Combatant Combatant { get; } = new(CombatMotion.RollCritical);
 		public ulong damage => checked((ulong)Combatant.Stats.Final.Attack);
 		public long Exp { get; set; }
 		public double Ratio { get; set; }	    
@@ -261,6 +261,13 @@ namespace Scripts.Monster
             SetTarget(null);
 			return;
 		}
+		internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
+		{
+			result = default;
+			if (!isActiveAndEnabled || Combatant.Health.IsDead) return false;
+			return Combatant.ApplyHit(attack, out result);
+		}
+
 		public bool TakeDamage(IAttackable attacker)
 		{
 			if (!isActiveAndEnabled || attacker == null || Combatant.Health.IsDead) return false;

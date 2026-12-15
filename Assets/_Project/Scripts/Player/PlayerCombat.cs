@@ -45,24 +45,38 @@ public partial class Player
             Combatant.ClearShield();
     }
 
-    public float BasicImpactNormalized(string eventName)
+    private float BasicImpactNormalized(string eventName)
     {
+        _pendingClip = null;
         if (_am != null && _am.runtimeAnimatorController != null)
             foreach (var clip in _am.runtimeAnimatorController.animationClips)
                 if (clip.name == "Attack_Anim")
                     foreach (var cue in clip.events)
                         if (cue.functionName == eventName || (eventName == "OnSkillHit" && cue.functionName == "OnAttackHit"))
+                        {
+                            _pendingClip = clip;
                             return Mathf.Clamp01(cue.time / Mathf.Max(.01f, clip.length));
+                        }
         return .55f;
+    }
+
+    internal void CancelCast()
+    {
+        _pendingBasic = false;
+        _pendingSet = default;
+        skillSystem?.CancelCast();
+        _pendingClip = null;
+        _pendingImpactAt = 0;
+        _pendingSkillTargets.Clear();
+        _hasPendingVFX = false; _pendingVFXPositions.Clear(); _pendingVFXTargets.Clear();
+        _attackAnimEndTime = 0; _pendingAnimRecovery = false;
     }
 
     private void CancelCombat()
     {
-        _hasPendingSkillDamage = false; _pendingSkillTargets.Clear(); _pendingGenerations.Clear();
-        _hasPendingVFX = false; _pendingVFXPositions.Clear(); _pendingVFXTargets.Clear();
-        _attackAnimEndTime = 0; _pendingAnimRecovery = false;
+        CancelCast();
         Combatant.ClearShield();
-        ResetTarget(_currentTarget);
+        ResetTarget(CurrentTarget);
         LifeGeneration++;
     }
 }

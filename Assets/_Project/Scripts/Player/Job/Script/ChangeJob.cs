@@ -76,11 +76,18 @@ public class ChangeJob : MonoBehaviour
         JobData data = jobDatabase.GetJob(index); if (data == null) return;
         if (!JobData.IsAvailable(data.jobName)) data = jobDatabase.GetJob("Spearman");
         if (data == null) return;
+        if (_player.playerStatus.JobName == data.jobName && _player.skillSystem.SlotCount > 0) return;
+        if (_player.playerStatus.JobName != data.jobName)
+        {
+            _player.CancelCast();
+            _player.playerOrder?._move?.ResetRetreat();
+        }
         _player.playerStatus.ApplyJob(data); _player.skillSystem?.Setup(data);
         _player.SetVfxBodyAnchors(data.vfxFootY, data.vfxHeadY);
-        _player.playerOrder?.ApplyRanges(_player.skillSystem); _player.playerOrder?.SyncMoveSpeed(_player.playerStatus);
+        _player.playerOrder?.ApplyRanges(_player.skillSystem);
         if (_spriteRenderer != null && data.jobSprite != null) _spriteRenderer.sprite = data.jobSprite;
         if (_player._am != null && data.animatorController != null) { _player._am.runtimeAnimatorController = data.animatorController; _player.RebuildAnimatorComponent(); }
+        if (!_player.IsDead) _player.SetAnimation(ePlayerAction.Idle);
         OnJobChanged?.Invoke(data.jobName, index, jobDatabase.Count);
     }
     public static void RefreshPartyAura()

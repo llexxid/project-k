@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using KingdomIdle.Combat;
+using Scripts.Monster;
 using UnityEngine;
 
 /// <summary>
@@ -80,11 +82,16 @@ public class SkillSystem
         }
     }
 
-    public void HandleProjectileRelease()
+    internal void CancelCast()
+    {
+        foreach (var skill in _specials) skill.CancelCast();
+    }
+
+    internal void HandleProjectileRelease(Monster target, in AttackSnapshot attack, in CombatSet set)
     {
         if (_basicAttack is BasicAttackProjectile projectileSkill)
         {
-            projectileSkill.OnProjectileRelease();
+            projectileSkill.OnProjectileRelease(target, attack, set);
         }
     }
     public void ReleaseResources()
@@ -99,11 +106,11 @@ public class SkillSystem
         switch (cfg.type)
         {
             case BasicAttackType.Single:
-                return new BasicAttackSingle(_player, cfg.range, cfg.cooldown, cfg.damageMultiplier);
+                return new BasicAttackSingle(_player, cfg.range, cfg.damageMultiplier);
             case BasicAttackType.Rect:
-                return new BasicAttackRect(_player, cfg.range, cfg.halfWidth, cfg.halfHeight, cfg.cooldown, cfg.damageMultiplier);
+                return new BasicAttackRect(_player, cfg.range, cfg.halfWidth, cfg.halfHeight, cfg.damageMultiplier);
             case BasicAttackType.Projectile:
-                return new BasicAttackProjectile(_player, cfg.range, cfg.cooldown, cfg.aoeRadius, cfg.projectileSpeed, cfg.damageMultiplier);
+                return new BasicAttackProjectile(_player, cfg.range, cfg.aoeRadius, cfg.projectileSpeed, cfg.damageMultiplier);
         }
         return null;
     }
@@ -144,7 +151,7 @@ public class SkillSystem
     // ────────────────────────────────────────────
     public bool TryExecuteSkills()
     {
-        if (Time.time < _busyUntil) return false;
+        if (Time.time < _busyUntil || !CombatSet.Capture().IsCurrent) return false;
 
         // 스페셜 스킬 우선 (IsSelfTriggered가 아닌 것만)
         for (int i = 0; i < _specials.Count; i++)
@@ -188,7 +195,7 @@ public class SkillSystem
 
             // 자기 트리거 스킬 (IronWill 등) — BT 밖에서도 발동
             if (skill.IsSelfTriggered && skill.IsReady && skill.CanExecute()
-                && Time.time >= _busyUntil)
+                && Time.time >= _busyUntil && CombatSet.Capture().IsCurrent)
             {
                 float busy = skill.Execute();
                 _busyUntil = Time.time + busy;

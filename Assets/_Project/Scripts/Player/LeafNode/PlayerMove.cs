@@ -4,7 +4,7 @@ using UnityEngine;
 
 public class PlayerMove
 {
-    public float moveSpeed = 2f, stopDistance = 1f;
+    public float stopDistance = 1f;
     public Player player;
     private int _seenAttack;
     private float _retreatUntil, _retreatStarted;
@@ -12,9 +12,9 @@ public class PlayerMove
     public PlayerMove(Player owner) { player = owner; _seenAttack = owner.BasicAttackSerial; }
     public NodeState Move()
     {
-        if (player.currentTarget == null) { EndRetreat(); return NodeState.Failure; }
+        if (player.CurrentTarget == null) { EndRetreat(); return NodeState.Failure; }
         if (player.IsInAttackAnimation) return NodeState.Running;
-        Vector2 current = player.VfxFootPosition, target = player.currentTarget.targetPos;
+        Vector2 current = player.VfxFootPosition, target = player.CurrentTarget.targetPos;
         Vector2 delta = target - current;
         bool ranged = player.skillSystem.IsRanged;
         if (ranged)
@@ -49,6 +49,12 @@ public class PlayerMove
         Walk(ranged ? target : CombatMotion.Approach(current, target, stopDistance, player.PlayerIndex), delta.x);
         return NodeState.Running;
     }
+    public void ResetRetreat()
+    {
+        _seenAttack = player.BasicAttackSerial;
+        EndRetreat();
+    }
+
     private void EndRetreat()
     {
         if (_retreatUntil>0) CombatDiagnostics.Record("retreat-end",player,null,Time.time-_retreatStarted);
@@ -64,7 +70,7 @@ public class PlayerMove
     private void Walk(Vector2 destination, float facing)
     {
         Face(facing); player.SetAnimation(ePlayerAction.Walk);
-        CombatMotion.MoveTowards(player, destination, moveSpeed * Time.deltaTime, CombatMotion.PlayerRadius);
+        CombatMotion.MoveTowards(player, destination, player.Combatant.Stats.Final.MoveSpeed * Time.deltaTime, CombatMotion.PlayerRadius);
     }
     public class MoveNode : Node
     {

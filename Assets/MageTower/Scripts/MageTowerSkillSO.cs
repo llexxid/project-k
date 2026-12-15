@@ -33,6 +33,9 @@ namespace KingdomIdle.MageTower
         public MageSpellKind spellKind;
         [TextArea(2, 5)] public string description;
         [Min(0)] public float basePower;
+        [Tooltip("일반 공격 스킬 치명타 확률 (%)")] public float criticalChance = 10f;
+        [Tooltip("개화 시 전체 치명타 확률 (%)")] public float bloomCriticalChance = 20f;
+        [Tooltip("치명타 피해 (%)")] public float criticalDamage = 150f;
         [Min(1)] public int baseHits = 3;
         [Min(.05f)] public float radius = .5f;
         [Min(.05f)] public float duration = 1f;

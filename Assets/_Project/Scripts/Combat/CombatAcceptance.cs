@@ -25,7 +25,7 @@ namespace KingdomIdle.Combat
             var positions = actors.Select(x => x.transform.position).ToArray();
             var scale = player.transform.localScale;
             var system = player.skillSystem;
-            var oldTarget = player.currentTarget;
+            var oldTarget = player.CurrentTarget;
             var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var attackLock = typeof(Player).GetField("_attackAnimEndTime", flags);
             var generation = typeof(Scripts.Monster.Monster).GetField("_allocGen", flags);
@@ -36,7 +36,7 @@ namespace KingdomIdle.Combat
             { Vector2 delta = feet - CombatMotion.Ground(actor); actor.transform.position += new Vector3(delta.x, delta.y, 0); }
             PlayerDetection Arrange(float facing, Vector2 far, Vector2 near)
             {
-                player.ResetTarget(player.currentTarget);
+                player.ResetTarget(player.CurrentTarget);
                 attackLock.SetValue(player, 0f);
                 var s = scale; s.x = Mathf.Abs(s.x) * facing; player.transform.localScale = s;
                 Place(player, Vector2.zero); Place(target, far); Place(blocker, near);
@@ -56,42 +56,46 @@ namespace KingdomIdle.Combat
                     {
                         var detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.7f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " forward blocker " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " forward blocker " + facing);
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " target remains stable " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " target remains stable " + facing);
                         detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.3f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " close blocker can be approached " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " close blocker can be approached " + facing);
                         detection = Arrange(facing, new Vector2(.8f * facing, 0), new Vector2(.6f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, target), job.jobName + " attackable target retained " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " attackable target retained " + facing);
                         foreach (var near in new[] { new Vector2(-.7f * facing, 0), new Vector2(.7f * facing, .3f), new Vector2(4.5f * facing, 0) })
                         {
                             detection = Arrange(facing, new Vector2(4 * facing, 0), near); detection.Detect();
-                            Check(ReferenceEquals(player.currentTarget, target), job.jobName + " reject rear, other lane or distant enemy " + near);
+                            Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " reject rear, other lane or distant enemy " + near);
                         }
                         detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.7f * facing, 0));
                         attackLock.SetValue(player, Time.time + 1); detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, target), job.jobName + " committed attack retains target " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " committed attack retains target " + facing);
                     }
                 }
                 player.skillSystem.Setup(jobs.First(x => x.basicAttack.type != BasicAttackType.Projectile));
                 var cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0));
                 blocker.enabled = false; CombatMotion.Monsters.Add(blocker); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, target), "Disabled candidate is rejected");
+                Check(ReferenceEquals(player.CurrentTarget, target), "Disabled candidate is rejected");
                 blocker.enabled = blockerEnabled;
                 cached = Arrange(1, new Vector2(.8f, 0), new Vector2(.6f, 0));
                 generation.SetValue(target, oldGeneration + 1); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, blocker), "Reallocated target invalidates the cached acquisition");
+                Check(ReferenceEquals(player.CurrentTarget, blocker), "Reallocated target invalidates the cached acquisition");
                 generation.SetValue(target, oldGeneration);
                 cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0)); cached.Detect();
                 player.ResetTarget(blocker); CombatMotion.Monsters.Remove(blocker); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, target), "Removed selected enemy permits reacquisition");
+                Check(ReferenceEquals(player.CurrentTarget, target), "Removed selected enemy permits reacquisition");
+                player.SetTarget(blocker);
+                player.ResetTarget(target);
+                Check(ReferenceEquals(player.CurrentTarget, blocker) && player.TargetGeneration == blocker.AllocGen,
+                    "Late death of previous target preserves current acquisition");
             }
             finally
             {
                 generation.SetValue(target, oldGeneration); blocker.enabled = blockerEnabled;
-                player.ResetTarget(player.currentTarget); if (oldTarget != null) player.SetTarget(oldTarget);
+                player.ResetTarget(player.CurrentTarget); if (oldTarget != null) player.SetTarget(oldTarget);
                 player.skillSystem = system; attackLock.SetValue(player, oldLock);
                 for (int i = 0; i < actors.Length; i++) actors[i].transform.position = positions[i];
                 player.transform.localScale = scale;

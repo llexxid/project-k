@@ -1,6 +1,5 @@
-using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using Scripts.Core;
-using Scripts.Core.inteface;
 using Scripts.Monster;
 using UnityEngine;
 
@@ -21,10 +20,12 @@ public sealed class ChargeShot : ActiveSkill
     private float _animEndTime;
     private int _hitsRemaining;
     private float _nextHitTime;
-    private IDamageable _target;
+    private Monster _target;
+    private CombatSet _set;
+    private int _ownerLife;
     private int _generation;
     public override bool IsActive => _phase != Phase.Idle;
-    private long _hitDamage;
+    private AttackSnapshot _attack;
 
     private const float HIT_INTERVAL = 0.15f;
 
@@ -41,7 +42,7 @@ public sealed class ChargeShot : ActiveSkill
 
     public override bool CanExecute()
     {
-        var target = _player.currentTarget;
+        var target = _player.CurrentTarget;
         if (target == null) return false;
 
         var mono = target as MonoBehaviour;
@@ -56,10 +57,11 @@ public sealed class ChargeShot : ActiveSkill
 
     public override float Execute()
     {
-        _target = _player.currentTarget;
-        _generation = (_target as MonoBehaviour)?.GetComponentInParent<Monster>()?.AllocGen ?? -1;
-        long baseAtk = _player.playerStatus?.Atk ?? 0;
-        _hitDamage = BalanceMath.Damage(baseAtk, (decimal)_damageMultiplier);
+        _target = _player.CurrentTarget;
+        _generation = _player.TargetGeneration;
+        _ownerLife = _player.LifeGeneration;
+        _set = CombatSet.Capture();
+        _attack = _player.Combatant.CaptureAttack((decimal)_damageMultiplier);
         _hitsRemaining = _hitCount;
 
         string animName = "Tripple_Shot_Anim";
@@ -78,6 +80,11 @@ public sealed class ChargeShot : ActiveSkill
     public override void Tick()
     {
         if (_phase == Phase.Idle) return;
+        if (!_set.IsCurrent || !_player.isActiveAndEnabled || _player.IsDead || _player.LifeGeneration != _ownerLife)
+        {
+            CancelCast();
+            return;
+        }
 
         if (_phase == Phase.Animating && Time.time >= _animEndTime)
         {
@@ -93,23 +100,22 @@ public sealed class ChargeShot : ActiveSkill
 
             if (_hitsRemaining <= 0)
             {
-                _phase = Phase.Idle;
-
+                CancelCast();
             }
         }
     }
 
+    internal override void CancelCast()
+    {
+        _phase = Phase.Idle;
+        _target = null;
+        _set = default;
+    }
+
     private void ApplyOneHit()
     {
-        if (_target == null) return;
-
-        var mono = _target as MonoBehaviour;
-        if (mono == null || !mono.gameObject.activeInHierarchy) return;
-
-        var mon = mono.GetComponentInParent<Monster>();
-        if (mon != null && (mon.MonAction == eMonsterAction.Dead || mon.AllocGen != _generation)) return;
-
-        var proxy = new DamageProxy((ulong)_hitDamage, _player);
-        _target.TakeDamage(proxy);
+        if (_set.IsCurrent && _player.LifeGeneration == _ownerLife && _target != null && _target.isActiveAndEnabled &&
+            _target.MonAction != eMonsterAction.Dead && _target.AllocGen == _generation)
+            _target.TakeHit(_attack, out _);
     }
 }

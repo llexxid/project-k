@@ -120,6 +120,7 @@ namespace Scripts.Core.Manager
         public eStageRunState CurrentRunState => _currentState;
         internal bool IsMainStageMovePending => _mainStageRequestPending;
         internal bool IsHuntSyncFailed => _huntSyncFailed;
+        internal StageSession CurrentSession => _currentSession;
         internal bool IsRepeatHunting => _currentSession?.IsRepeatHunt == true;
         public bool IsBossWave => _isBossWave;
         public bool IsLoopMode => _isLoopMode;

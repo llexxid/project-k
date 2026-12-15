@@ -17,7 +17,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     //Public Property
     public User User => _user;
-    public Combatant Combatant { get; } = new();
+    public Combatant Combatant { get; } = new(CombatMotion.RollCritical);
     public bool IsDead => Combatant.Health.IsDead;
     public ePlayerAction CurrentAction => _currentAction; 
     public ulong damage => (ulong)Combatant.Stats.Final.Attack;
@@ -35,7 +35,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public PlayerStatus playerStatus { get; private set; }
     public SkillSystem skillSystem;   
     public Animator _am;
-    public IDamageable currentTarget;
+    public Monster CurrentTarget { get; private set; }
+    public int TargetGeneration { get; private set; }
     public PlayerEquipmentManager PlayerEquipmentManager;
     
     /// <summary>현재 HP 비율 (0~1).</summary>
@@ -49,8 +50,6 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private MageProjectile _mageProjectilePrefab;
     [SerializeField]
     private EnergyPulseVFX _energyPulseVFXPrefab; 
-    [SerializeField]
-    private IDamageable _currentTarget;    
     
     //Data
     private User _user;
@@ -66,10 +65,12 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private static readonly int AttackAnimationSpeedHash = Animator.StringToHash("AttackAnimSpeed");
     
     //Skill
-    private readonly Dictionary<IDamageable, int> _pendingGenerations = new();
-    private readonly List<IDamageable> _pendingSkillTargets = new List<IDamageable>();
-    private ulong _pendingSkillDamage;
-    private bool _hasPendingSkillDamage;
+    private readonly List<(Monster target, int generation)> _pendingSkillTargets = new(3);
+    private AttackSnapshot _pendingAttack;
+    private CombatSet _pendingSet;
+    private int _pendingLife;
+    private bool _pendingBasic;
+    private AnimationClip _pendingClip;
     
     //SpawnPos
     private Vector3 _initialSpawnPos;
@@ -120,7 +121,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         }
 
         if (playerOrder.IsAbort) return;
-        if (_hasPendingSkillDamage && Time.time >= _pendingImpactAt) OnSkillHit();
+        if (_pendingBasic && Time.time >= _pendingImpactAt) ResolveBasicAttack(false);
         skillSystem?.Tick();
         playerOrder.ExecuteNode();
     }
@@ -145,7 +146,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     }
     
     public AttackAnimationTiming PlayBasicSkillAnimation(
-        float requestedInterval)
+        float requestedInterval, decimal coefficient)
     {
         float clipLength = GetClipLength("Attack_Anim", 0.4f);
 
@@ -170,9 +171,13 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
         _pendingAnimRecovery = false;
         _attackAnimEndTime = Time.time + animationDuration;
-        _pendingImpactAt = Time.time + animationDuration * BasicImpactNormalized("OnSkillHit") + .04f;
+        _pendingLife = LifeGeneration;
+        _pendingSet = CombatSet.Capture();
+        _pendingAttack = Combatant.CaptureAttack(coefficient);
+        _pendingBasic = true;
+        _pendingImpactAt = Time.time + animationDuration * BasicImpactNormalized(skillSystem.IsRanged ? "OnProjectileRelease" : "OnSkillHit") + .04f;
         BasicAttackSerial++;
-        KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,_currentTarget as MonoBehaviour,effectiveInterval);
+        KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,CurrentTarget,effectiveInterval);
 
         if (_currentAction == ePlayerAction.Idle ||
             _currentAction == ePlayerAction.Walk)
@@ -363,6 +368,17 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         return Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
     }
 
+    internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
+    {
+        result = default;
+        if (!isActiveAndEnabled || IsDead) return false;
+        int life = LifeGeneration;
+        var set = CombatSet.Capture();
+        ExpireShield();
+        return isActiveAndEnabled && !IsDead && life == LifeGeneration && set.IsCurrent &&
+            Combatant.ApplyHit(attack, out result);
+    }
+
     private void OnDamaged(DamageResult hit, bool died)
     {
         DamageTextBridge.ShowOnTransform(transform, hit.Damage, Color.white);
@@ -377,27 +393,20 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     // 현재 탐색된 대상이 사망 / 감지불가 상태가 될 때 현재 타겟을 리셋
     public void ResetTarget(IDamageable target)
     {
-        if (target != _currentTarget) return;
-        if (_currentTarget != null) _currentTarget.OnDeath -= ResetTarget;
-        _currentTarget = null;
-        currentTarget = null;
+        if (!ReferenceEquals(target, CurrentTarget)) return;
+        if (CurrentTarget != null) CurrentTarget.OnDeath -= ResetTarget;
+        CurrentTarget = null;
+        TargetGeneration = 0;
     }
 
-    public void SetTarget(IDamageable target)
+    public void SetTarget(Monster target)
     {
-        if (target == null) return;
-        if (_currentTarget != null)
-        {
-            _currentTarget.OnDeath -= ResetTarget;
-        }
-
+        if (target == null || (target == CurrentTarget && target.AllocGen == TargetGeneration)) return;
+        ResetTarget(CurrentTarget);
+        CurrentTarget = target;
+        TargetGeneration = target.AllocGen;
         target.OnDeath += ResetTarget;
-        _currentTarget = target;
-        currentTarget = target;
     }
-
-
-
 
     /// <summary>성역 등 회복 효과.</summary>
     public void Heal(long amount) => Combatant.Heal(amount);
@@ -417,63 +426,77 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         playerOrder?.Init(this);
         playerOrder?.RecoveryBT();
         GameManager.Instance?.ReportPlayerRevived();
-        ResetTarget(_currentTarget);
     }
 
-    public void SetPendingSkillDamage(List<IDamageable> targets, long damage)
+    internal void SetPendingProjectile(Monster target)
     {
         _pendingSkillTargets.Clear();
-        _pendingGenerations.Clear();
+        _pendingSkillTargets.Add((target, TargetGeneration));
+    }
+
+    public void SetPendingSkillDamage(List<Monster> targets)
+    {
+        _pendingSkillTargets.Clear();
         foreach (var target in targets)
+            if (target != null && !_pendingSkillTargets.Contains((target, target.AllocGen)))
+                _pendingSkillTargets.Add((target, target.AllocGen));
+    }
+
+    // 실제 재생 중인 공격 클립의 이벤트와 예비 타이머가 같은 예약을 한 번만 소비한다.
+    public void OnProjectileRelease(AnimationEvent cue) => HandleBasicCue(cue, true);
+    public void OnAttackHit(AnimationEvent cue) => HandleBasicCue(cue, false);
+    public void OnSkillHit(AnimationEvent cue) => HandleBasicCue(cue, false);
+
+    private void HandleBasicCue(AnimationEvent cue, bool ranged)
+    {
+        if (!_pendingBasic || cue == null || !cue.isFiredByAnimator || ranged != skillSystem.IsRanged ||
+            cue.animatorClipInfo.clip != _pendingClip || Time.time + Time.deltaTime < _pendingImpactAt - .04f) return;
+        ResolveBasicAttack(true);
+    }
+
+    private void ResolveBasicAttack(bool fromAnimation)
+    {
+        if (!_pendingBasic || IsDead || playerOrder.IsAbort) return;
+        var set = _pendingSet;
+        _pendingBasic = false;
+        _pendingSet = default;
+        _pendingClip = null;
+        if (_pendingLife != LifeGeneration || !set.IsCurrent)
         {
-            if (target == null || _pendingGenerations.ContainsKey(target)) continue;
-            _pendingSkillTargets.Add(target);
-            _pendingGenerations[target] = (target as MonoBehaviour)?.GetComponentInParent<Monster>()?.AllocGen ?? -1;
+            _pendingSkillTargets.Clear();
+            return;
         }
-        _pendingSkillDamage = (ulong)damage;
-        _hasPendingSkillDamage = _pendingSkillTargets.Count > 0;
-    }
+        CombatDiagnostics.Record(fromAnimation ? "player-animation-cue" : "player-fallback", this, null);
+        if (skillSystem.IsRanged)
+        {
+            if (_pendingSkillTargets.Count == 0) return;
+            var (target, generation) = _pendingSkillTargets[0];
+            _pendingSkillTargets.Clear();
+            if (target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead && target.AllocGen == generation)
+                skillSystem.HandleProjectileRelease(target, _pendingAttack, set);
+            return;
+        }
 
-    public void OnProjectileRelease()
-    {
-        skillSystem?.HandleProjectileRelease();
-    }
-    
-    // 기본공격 Animation Event → OnSkillHit 위임
-    public void OnAttackHit() => OnSkillHit();
-    
-    // 스킬 데미지 적용 (Animation Event)
-    public void OnSkillHit()
-    {
-        if (!_hasPendingSkillDamage || IsDead || playerOrder.IsAbort) return;
-        _hasPendingSkillDamage = false;
         bool sounded = false;
-
+        int serial = BasicAttackSerial;
         for (int i = 0; i < _pendingSkillTargets.Count; i++)
         {
-            IDamageable target = _pendingSkillTargets[i];
-
-            var mono = target as MonoBehaviour;
-            if (mono == null || !mono.gameObject.activeInHierarchy) continue;
-
-            var monster = mono.GetComponentInParent<Monster>();
-            if (monster != null && (monster.MonAction == eMonsterAction.Dead || monster.AllocGen != _pendingGenerations[target])) continue;
-            if (skillSystem != null && !skillSystem.IsRanged && !IsInMeleeReach(target.targetPos, skillSystem.AttackRange + .1f, KingdomIdle.Combat.CombatMotion.MeleeImpactLane))
+            if (!set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial) break;
+            var (monster, generation) = _pendingSkillTargets[i];
+            if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
+                monster.AllocGen != generation) continue;
+            if (!IsInMeleeReach(monster.targetPos, skillSystem.AttackRange + .1f, CombatMotion.MeleeImpactLane))
             {
-                KingdomIdle.Combat.CombatDiagnostics.Record("player-melee-miss",this,mono);
+                CombatDiagnostics.Record("player-melee-miss",this,monster);
                 continue;
             }
-            KingdomIdle.Combat.CombatDiagnostics.Record("player-melee-hit",this,mono,skillSystem?.GetSlotCooldown(0) ?? 0);
-            if (!sounded) { KingdomIdle.Combat.CombatAudio.PlayerImpact(this); sounded = true; }
-            bool isAlive = target.TakeDamage(new ActiveSkill.DamageProxy(_pendingSkillDamage, this));
-            if (!isAlive)
-            {
+            CombatDiagnostics.Record("player-melee-hit",this,monster,skillSystem.GetSlotCooldown(0));
+            if (!sounded) { CombatAudio.PlayerImpact(this); sounded = true; }
+            if (!monster.TakeHit(_pendingAttack, out _) && serial == BasicAttackSerial && !IsDead)
                 SetAnimation(ePlayerAction.Idle);
-            }
         }
-        _pendingSkillTargets.Clear();
+        if (serial == BasicAttackSerial) _pendingSkillTargets.Clear();
     }
-
 
     #endregion
 

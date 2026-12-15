@@ -32,6 +32,8 @@ public abstract class ActiveSkill
     /// <summary>매 프레임 호출 — 지속 효과 처리.</summary>
     public virtual void Tick() { }
 
+    internal virtual void CancelCast() { }
+
     /// <summary>스킬 교체·소유자 파괴 시 전용 자원을 정리한다. 진행 중인 연출은 구현별로 마친다.</summary>
     public virtual void ReleaseResources() { }
 

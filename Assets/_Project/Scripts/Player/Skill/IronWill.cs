@@ -19,7 +19,7 @@ public sealed class IronWill : ActiveSkill
     public override float Execute()
     {
         _player.PlaySkillAnimation("IronWill", .65f);
-        _player.GrantShield(BalanceMath.Floor(_player.playerStatus.MaxHP * _shieldFraction), _duration);
+        _player.GrantShield(BalanceMath.Floor(_player.Combatant.Stats.Final.MaxHP * _shieldFraction), _duration);
         foreach (var monster in CombatMotion.Monsters)
             if (monster != null && Vector2.Distance(monster.transform.position, _player.transform.position) <= 2.2f)
                 monster.TryTaunt(_player);

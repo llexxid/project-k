@@ -8,6 +8,8 @@ namespace KingdomIdle.Combat
     /// <summary>Foot-space positioning; weapons and sprite margins never affect spacing.</summary>
     public static class CombatMotion
     {
+        public static decimal RollCritical() => Random.Range(0, 1_000_000) / 10_000m;
+
         public static readonly List<Player> Players = new(3);
         public static readonly List<Monster> Monsters = new(24);
         public const float PlayerRadius = .27f;

@@ -11,6 +11,34 @@ namespace KingdomIdle.Combat
             if (!condition) throw new InvalidOperationException("Combat core: " + label);
         }
 
+        private static void CheckHits()
+        {
+            var caster = new Combatant();
+            caster.Initialize(new CombatStatInput { Attack = 150, MaxHP = 100, CriticalChance = 10, CriticalDamage = 150 });
+            var rolls = new[] { 2m, 70m, 9m };
+            int index = 0, hits = 0;
+            var target = new Combatant(() => rolls[index++]);
+            target.Initialize(new CombatStatInput { MaxHP = 1000 });
+            target.Damaged += (result, died) => hits++;
+            var attack = caster.CaptureAttack(1);
+            caster.SetInput(new CombatStatInput { Attack = 100, MaxHP = 100 });
+            target.SetInput(new CombatStatInput { MaxHP = 1000, Defense = 1000 });
+            Check(target.ApplyHit(attack, out var first) && first.IsCritical && first.Damage == 113 &&
+                target.ApplyHit(attack, out var second) && !second.IsCritical && second.Damage == 75 &&
+                target.ApplyHit(attack, out var third) && third.IsCritical && third.Damage == 113 &&
+                hits == 3 && index == 3 && target.Health.CurrentHP == 699, "D3 cast, defense and independent rolls");
+            target.Initialize(new CombatStatInput { MaxHP = 100 });
+            Check(target.ApplyHit(new AttackSnapshot(105, .5m, 100, 150), out var crit) &&
+                crit.IsCritical && target.Health.CurrentHP == 21 && hits == 4, "D5 single hit");
+            Check(!target.ApplyHit(new AttackSnapshot(30, 1, 10, 150, true), out var monster) &&
+                !monster.IsCritical && !target.ApplyHit(attack, out var stale) && stale.Damage == 0 &&
+                index == 3 && hits == 5, "D3 no roll for monster or dead target");
+            bool rejected = false;
+            try { caster.ApplyHit(attack, out _); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && caster.Health.CurrentHP == 100, "D3 missing random provider");
+        }
+
         private static void CheckHealth()
         {
             var actor = new Combatant();
@@ -196,6 +224,7 @@ namespace KingdomIdle.Combat
             Check(DamageCalculator.Calculate(new AttackSnapshot(105, .5m, 100, 150), 0, 0).Damage == 79, "D5 calculation only");
             Check(DamageCalculator.Calculate(new AttackSnapshot(long.MaxValue, 1, 100, 150), 1000, 0).Damage == 6917529027641081855UL &&
                 new DamageResult(ulong.MaxValue, false).Damage == ulong.MaxValue, "D1 large inputs");
+            CheckHits();
             CheckHealth();
             CheckHealthEvents();
             return "S1/S2 D1-D3 D5 arithmetic H1 health events passed";

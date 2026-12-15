@@ -1,5 +1,4 @@
 using Scripts.Core;
-using Scripts.Core.inteface;
 using Scripts.Monster;
 using UnityEngine;
 using KingdomIdle.Combat;
@@ -7,24 +6,20 @@ using KingdomIdle.Balance;
 
 /// <summary>
 /// Mage 기본공격 투사체 (MagicMissile 프리팹에 부착).
-/// 직선 이동 → 몬스터 접촉 시 소범위 AoE 피해 → 소멸 애니메이션 후 풀 반환.
+/// 대상 또는 마지막 확인 위치로 이동 → 도착 시 소범위 AoE 피해 → 소멸 애니메이션 후 풀 반환.
 /// 기존 MagicMissile 프리팹 구성: SpriteRenderer + CircleCollider2D(trigger) + Animator.
 /// </summary>
 public class MageProjectile : MonoBehaviour
 {
-    private Player _owner;
-    private Vector2 _direction;
     private float _speed;
-    private long _damage;
+    private AttackSnapshot _attack;
+    private CombatSet _set;
     private float _aoeRadius;
-    private float _lifetime;
     private float _expireTime;
     private bool _alive;
-    private bool _homing;
     private string _battle;
     private float _dissipateLength;
 
-    private float _collisionRadius = 0.2f;
     private float _returnTime = -1f;
 
     private Animator _animator;
@@ -35,10 +30,7 @@ public class MageProjectile : MonoBehaviour
     private readonly Monster[] _impactTargets = new Monster[3];
     private readonly int[] _impactGenerations = new int[3];
 
-    private IDamageable _target;
-    private MonoBehaviour _targetBehaviour;
-    private Monster _targetMonster;
-
+    private Monster _target;
     private Vector2 _lastKnownTargetPosition;
     private int _targetAllocGeneration;
     private const float ImpactDistance = 0.03f;
@@ -51,18 +43,13 @@ public class MageProjectile : MonoBehaviour
         _dissipateLength = GetDissipateClipLength();
 
         var col = GetComponent<CircleCollider2D>();
-        if (col != null)
-        {
-            col.isTrigger = true;
-            _collisionRadius = col.radius;
-        }
+        if (col != null) col.isTrigger = true;
     }
 
-    public void FireToTarget(
-        Player owner,
-        IDamageable target,
+    internal void FireToTarget(
+        Monster target,
         float speed,
-        long damage,
+        in AttackSnapshot attack, in CombatSet set,
         float aoeRadius,
         float lifetime)
     {
@@ -70,25 +57,16 @@ public class MageProjectile : MonoBehaviour
         _returnTime = -1f;
 
         _speed = speed;
-        _damage = damage;
+        _attack = attack;
+        _set = set;
         _aoeRadius = aoeRadius;
         _expireTime = Time.time + lifetime;
-        _lifetime = lifetime;
 
-        _owner = owner;
-        _homing = true;
         _battle = LocalProgression.State.ActiveBattleId;
         _target = target;
-        _targetBehaviour = target as MonoBehaviour;
-        _targetMonster =
-            _targetBehaviour?.GetComponentInParent<Monster>();
-        
-        //죽은 몬스터가 타겟이었을때, 해당 몬스터가 재사용되면 해당 몬스터에게 날아가는 버그 방지
-        if (_targetMonster != null)
-            _targetAllocGeneration = _targetMonster.AllocGen; 
-
+        _targetAllocGeneration = target.AllocGen;
         _lastKnownTargetPosition = Aim(target);
-        _direction = (_lastKnownTargetPosition - (Vector2)transform.position).normalized;
+        var direction = (_lastKnownTargetPosition - (Vector2)transform.position).normalized;
 
         // 애니메이터 리셋 → 비행 상태로
         if (_animator != null)
@@ -98,35 +76,7 @@ public class MageProjectile : MonoBehaviour
         }
         
         // 이동 방향으로 스프라이트 회전 (기본 스프라이트가 오른쪽을 향한다고 가정)
-        float angle = Mathf.Atan2(_direction.y, _direction.x) * Mathf.Rad2Deg;
-        transform.rotation = Quaternion.Euler(0f, 0f, angle);
-        // 속도, 피해량, 수명, 애니메이터 초기화...
-    }
-    /// <summary>투사체 발사.</summary>
-    public void Fire(Player owner, Vector2 direction, float speed, long damage, float aoeRadius, float lifetime)
-    {
-        ClearTargetReference();
-        _homing = false;
-        _battle = LocalProgression.State.ActiveBattleId;
-        _owner = owner;
-        _direction = direction.normalized;
-        _speed = speed;
-        _damage = damage;
-        _aoeRadius = aoeRadius;
-        _lifetime = lifetime;
-        _expireTime = Time.time + lifetime;
-        _alive = true;
-        _returnTime = -1f;
-
-        // 애니메이터 리셋 → 비행 상태로
-        if (_animator != null)
-        {
-            _animator.ResetTrigger(_isHitHash);
-            _animator.Play("MagicMissile", 0, 0f);
-        }
-
-        // 이동 방향으로 스프라이트 회전 (기본 스프라이트가 오른쪽을 향한다고 가정)
-        float angle = Mathf.Atan2(_direction.y, _direction.x) * Mathf.Rad2Deg;
+        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
         transform.rotation = Quaternion.Euler(0f, 0f, angle);
     }
 
@@ -143,18 +93,7 @@ public class MageProjectile : MonoBehaviour
             return;
         }
         if (!_alive) return;
-        if (LocalProgression.State.ActiveBattleId != _battle) { DoReturnToPool(); return; }
-        if (!_homing)
-        {
-            transform.position += (Vector3)(_direction * (_speed * Time.deltaTime));
-            foreach (var monster in CombatMotion.Monsters)
-                if (monster != null && monster.MonAction != eMonsterAction.Dead &&
-                    Vector2.Distance(transform.position, Aim(monster)) <= _collisionRadius)
-                { Explode(); return; }
-            if (Time.time >= _expireTime) DoReturnToPool();
-            return;
-        }
-        
+        if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle) { DoReturnToPool(); return; }
         if (CanTrackCurrentTarget())
         {
             _lastKnownTargetPosition =
@@ -197,32 +136,10 @@ public class MageProjectile : MonoBehaviour
         
     }
     
-    private bool CanTrackCurrentTarget()
-    {
-        if (_targetBehaviour == null)
-            return false;
+    private bool CanTrackCurrentTarget() =>
+        _target != null && _target.isActiveAndEnabled && _target.AllocGen == _targetAllocGeneration &&
+        _target.MonAction != eMonsterAction.Dead;
 
-        if (!_targetBehaviour.gameObject.activeInHierarchy)
-            return false;
-
-        if (_targetMonster != null)
-        {
-            //목표 몬스터의 AllocGen과 저장된 AllocGen이 다르면 타겟을 추적하지 않음
-            if (_targetMonster.AllocGen !=
-                _targetAllocGeneration)
-            {
-                return false;
-            }
-
-            if (_targetMonster.MonAction ==
-                eMonsterAction.Dead)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
     private void UpdateRotation(Vector2 movement)
     {
         if (movement.sqrMagnitude < 0.0001f)
@@ -238,21 +155,16 @@ public class MageProjectile : MonoBehaviour
     private void ClearTargetReference()
     {
         _target = null;
-        _targetBehaviour = null;
-        _targetMonster = null;
         _targetAllocGeneration = 0;
     }
     private void Explode()
     {
         _alive = false;
 
-        // AoE 피해
-        var proxy = new ActiveSkill.DamageProxy((ulong)_damage, _owner);
-
         // Use the same body anchor as flight. Tall sprite colliders can miss a feet-level
         // overlap query even when the projectile visibly reaches its selected victim.
         int hits = 0;
-        Monster primary = CanTrackCurrentTarget() ? _targetMonster : null;
+        Monster primary = CanTrackCurrentTarget() ? _target : null;
         if (primary != null && Vector2.Distance(transform.position, Aim(primary)) <= _aoeRadius)
         { _impactTargets[hits] = primary; _impactGenerations[hits++] = primary.AllocGen; }
         foreach (var monster in CombatMotion.Monsters)
@@ -267,11 +179,11 @@ public class MageProjectile : MonoBehaviour
         for (int i = 0; i < hits; i++)
         {
             var monster = _impactTargets[i]; _impactTargets[i] = null;
-            if (LocalProgression.State.ActiveBattleId != _battle || monster == null ||
+            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || monster == null ||
                 !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
                 monster.AllocGen != _impactGenerations[i]) continue;
             CombatDiagnostics.Record("player-projectile-hit", this, monster);
-            monster.TakeDamage(proxy);
+            monster.TakeHit(_attack, out _);
         }
 
         // 소멸 애니메이션 재생 → 끝나면 풀 반환
@@ -304,7 +216,9 @@ public class MageProjectile : MonoBehaviour
         _alive = false;
         _returnTime = -1f;
         ClearTargetReference();
+        _set = default;
+        _battle = null;
         _onReturn?.Invoke(this);
     }
-    private static Vector2 Aim(IDamageable target) => target == null ? Vector2.zero : (Vector2)target.targetPos + Vector2.up * .35f;
+    private static Vector2 Aim(Monster target) => target == null ? Vector2.zero : (Vector2)target.targetPos + Vector2.up * .35f;
 }

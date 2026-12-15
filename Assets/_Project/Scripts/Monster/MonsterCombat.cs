@@ -20,6 +20,8 @@ namespace Scripts.Monster
         private float _retreatUntil, _retreatStarted;
         private Player _attackTarget, _tauntOwner;
         private int _attackTargetGeneration, _tauntGeneration;
+        private AttackSnapshot _attack;
+        private CombatSet _attackSet;
         private float _impactAt, _attackEnds;
         private bool _pendingImpact;
         private MonsterMoveState _moveState;
@@ -130,8 +132,12 @@ namespace Scripts.Monster
 
         public bool TryBeginAttack()
         {
-            if (_monAI.IsAbort || IsAttackLocked || IsRetreating || !CanReachTarget()) return false;
+            if (!isActiveAndEnabled || Combatant.Health.IsDead || _monAI.IsAbort || IsAttackLocked || IsRetreating || !CanReachTarget()) return false;
             if (Time.time < _lastAttackTime + AttackInterval) { SetIdle(); return false; }
+            var set = CombatSet.Capture();
+            if (!set.IsCurrent) return false;
+            _attackSet = set;
+            _attack = Combatant.CaptureAttack(1m);
             _attackTarget = Target as Player;
             _attackTargetGeneration = _attackTarget.LifeGeneration;
             SetFlip(_attackTarget.transform.position.x - transform.position.x);
@@ -178,10 +184,12 @@ namespace Scripts.Monster
         {
             if (!_pendingImpact || Combatant.Health.IsDead || _monAI.IsAbort) return;
             _pendingImpact = false;
-            if (_attackTarget == null || !_attackTarget.isActiveAndEnabled || _attackTarget.IsDead || _attackTarget.LifeGeneration != _attackTargetGeneration) return;
+            var set = _attackSet;
+            _attackSet = default;
+            if (!set.IsCurrent || _attackTarget == null || !_attackTarget.isActiveAndEnabled || _attackTarget.IsDead || _attackTarget.LifeGeneration != _attackTargetGeneration) return;
             if (_totemPrefab != null)
             {
-                ShamanTotemStrike.Launch(_totemPrefab, this, _attackTarget);
+                ShamanTotemStrike.Launch(_totemPrefab, this, _attackTarget, _attack, set);
                 CombatDiagnostics.Record("monster-summon", this, _attackTarget, AttackInterval);
                 CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
             }
@@ -193,13 +201,13 @@ namespace Scripts.Monster
                 if (hit)
                 {
                     CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
-                    _attackTarget.TakeDamage(this);
+                    _attackTarget.TakeHit(_attack, out _);
                 }
             }
             else if (_projectilePrefab != null)
             {
                 Vector3 muzzle = transform.position + new Vector3(FacingDir * .25f, Mathf.Max(.3f, _bodyHeight * .6f), 0);
-                MonsterProjectile.Launch(_projectilePrefab, this, _attackTarget, muzzle, _projectileSpeed, _projectileArc, _projectileAngle);
+                MonsterProjectile.Launch(_projectilePrefab, this, _attackTarget, muzzle, _projectileSpeed, _projectileArc, _projectileAngle, _attack, set);
                 CombatDiagnostics.Record("monster-release",this,_attackTarget,AttackInterval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
             }
@@ -208,7 +216,7 @@ namespace Scripts.Monster
             {
                 CombatDiagnostics.Record("monster-melee-hit",this,_attackTarget,AttackInterval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
-                _attackTarget.TakeDamage(this);
+                _attackTarget.TakeHit(_attack, out _);
             }
             else CombatDiagnostics.Record("monster-melee-miss",this,_attackTarget,AttackInterval);
         }
@@ -238,7 +246,7 @@ namespace Scripts.Monster
         private void CancelAttack()
         {
             EndRetreat();
-            _pendingImpact = false; _attackTarget = null; _attackEnds = 0;
+            _pendingImpact = false; _attackTarget = null; _attackSet = default; _attackEnds = 0;
             if (_am != null) _am.speed = 1;
         }
 

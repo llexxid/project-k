@@ -20,7 +20,7 @@ public class PlayerIdle
     if (_player == null) return NodeState.Success;
 
     // 전투 중(타겟이 있음)엔 복귀 이동 안 함
-    if (_player.currentTarget != null)
+    if (_player.CurrentTarget != null)
     {
         _player.SetAnimation(ePlayerAction.Idle);
         return NodeState.Success;

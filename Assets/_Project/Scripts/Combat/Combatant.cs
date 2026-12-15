@@ -13,7 +13,33 @@ namespace KingdomIdle.Combat
 
         private int _lifeVersion;
 
-        public Combatant() => Health = new Health(Stats);
+        private readonly Func<decimal> _rollCritical;
+
+        public Combatant(Func<decimal> rollCritical = null)
+        {
+            _rollCritical = rollCritical;
+            Health = new Health(Stats);
+        }
+
+        public AttackSnapshot CaptureAttack(decimal coefficient)
+        {
+            var stats = Stats.Final;
+            return new AttackSnapshot(stats.Attack, coefficient, stats.CriticalChance, stats.CriticalDamage, Stats.Input.IsMonster);
+        }
+
+        public bool ApplyHit(in AttackSnapshot attack, out DamageResult result)
+        {
+            result = default;
+            if (Health.CurrentHP == 0) return false;
+            decimal roll = 0;
+            if (!attack.IsMonster && attack.CriticalChance > 0 && attack.CriticalChance < 100)
+            {
+                if (_rollCritical == null) throw new InvalidOperationException("치명타 판정에 필요한 난수 공급자가 없습니다.");
+                roll = _rollCritical();
+            }
+            result = DamageCalculator.Calculate(attack, Stats.Final.Defense, roll);
+            return ApplyDamage(result);
+        }
 
         public void Initialize(in CombatStatInput input, int extraHP = 0)
         {

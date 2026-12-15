@@ -6,38 +6,31 @@ public class PlayerDetection
 {
     public float detectionRadius = 8f;
     private readonly Player _player;
-    private Monster _acquired;
-    private int _generation;
     public PlayerDetection(Player player) { _player = player; }
     public bool Detect()
     {
-        if (ReferenceEquals(_player.currentTarget, _acquired) && _acquired != null && _acquired.isActiveAndEnabled &&
-            _acquired.MonAction != eMonsterAction.Dead && _acquired.AllocGen == _generation)
+        var target = _player.CurrentTarget;
+        if (target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead &&
+            target.AllocGen == _player.TargetGeneration)
         {
-            var reachable = FindCloserMeleeTarget();
-            if (reachable != null)
-            {
-                _acquired = reachable;
-                _generation = reachable.AllocGen;
-                _player.SetTarget(reachable);
-            }
+            var reachable = FindCloserMeleeTarget(target);
+            if (reachable != null) _player.SetTarget(reachable);
             return true;
         }
-        _player.ResetTarget(_player.currentTarget);
-        _acquired = CombatMotion.NearestEnemy(_player.VfxFootPosition);
-        if (_acquired == null) return false;
-        _generation = _acquired.AllocGen;
-        _player.SetTarget(_acquired);
+        _player.ResetTarget(target);
+        var nearest = CombatMotion.NearestEnemy(_player.VfxFootPosition);
+        if (nearest == null) return false;
+        _player.SetTarget(nearest);
         return true;
     }
 
-    private Monster FindCloserMeleeTarget()
+    private Monster FindCloserMeleeTarget(Monster target)
     {
         if (_player.IsInAttackAnimation || _player.skillSystem.IsRanged) return null;
-        Vector2 origin = _player.VfxFootPosition, delta = (Vector2)_acquired.FootPosition - origin;
+        Vector2 origin = _player.VfxFootPosition, delta = (Vector2)target.FootPosition - origin;
         float facing = Mathf.Abs(delta.x) < .001f ? Mathf.Sign(_player.transform.localScale.x) : Mathf.Sign(delta.x);
         float range = _player.skillSystem.AttackRange;
-        if (CombatMotion.InFront(origin, _acquired.FootPosition, facing, range)) return null;
+        if (CombatMotion.InFront(origin, target.FootPosition, facing, range)) return null;
 
         // A reachable enemy in front must not be ignored while walking into its body.
         // Include enemies too close to hit: PlayerMove already restores melee spacing.
@@ -45,7 +38,7 @@ public class PlayerDetection
         float distance = delta.sqrMagnitude;
         foreach (var candidate in CombatMotion.Monsters)
         {
-            if (candidate == null || candidate == _acquired || !candidate.isActiveAndEnabled ||
+            if (candidate == null || candidate == target || !candidate.isActiveAndEnabled ||
                 candidate.MonAction == eMonsterAction.Dead) continue;
             Vector2 offset = (Vector2)candidate.FootPosition - origin;
             if (offset.x * facing <= 0 || Mathf.Abs(offset.x) > range ||
