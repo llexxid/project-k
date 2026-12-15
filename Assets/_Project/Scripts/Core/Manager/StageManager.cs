@@ -1,4 +1,5 @@
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using Newtonsoft.Json;
 using PlayFab.CloudScriptModels;
 using Scripts.Core.Manager;
@@ -71,7 +72,7 @@ namespace Scripts.Core.Manager
             foreach (var entry in Definition.MonsterEntries) target += entry.Count;
             Target = Math.Max(1, target); Boss = null;
             foreach (var monster in session.Monsters)
-                if (monster != null && monster.IsBalanceBoss && monster.GetHpRatio() > 0) { Boss = monster; break; }
+                if (monster != null && monster.IsBalanceBoss && monster.Combatant.Health.Ratio > 0) { Boss = monster; break; }
         }
     }
 	/// <summary>
@@ -539,10 +540,13 @@ namespace Scripts.Core.Manager
 			_defeatPopupActive = false;
 			Time.timeScale = 1f;
 
-            foreach (var player in UserManager.Instance.GetPlayers()) player?.GetComponent<ChangeJob>()?.ApplySavedJob();
-            ChangeJob.RefreshPartyAura();
-            EquipmentManager.Instance?.RestoreEquipment();
-            StatEnhanceManager.Instance?.ApplyToAllPlayers();
+            using (PartyPassiveEffectController.BeginChange())
+            {
+                foreach (var player in UserManager.Instance.GetPlayers()) player?.GetComponent<ChangeJob>()?.ApplySavedJob();
+                PartyPassiveEffectController.Refresh();
+                EquipmentManager.Instance?.RestoreEquipment();
+                StatEnhanceManager.Instance?.ApplyToAllPlayers();
+            }
             RestorePartyFormation();
             OnWaveChanged?.Invoke(_currentStageNumber, _currentWaveNumber, _isBossWave);
 

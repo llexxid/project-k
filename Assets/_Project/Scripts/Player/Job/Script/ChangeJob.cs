@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using KingdomIdle.Combat;
 using KingdomIdle.Balance;
 using KingdomIdle.KingdomArmy;
 using Scripts.Core;
@@ -21,8 +21,6 @@ public class ChangeJob : MonoBehaviour
     /// <summary>안내용 가드: 보스 웨이브·던전에서는 전직 버튼을 막는다. 최종 판정은 서버다(던전 진행 중 1025, 메인 사냥 중은 허용).</summary>
     public static bool CanQueueChange => StageManager.Instance == null || StageManager.Instance.CurrentDefinition == null ||
         (StageManager.Instance.CurrentDefinition.Type == eStageType.Main && !StageManager.Instance.IsBossWave);
-    /// <summary>캐릭터 생성 직후 호출된다. 서버 직업은 로그인 때 UserManager.ApplyJobs가 플레이어 상태에 썼으므로 저장된 직업을 적용만 한다.</summary>
-    public void ChangeJobByCode(ulong code) => ApplySavedJob();
     public void ChangeJobByName(string name)
     {
         int index = jobDatabase.jobs.FindIndex(j => j != null && j.jobName == name);
@@ -77,6 +75,8 @@ public class ChangeJob : MonoBehaviour
         if (!JobData.IsAvailable(data.jobName)) data = jobDatabase.GetJob("Spearman");
         if (data == null) return;
         if (_player.playerStatus.JobName == data.jobName && _player.skillSystem.SlotCount > 0) return;
+        using var change = PartyPassiveEffectController.BeginChange();
+        if (!PartyPassiveEffectController.Prepare(_player.Combatant) || _player == null) return;
         if (_player.playerStatus.JobName != data.jobName)
         {
             _player.CancelCast();
@@ -88,19 +88,7 @@ public class ChangeJob : MonoBehaviour
         if (_spriteRenderer != null && data.jobSprite != null) _spriteRenderer.sprite = data.jobSprite;
         if (_player._am != null && data.animatorController != null) { _player._am.runtimeAnimatorController = data.animatorController; _player.RebuildAnimatorComponent(); }
         if (!_player.IsDead) _player.SetAnimation(ePlayerAction.Idle);
-        OnJobChanged?.Invoke(data.jobName, index, jobDatabase.Count);
-    }
-    public static void RefreshPartyAura()
-    {
-        var players = UserManager.Instance?.GetPlayers(); if (players == null) return;
-        decimal attack = 0, health = 0;
-        for (int i = 0; i < Math.Min(3, players.Count); i++)
-        {
-            string job = players[i]?.playerStatus?.JobName;
-            if (job == "Knight" || job == "Elite_Knight") health += .1m;
-            if (job == "Archer" || job == "Elite_Archer") attack += .1m;
-            if (job == "Mage" || job == "Elite_Mage") { attack += .05m; health += .05m; }
-        }
-        foreach (var player in players) player?.playerStatus?.SetAura(attack, health);
+        if (OnJobChanged != null)
+            PartyPassiveEffectController.AfterChange(() => OnJobChanged?.Invoke(data.jobName, index, jobDatabase.Count));
     }
 }

@@ -1,4 +1,5 @@
 using Scripts.Core;
+using KingdomIdle.Combat;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -30,7 +31,7 @@ public class PlayerIdle
         ? (Vector2)CombatViewport.Formation(_player.PlayerIndex) : _spawnPos;
     float dist = Vector2.Distance(_player.transform.position, home);
 
-    if (dist > returnThreshold)
+    if (dist > returnThreshold && (_player.Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
     {
         // 스폰 위치로 이동
         _player.SetAnimation(ePlayerAction.Walk);

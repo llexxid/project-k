@@ -1,4 +1,5 @@
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using Scripts.Core;
 using System.Collections.Generic;
 using System.Linq;
@@ -60,7 +61,7 @@ namespace KingdomIdle.UGUI
         private const float CharTickInterval = 0.2f;
         private static KACharacterSheetView _charSheet;   // 종합 시트(실시간 HP 갱신용)
         private static bool _statDetailOpen;
-        private static PlayerStatus _shownStatus;
+        private static Combatant _shownCombatant;
         private static bool _statsDirty;
         private static PlayerStatus.StatBreakdown _shownAttack, _shownHealth;
         private static Image _charPortraitInner;
@@ -415,14 +416,14 @@ namespace KingdomIdle.UGUI
             FeatureGuideAnchor.Bind(sheet.skillsRoot, Direction.GameDirectTarget.ArmySkills);
 
             var ps = player.playerStatus;
-            _shownStatus = ps;
-            _shownStatus.OnStatsChanged += MarkStatsDirty;
+            _shownCombatant = player.Combatant;
+            _shownCombatant.StatsChanged += MarkStatsDirty;
             _statsDirty = false;
 
             // 직업명 + 칩 값
             if (sheet.jobLabel != null) sheet.jobLabel.text = JobData.GetDisplayName(ps.JobName);
-            if (sheet.atkValueLabel != null) sheet.atkValueLabel.text = NumberNotation.Format(ps.Atk);
-            if (sheet.moveValueLabel != null) sheet.moveValueLabel.text = ps.MovSpeed.ToString();
+            if (sheet.atkValueLabel != null) sheet.atkValueLabel.text = NumberNotation.Format(player.Combatant.Stats.Final.Attack);
+            if (sheet.moveValueLabel != null) sheet.moveValueLabel.text = player.Combatant.Stats.Final.MoveSpeed.ToString();
             UpdateHpBar(player, sheet);
 
             // 상세 스탯 방정식 (탭 가능한 항 + 설명 팝업)
@@ -484,12 +485,12 @@ namespace KingdomIdle.UGUI
         private static void UpdateHpBar(Player player, KACharacterSheetView sheet)
         {
             if (player == null || sheet == null || player.playerStatus == null) return;
-            long maxHp = player.playerStatus.MaxHP;
-            float ratio = Mathf.Clamp01(player.HPRatio);
-            long curHp = player.playerStatus.HP;
+            long maxHp = player.Combatant.Stats.Final.MaxHP;
+            float ratio = Mathf.Clamp01(player.Combatant.Health.Ratio);
+            long curHp = player.Combatant.Health.CurrentHP;
             if (sheet.hpFill != null)
             {
-                ShieldHealthBar.Set(sheet.hpFill, ratio, player.IsDead ? 0 : player.ShieldHP, maxHp);
+                ShieldHealthBar.Set(sheet.hpFill, ratio, player.IsDead ? 0 : player.Combatant.Health.ShieldHP, maxHp);
                 // 초록(가득) → 노랑 → 빨강(위험)
                 Color full = new Color(0.42f, 0.85f, 0.35f, 1f);
                 Color low = new Color(0.88f, 0.25f, 0.2f, 1f);
@@ -497,7 +498,7 @@ namespace KingdomIdle.UGUI
             }
             if (sheet.hpValueLabel != null)
                 sheet.hpValueLabel.text = $"{NumberNotation.Format(curHp)} / {NumberNotation.Format(maxHp)}" +
-                    (player.ShieldHP > 0 ? $"  <color=#F5FAFF>+{NumberNotation.Format(player.ShieldHP)}</color>" : "");
+                    (player.Combatant.Health.ShieldHP > 0 ? $"  <color=#F5FAFF>+{NumberNotation.Format(player.Combatant.Health.ShieldHP)}</color>" : "");
         }
 
         /// <summary>스탯 블록 롤다운 토글.</summary>
@@ -573,8 +574,8 @@ namespace KingdomIdle.UGUI
 
         private static void UnsubscribeCharTick()
         {
-            if (_shownStatus != null) _shownStatus.OnStatsChanged -= MarkStatsDirty;
-            _shownStatus = null;
+            if (_shownCombatant != null) _shownCombatant.StatsChanged -= MarkStatsDirty;
+            _shownCombatant = null;
             if (!_charTickSubscribed) return;
             if (UIManager.Instance != null)
                 UIManager.Instance.FrameTick -= OnCharTick;
@@ -598,8 +599,8 @@ namespace KingdomIdle.UGUI
                 {
                     _statsDirty = false;
                     var ps = p.playerStatus;
-                    _charSheet.atkValueLabel.text = NumberNotation.Format(ps.Atk);
-                    _charSheet.moveValueLabel.text = ps.MovSpeed.ToString();
+                    _charSheet.atkValueLabel.text = NumberNotation.Format(p.Combatant.Stats.Final.Attack);
+                    _charSheet.moveValueLabel.text = p.Combatant.Stats.Final.MoveSpeed.ToString();
                     _charSheet.jobLabel.text = JobData.GetDisplayName(ps.JobName);
                     var attack = ps.AtkBreakdown(); var health = ps.MaxHPBreakdown();
                     if (!_shownAttack.Equals(attack)) { _shownAttack = attack; BuildStatEquation(_charSheet, _charSheet.atkEqRow, attack, true); }
@@ -1289,23 +1290,12 @@ namespace KingdomIdle.UGUI
         {
             if(table==null || player==null) return;
             ClearChildren(table);
-            var current=player.playerStatus;var state=LocalProgression.State;
-            decimal attackAura=0,healthAura=0;
-            foreach(var member in UserManager.Instance.GetPlayers().Take(3))
-            {
-                string name=member==player?job.jobName:state.Jobs.TryGetValue(member.PlayerIndex,out var selected)?selected:member.playerStatus.JobName;
-                if(name=="Knight" || name=="Elite_Knight")healthAura+=.1m;
-                if(name=="Archer" || name=="Elite_Archer")attackAura+=.1m;
-                if(name=="Mage" || name=="Elite_Mage"){attackAura+=.05m;healthAura+=.05m;}
-            }
-            var weapon=player.PlayerEquipmentManager?.GetSlotEquipment(eEquipmentSlot.Weapon);
-            bool retain=weapon!=null && weapon.baseData.IsAllowedForJob(job.jobName);
-            long attack=BalanceMath.Stat(job.atk,retain?weapon.GetFinalAtk():0,0,state.AttackLevel,attackAura,state.AccountLevel,state.ReincarnationLevel);
-            long health=BalanceMath.Stat(job.maxHP,retain?weapon.GetFinalMaxHP():0,0,state.HealthLevel,healthAura,state.AccountLevel,state.ReincarnationLevel);
+            var current = player.Combatant.Stats.Permanent;
+            var preview = PartyPassiveEffectController.Preview(player, job);
             AddCompareRow(table,"스탯","현재","적용 후","변화",UguiTheme.TextSecondary,UguiTheme.TextSecondary,isHead:true);
-            AddStatCompareRow(table,"HP",current.MaxHP,health,true);
-            AddStatCompareRow(table,"공격력",current.Atk,attack,true);
-            AddStatCompareRow(table,"이동 속도",(decimal)current.MovSpeed,(decimal)job.movSpeed,true);
+            AddStatCompareRow(table,"HP",current.MaxHP,preview.MaxHP,true);
+            AddStatCompareRow(table,"공격력",current.Attack,preview.Attack,true);
+            AddStatCompareRow(table,"이동 속도",(decimal)current.MoveSpeed,(decimal)preview.MoveSpeed,true);
     }
 
         private static void AddStatCompareRow(RectTransform table, string name, decimal curVal, decimal newVal, bool higherIsBetter, string suffix = "")

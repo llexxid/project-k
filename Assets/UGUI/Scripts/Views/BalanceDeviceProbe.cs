@@ -126,7 +126,7 @@ namespace KingdomIdle.UGUI
                                 break;
                             case "combat-hp":
                                 foreach(var p in UserManager.Instance.GetPlayers()) if(p.PlayerIndex==c.value)
-                                    p.TakeDamage(new ActiveSkill.DamageProxy((ulong)Math.Max(0,BalanceMath.Floor(p.playerStatus.MaxHP*(decimal)(p.HPRatio-.4f))),p));
+                                    p.TakeDamage(new ActiveSkill.DamageProxy((ulong)Math.Max(0,BalanceMath.Floor(p.Combatant.Stats.Final.MaxHP*(decimal)(p.Combatant.Health.Ratio-.4f))),p));
                                 break;
                             case "health-audit":
                                 output=KingdomIdle.Combat.CombatAcceptance.RunHealth();break;
@@ -280,18 +280,18 @@ namespace KingdomIdle.UGUI
                 manualAuto=MageTowerManager.Instance?.IsAutoEnabled(),
                 equipmentCards=FindObjectsByType<EquipCellView>(FindObjectsSortMode.None).Count(x=>x.isActiveAndEnabled),
                 aim=aimGraphic==null?null:new{valid=aimGraphic.valid,size=new[]{aimSize.x,aimSize.y}},
-                party=players?.Select(p=>new{p.PlayerIndex,id=p.GetInstanceID(),active=p.isActiveAndEnabled,dead=p.IsDead,job=p.playerStatus.JobName,atk=p.playerStatus.Atk,hp=p.playerStatus.HP,maxHP=p.playerStatus.MaxHP,ratio=p.HPRatio,position=new[]{p.transform.position.x,p.transform.position.y,p.transform.position.z},feet=new[]{p.VfxFootPosition.x,p.VfxFootPosition.y},action=p.CurrentAction.ToString(),target=p.CurrentTarget?.gameobj?.name}).ToArray(),
+                party=players?.Select(p=>new{p.PlayerIndex,id=p.GetInstanceID(),active=p.isActiveAndEnabled,dead=p.IsDead,job=p.playerStatus.JobName,atk=p.Combatant.Stats.Final.Attack,hp=p.Combatant.Health.CurrentHP,maxHP=p.Combatant.Stats.Final.MaxHP,ratio=p.Combatant.Health.Ratio,position=new[]{p.transform.position.x,p.transform.position.y,p.transform.position.z},feet=new[]{p.VfxFootPosition.x,p.VfxFootPosition.y},action=p.CurrentAction.ToString(),target=p.CurrentTarget?.gameobj?.name}).ToArray(),
                 cp=CombatPowerCalculator.CalculatePartyPowerV1(players),mage=s.MageSkills,slot=s.MageSlots,
                 mageEvents=MageSkillDiagnostics.Events.ToArray(),
                 peakShakeOffset=_peakShakeOffset,screenShake=GamePresentationSettings.ScreenShake,
                 combatEvents=KingdomIdle.Combat.CombatDiagnostics.Events.ToArray(),
-                combatParty=players?.Select(p=>new{p.PlayerIndex,p.ShieldHP,p.BasicAttackSerial,p.LifeGeneration,facing=p.transform.localScale.x,sprite=p.GetComponent<SpriteRenderer>()?.sprite?.name,retreat=p.playerOrder?._move?.IsRetreating}).ToArray(),
+                combatParty=players?.Select(p=>new{p.PlayerIndex,p.Combatant.Health.ShieldHP,p.BasicAttackSerial,p.LifeGeneration,facing=p.transform.localScale.x,sprite=p.GetComponent<SpriteRenderer>()?.sprite?.name,retreat=p.playerOrder?._move?.IsRetreating}).ToArray(),
                 mageCooldown=Enumerable.Range(0,5).Select(i=>new{slot=i,casting=MageTowerManager.Instance?.IsCasting(i),ratio=MageTowerManager.Instance?.GetCooldownRatio(i)}).ToArray(),
                 crowdControl=FindObjectsByType<KingdomIdle.Combat.MonsterCCState>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>new{target=x.name,active=x.enabled,kind=x.DiagnosticKind,remaining=x.DiagnosticRemaining}).ToArray(),
                 mageVisuals=FindObjectsByType<KingdomIdle.Combat.PooledSpellVfx>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>new{x.name,generation=x.SpawnGen,position=new[]{x.transform.position.x,x.transform.position.y},renderers=x.GetComponentsInChildren<SpriteRenderer>().Select(r=>new{r.name,sprite=r.sprite?.name,alpha=r.color.a,size=new[]{r.bounds.size.x,r.bounds.size.y},localPosition=new[]{r.transform.localPosition.x,r.transform.localPosition.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray()}).ToArray(),
                 statusVisuals=FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None).Where(r=>r.enabled&&r.name.StartsWith("Status_")).Select(r=>new{r.name,sprite=r.sprite?.name,position=new[]{r.transform.position.x,r.transform.position.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray(),
                 time=Time.time,timeScale=Time.timeScale,
-                monsters=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && m.MonAction!=eMonsterAction.Dead).Select(m=>new{type=m.Type.ToString(),m.BalanceReward,m.IsBalanceBoss,m.FacingDir,tauntOwner=m.TauntOwner?.PlayerIndex,position=new[]{m.transform.position.x,m.transform.position.y,m.transform.position.z},hp=m.GetHpRatio(),action=m.MonAction.ToString(),colliders=m.GetComponentsInChildren<Collider2D>().Select(c=>c.enabled).ToArray()}).ToArray(),
+                monsters=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && m.MonAction!=eMonsterAction.Dead).Select(m=>new{type=m.Type.ToString(),m.BalanceReward,m.IsBalanceBoss,m.FacingDir,tauntOwner=m.TauntOwner?.PlayerIndex,position=new[]{m.transform.position.x,m.transform.position.y,m.transform.position.z},hp=m.Combatant.Health.Ratio,action=m.MonAction.ToString(),colliders=m.GetComponentsInChildren<Collider2D>().Select(c=>c.enabled).ToArray()}).ToArray(),
                 visualBounds=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && m.MonAction!=eMonsterAction.Dead).Select(m=>{
                     var renderer=m.GetComponentInChildren<SpriteRenderer>();var camera=Camera.main;
                     var min=renderer!=null && camera!=null?camera.WorldToViewportPoint(renderer.bounds.min):Vector3.zero;

@@ -1,6 +1,7 @@
 using System.Collections;
 using Scripts.Core.Manager;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -121,6 +122,29 @@ namespace KingdomIdle.MageTower
 
         /// <summary>화면(뷰포트) 안에 살아있는 몬스터가 하나라도 있는지 — AutoCastAll 프레임 프리체크.</summary>
         private bool AnyMonsterOnScreen() => MageTowerSpellCast.TryFindTarget(out _);
+
+        // 피해 콜백에서 편성이 바뀌더라도 같은 전투원을 건너뛰거나 두 번 진행하지 않는다.
+        internal static bool AdvanceParty(CombatSet set)
+        {
+            if (!set.IsCurrent) return false;
+            var players = UserManager.Instance?.GetPlayers();
+            if (players == null) return true;
+            using var lease = UnityEngine.Pool.ListPool<(Player player, int life)>.Get(out var party);
+            for (int i = 0; i < players.Count; i++)
+            {
+                var player = players[i];
+                if (player != null) party.Add((player, player.LifeGeneration));
+            }
+            long now = CombatMotion.NowUs;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var (player, life) = party[i];
+                if (player == null || player.LifeGeneration != life || player.IsDead) continue;
+                player.Combatant.Tick(now);
+                if (!set.IsCurrent) return false;
+            }
+            return true;
+        }
 
         public bool IsAutoEnabled() => _autoEnabled;
         public void SetAutoEnabled(bool enabled) { if (_autoEnabled == enabled) return; _autoEnabled = enabled; OnStateChanged?.Invoke(); }
@@ -422,6 +446,9 @@ namespace KingdomIdle.MageTower
             int skillId = _equipped[slotIndex];
             var skill = GetSkillById(skillId);
             if (skill == null || skill.prefab == null || !IsOwned(skillId)) return false;
+            var set = CombatSet.Capture();
+            string battle = LocalProgression.State.ActiveBattleId;
+            if (!AdvanceParty(set)) return false;
             bool bloom = IsBloomEnabled(skillId);
             Scripts.Monster.Monster target = null;
             if (skill.IsHealing)
@@ -438,8 +465,10 @@ namespace KingdomIdle.MageTower
                 position = MageTowerTargeting.BattleCenter();
             }
             else if (!position.HasValue && !MageTowerSpellCast.TryFindTarget(skill, out target, bloom)) return false;
-            var set = KingdomIdle.Combat.CombatSet.Capture();
-            if (!set.IsCurrent) return false;
+            // 후보의 만료 피해로 세트가 끝났거나 같은 슬롯을 먼저 사용했으면 기록도 남기지 않는다.
+            if (!set.IsCurrent || StageManager.Instance?.CurrentRunState != eStageRunState.Running ||
+                LocalProgression.State.ActiveBattleId != battle || _equipped[slotIndex] != skillId ||
+                IsOnCooldown(slotIndex) || _casting[slotIndex] || !IsOwned(skillId) || bloom != IsBloomEnabled(skillId)) return false;
             int awakening = GetAwakeningLevel(skillId);
             long power = Power(skill, awakening, SumPartyAttack(true));
             // 기간 경계 저장이 거절되면 미집계 시전이나 쿨다운 소비 없이 다시 시도할 수 있다.

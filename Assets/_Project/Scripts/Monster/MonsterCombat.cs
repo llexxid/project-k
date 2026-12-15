@@ -19,7 +19,7 @@ namespace Scripts.Monster
         [SerializeField] private bool _retreatAfterAttack;
         private float _retreatUntil, _retreatStarted;
         private Player _attackTarget, _tauntOwner;
-        private int _attackTargetGeneration, _tauntGeneration;
+        private int _attackTargetGeneration;
         private AttackSnapshot _attack;
         private CombatSet _attackSet;
         private float _impactAt, _attackEnds;
@@ -32,17 +32,23 @@ namespace Scripts.Monster
         public bool IsRetreating => _retreatAfterAttack && Time.time < _retreatUntil;
         private float TongueLane => Mathf.Max(CombatMotion.MeleeImpactLane, _bodyHeight * .45f);
         public float BodyRadius => Mathf.Clamp(_bodyHeight * .34f, .19f, .5f);
-        public float AttackInterval => Combatant.Stats.Final.AttackInterval;
         public bool IsAttackLocked => Time.time < _attackEnds;
-        public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.IsDead && _tauntOwner.LifeGeneration == _tauntGeneration;
+        public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.IsDead &&
+            Combatant.Effects.Find(StatusType.Taunt)?.SourceGeneration == _tauntOwner.LifeGeneration &&
+            CombatMotion.Players.Contains(_tauntOwner);
         public Player TauntOwner => HasTaunt ? _tauntOwner : null;
 
         private void OnEnable() { if (!CombatMotion.Monsters.Contains(this)) CombatMotion.Monsters.Add(this); }
-        private void OnDisable() { CombatMotion.Monsters.Remove(this); ResetCombat(); }
+        private void OnDisable()
+        {
+            CombatMotion.Monsters.Remove(this);
+            Combatant.ClearTemporary();
+            ResetCombat();
+        }
 
         private void ResetCombat()
         {
-            _tauntOwner = null;
+            DetachTaunt();
             SetTarget(null);
             CancelAttack();
             _knockbackVelocity = Vector2.zero;
@@ -53,20 +59,84 @@ namespace Scripts.Monster
             transform.rotation = Quaternion.identity; _facingDir = 1;
         }
 
+        // 대상의 마지막 주기 피해가 같은 프레임의 공격보다 먼저 끝날 수 있다.
+        internal static bool AdvanceTarget(Player target, int generation)
+        {
+            if (target == null || !target.isActiveAndEnabled || target.IsDead || target.LifeGeneration != generation) return false;
+            target.Combatant.Tick(CombatMotion.NowUs);
+            return target != null && target.isActiveAndEnabled && !target.IsDead && target.LifeGeneration == generation;
+        }
+
         public bool TryTaunt(Player knight)
         {
-            if (HasTaunt || knight == null || knight.IsDead || Combatant.Health.IsDead) return false;
-            _tauntOwner = knight; _tauntGeneration = knight.LifeGeneration;
+            if (knight == null || !knight.isActiveAndEnabled || knight.IsDead) return false;
+            var set = CombatSet.Capture();
+            int life = AllocGen, ownerLife = knight.LifeGeneration;
+            if (!AdvanceTarget(knight, ownerLife) || life != AllocGen ||
+                !AdvanceCombat() || !set.IsCurrent || knight == null ||
+                !knight.isActiveAndEnabled || knight.IsDead || knight.LifeGeneration != ownerLife ||
+                !CombatMotion.Players.Contains(knight) || HasTaunt) return false;
+            if (!Combatant.Effects.ApplyTaunt(knight.PlayerIndex, ownerLife)) return false;
+            if (life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
+            _tauntOwner = knight;
+            if (!set.IsCurrent || !HasTaunt)
+            {
+                var taunt = Combatant.Effects.Find(StatusType.Taunt);
+                _tauntOwner = null;
+                if (taunt != null) Combatant.Effects.Remove(taunt.InstanceId);
+                return false;
+            }
+            knight.Combatant.Damaged += OnTauntOwnerDamaged;
             CombatStatusVisuals.Ensure(this);
             CancelAttack(); SetTarget(knight);
             CombatDiagnostics.Record("taunt",this,knight);
             return true;
         }
 
+        private void OnTauntOwnerDamaged(DamageResult hit, bool died)
+        {
+            // Player.OnDeath는 사망 모션이 끝나야 오므로 실제 사망 전환에서 해제한다.
+            if (died) ValidateTaunt();
+        }
+
+        private void ValidateTaunt()
+        {
+            if (ReferenceEquals(_tauntOwner, null) || HasTaunt) return;
+            var taunt = Combatant.Effects.Find(StatusType.Taunt);
+            DetachTaunt();
+            if (taunt != null) Combatant.Effects.Remove(taunt.InstanceId);
+        }
+
+        private void OnEffectsChanged()
+        {
+            var effects = Combatant.Effects;
+            if (!ReferenceEquals(_tauntOwner, null) && (effects.State & CombatState.Taunt) == 0)
+                DetachTaunt();
+            if (!isActiveAndEnabled || Combatant.Health.IsDead) return;
+
+            // StopAction이 예약과 모션을 모두 비우므로 같은 기절을 갱신해도 다시 중단하지 않는다.
+            var restrictions = effects.Restrictions;
+            if ((restrictions & ControlRestriction.Attack) != 0 &&
+                (_pendingImpact || IsAttackLocked || IsRetreating || _monAction == eMonsterAction.Attack ||
+                 (_monAction == eMonsterAction.Walk && (restrictions & ControlRestriction.Move) != 0)))
+                StopAction();
+            if ((effects.State & (CombatState.Stun | CombatState.Slow)) != 0)
+                CombatStatusVisuals.Ensure(this);
+        }
+
+        private void DetachTaunt()
+        {
+            var owner = _tauntOwner;
+            if (ReferenceEquals(owner, null)) return;
+            _tauntOwner = null;
+            owner.Combatant.Damaged -= OnTauntOwnerDamaged;
+            ResetTarget(owner);
+        }
+
         public void AcquireTarget()
         {
+            ValidateTaunt();
             if (HasTaunt) { SetTarget(_tauntOwner); return; }
-            _tauntOwner = null;
             if (Target is Player current && current.isActiveAndEnabled && !current.IsDead) return;
             SetTarget(null);
             Player best = null; float nearest = float.MaxValue;
@@ -93,7 +163,7 @@ namespace Scripts.Monster
 
         public void ApproachTarget()
         {
-            if (IsAttackLocked) return;
+            if (IsAttackLocked || _monAI.IsAbort || (Combatant.Effects.Restrictions & ControlRestriction.Move) != 0) return;
             if (Target is not Player player || player.IsDead) { SetIdle(); return; }
             Vector2 current = FootPosition, target = player.VfxFootPosition;
             Vector2 destination = IsRangedAttack ? target : CombatMotion.Approach(current, target, AttackRadius, Mathf.Abs(GetInstanceID()));
@@ -127,24 +197,30 @@ namespace Scripts.Monster
             if (_monAction != eMonsterAction.Walk) ChangeState(_moveState ??= new MonsterMoveState(this));
             _am.speed = 1;
             SetFlip(target.x - current.x);
-            CombatMotion.MoveTowards(this, destination, (float)GetSpeed() * Time.deltaTime, BodyRadius);
+            CombatMotion.MoveTowards(this, destination, Combatant.Stats.Final.MoveSpeed * Time.deltaTime, BodyRadius);
         }
 
         public bool TryBeginAttack()
         {
-            if (!isActiveAndEnabled || Combatant.Health.IsDead || _monAI.IsAbort || IsAttackLocked || IsRetreating || !CanReachTarget()) return false;
-            if (Time.time < _lastAttackTime + AttackInterval) { SetIdle(); return false; }
             var set = CombatSet.Capture();
-            if (!set.IsCurrent) return false;
+            if (!AdvanceCombat() || !set.IsCurrent || _monAI.IsAbort || IsAttackLocked || IsRetreating ||
+                (Combatant.Effects.Restrictions & ControlRestriction.Attack) != 0 || !CanReachTarget()) return false;
+            float interval = Combatant.Stats.Final.AttackInterval;
+            if (Time.time < _lastAttackTime + interval) { SetIdle(); return false; }
+            int life = AllocGen;
+            var target = (Player)Target;
+            int targetLife = target.LifeGeneration;
+            if (!AdvanceTarget(target, targetLife) || !ReferenceEquals(Target, target) || life != AllocGen || !isActiveAndEnabled ||
+                Combatant.Health.IsDead || _monAI.IsAbort || !set.IsCurrent) return false;
             _attackSet = set;
             _attack = Combatant.CaptureAttack(1m);
-            _attackTarget = Target as Player;
-            _attackTargetGeneration = _attackTarget.LifeGeneration;
+            _attackTarget = target;
+            _attackTargetGeneration = targetLife;
             SetFlip(_attackTarget.transform.position.x - transform.position.x);
             _lastAttackTime = Time.time;
-            CombatDiagnostics.Record("monster-windup",this,_attackTarget,AttackInterval);
+            CombatDiagnostics.Record("monster-windup",this,_attackTarget,interval);
             float clipLength = GetAnimationLength(eMonsterAction.Attack);
-            float duration = AttackMotionDuration(AttackInterval, clipLength);
+            float duration = AttackMotionDuration(interval, clipLength);
             _attackEnds = Time.time + duration;
             _impactAt = Time.time + duration * _impactNormalized;
             _pendingImpact = true;
@@ -182,22 +258,29 @@ namespace Scripts.Monster
 
         public void ResolveAttackImpact()
         {
-            if (!_pendingImpact || Combatant.Health.IsDead || _monAI.IsAbort) return;
+            if (!_pendingImpact || !AdvanceCombat()) return;
+            // 시각 처리 중 기절하거나 재할당된 생명은 예약을 잃는다.
+            if (!_pendingImpact || _monAI.IsAbort || (Combatant.Effects.Restrictions & ControlRestriction.Attack) != 0) return;
             _pendingImpact = false;
             var set = _attackSet;
             _attackSet = default;
-            if (!set.IsCurrent || _attackTarget == null || !_attackTarget.isActiveAndEnabled || _attackTarget.IsDead || _attackTarget.LifeGeneration != _attackTargetGeneration) return;
+            int life = AllocGen;
+            var target = _attackTarget;
+            if (!set.IsCurrent || !AdvanceTarget(target, _attackTargetGeneration) || !set.IsCurrent ||
+                life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead || _monAI.IsAbort ||
+                !ReferenceEquals(_attackTarget, target)) return;
+            float interval = Combatant.Stats.Final.AttackInterval;
             if (_totemPrefab != null)
             {
                 ShamanTotemStrike.Launch(_totemPrefab, this, _attackTarget, _attack, set);
-                CombatDiagnostics.Record("monster-summon", this, _attackTarget, AttackInterval);
+                CombatDiagnostics.Record("monster-summon", this, _attackTarget, interval);
                 CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
             }
             else if (_usesTongueAttack)
             {
                 Vector2 delta = _attackTarget.VfxFootPosition - FootPosition;
                 bool hit = delta.x * FacingDir >= -.1f && Mathf.Abs(delta.x) <= AttackRadius + .1f && Mathf.Abs(delta.y) <= TongueLane + .08f;
-                CombatDiagnostics.Record(hit ? "monster-tongue-hit" : "monster-tongue-miss", this, _attackTarget, AttackInterval);
+                CombatDiagnostics.Record(hit ? "monster-tongue-hit" : "monster-tongue-miss", this, _attackTarget, interval);
                 if (hit)
                 {
                     CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
@@ -208,17 +291,17 @@ namespace Scripts.Monster
             {
                 Vector3 muzzle = transform.position + new Vector3(FacingDir * .25f, Mathf.Max(.3f, _bodyHeight * .6f), 0);
                 MonsterProjectile.Launch(_projectilePrefab, this, _attackTarget, muzzle, _projectileSpeed, _projectileArc, _projectileAngle, _attack, set);
-                CombatDiagnostics.Record("monster-release",this,_attackTarget,AttackInterval);
+                CombatDiagnostics.Record("monster-release",this,_attackTarget,interval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
             }
             else if (CombatMotion.InFront(FootPosition, _attackTarget.VfxFootPosition, FacingDir, AttackRadius + .1f,
                 CombatMotion.MeleeImpactLane + (IsBalanceBoss ? .12f : 0)))
             {
-                CombatDiagnostics.Record("monster-melee-hit",this,_attackTarget,AttackInterval);
+                CombatDiagnostics.Record("monster-melee-hit",this,_attackTarget,interval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
                 _attackTarget.TakeHit(_attack, out _);
             }
-            else CombatDiagnostics.Record("monster-melee-miss",this,_attackTarget,AttackInterval);
+            else CombatDiagnostics.Record("monster-melee-miss",this,_attackTarget,interval);
         }
 
         private Player NearestRetreatThreat()

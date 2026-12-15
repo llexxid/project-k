@@ -5,9 +5,23 @@ using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
+    internal readonly struct MonsterTarget
+    {
+        public readonly Monster Monster;
+        private readonly int _generation;
+        public MonsterTarget(Monster monster) { Monster = monster; _generation = monster != null ? monster.AllocGen : -1; }
+        public bool Alive => Monster != null && Monster.isActiveAndEnabled &&
+            Monster.AllocGen == _generation && Monster.Combatant.Health.CurrentHP > 0;
+    }
+
     /// <summary>Foot-space positioning; weapons and sprite margins never affect spacing.</summary>
     public static class CombatMotion
     {
+        public static long NowUs => checked((long)System.Math.Round(Time.timeAsDouble * 1_000_000d, System.MidpointRounding.AwayFromZero));
+
+        public static long DurationUs(float seconds) =>
+            checked((long)System.Math.Round(seconds * 1_000_000d, System.MidpointRounding.AwayFromZero));
+
         public static decimal RollCritical() => Random.Range(0, 1_000_000) / 10_000m;
 
         public static readonly List<Player> Players = new(3);
@@ -20,6 +34,24 @@ namespace KingdomIdle.Combat
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() { Players.Clear(); Monsters.Clear(); }
+
+        internal static void CollectTargets(List<MonsterTarget> targets, CombatSet set)
+        {
+            targets.Clear();
+            if (!set.IsCurrent) return;
+            // 피해 처리 중 회수·재사용된 몬스터는 이번 탐색의 새 후보가 될 수 없다.
+            foreach (var monster in Monsters)
+            {
+                var target = new MonsterTarget(monster);
+                if (target.Alive) targets.Add(target);
+            }
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                if (target.Alive) target.Monster.AdvanceCombat();
+                if (!set.IsCurrent) { targets.Clear(); return; }
+            }
+        }
 
         public static bool InFront(Vector2 origin, Vector2 target, float facing, float reach, float lane = MeleeLane)
         {

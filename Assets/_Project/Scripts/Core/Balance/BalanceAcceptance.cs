@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using KingdomIdle.OfflineRewards;
+using KingdomIdle.Combat;
 using KingdomIdle.UGUI;
 using Protocol.Message.Dto;
 using Reincarnation;
@@ -121,14 +122,17 @@ namespace KingdomIdle.Balance
             Check(BalanceMath.GoldCost(299)==30529488792L && BalanceMath.GoldCost(300)==null,"Gold cap distinct from zero cost");
             Check(BalanceMath.AffordableGoldLevels(0,695)==9 && BalanceMath.AffordableGoldLevels(0,696)==10,"Max purchase exact boundary");
             Check(BalanceMath.Stat(30,40,0,10,.10m,10,5)==105,"Shared final-stat example = 105");
-            var stats = new PlayerStatus();
-            stats.SetEquipmentBonus(40,2000000); stats.AddPassiveSelfBonus(5,10);
-            stats.SetAura(.10m,.20m); stats.SetProgression(10,300,10,5);
-            Check(stats.Atk == 112 && stats.AtkBreakdown().Final == stats.Atk,
+            var actor = new Combatant();
+            var stats = new PlayerStatus(actor);
+            stats.SetEquipmentBonus(40,2000000);
+            actor.Effects.ApplyPassive(EffectSource.Passive, 1, 0, 5, 10);
+            actor.Effects.ApplyPassive(EffectSource.PartyAura, 1, 0, .10m, .20m);
+            stats.SetProgression(10,300,10,5);
+            Check(actor.Stats.Final.Attack == 112 && stats.AtkBreakdown().Final == actor.Stats.Final.Attack,
                 "Displayed attack combines equipment, passive, additive rates and gold growth");
-            Check(stats.MaxHP > int.MaxValue && stats.MaxHP == (long)decimal.Round(2000210m * 1.268m * BalanceMath.GoldMultiplier(300), 0, MidpointRounding.AwayFromZero),
+            Check(actor.Stats.Final.MaxHP > int.MaxValue && actor.Stats.Final.MaxHP == (long)decimal.Round(2000210m * 1.268m * BalanceMath.GoldMultiplier(300), 0, MidpointRounding.AwayFromZero),
                 "Large health and displayed breakdown preserve 64-bit values");
-            int statChanges = 0; stats.OnStatsChanged += () => statChanges++;
+            int statChanges = 0; actor.StatsChanged += () => statChanges++;
             stats.SetEquipmentBonus(40,2000000); stats.SetProgression(10,300,10,5);
             Check(statChanges == 0, "Unchanged equipment and progression do not rebuild stat UI");
             Check(BalanceMath.Damage(105,.5m)==53 && BalanceMath.Damage(0,0)==1,"Damage half-up and minimum one");

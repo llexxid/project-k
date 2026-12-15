@@ -44,8 +44,16 @@ public sealed class EnergyPulse : ActiveSkill
     public override bool CanExecute()
     {
         if (!_player.isActiveAndEnabled || _player.IsDead || _isPlaying) return false;
+        _targets.Clear();
         foreach (var mon in CombatMotion.Monsters)
-            if (InRange(mon)) return true;
+            if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
+        for (int i = 0; i < _targets.Count; i++)
+        {
+            var (mon, generation) = _targets[i];
+            if (mon == null || mon.AllocGen != generation) continue;
+            mon.Combatant.Tick(CombatMotion.NowUs);
+            if (mon != null && generation == mon.AllocGen && InRange(mon)) return true;
+        }
         return false;
     }
 
@@ -81,12 +89,14 @@ public sealed class EnergyPulse : ActiveSkill
             if (mon == null || !mon.isActiveAndEnabled || mon.AllocGen != generation || mon.MonAction == eMonsterAction.Dead) continue;
             CombatDiagnostics.Record(mon.IsBalanceBoss ? "pulse-boss-immune" : "pulse-control",_player,mon);
             if (!mon.TakeHit(_attack, out _) || mon == null || mon.AllocGen != generation ||
-                !mon.isActiveAndEnabled || mon.MonAction == eMonsterAction.Dead || !_set.IsCurrent || mon.IsBalanceBoss) continue;
+                !mon.isActiveAndEnabled || mon.MonAction == eMonsterAction.Dead || !_set.IsCurrent || mon.IsBalanceBoss ||
+                _player == null || _player.IsDead || _player.LifeGeneration != _lifeGeneration) continue;
 
             Vector2 dir = ((Vector2)mon.transform.position - (Vector2)_player.transform.position).normalized;
             if (dir.sqrMagnitude < .001f) dir = _player.transform.localScale.x < 0 ? Vector2.left : Vector2.right;
             mon.ApplyKnockback(dir, _knockbackForce);
-            MonsterCCState.Apply(mon, CrowdControlKind.Stun, 1f, 0);
+            MonsterCCState.Apply(mon, CrowdControlKind.Stun, 1f, 0, sourceKind: EffectSource.JobSkill,
+                skillId: (int)SpecialSkillKind.EnergyPulse, sourceId: _player.PlayerIndex);
         }
     }
 

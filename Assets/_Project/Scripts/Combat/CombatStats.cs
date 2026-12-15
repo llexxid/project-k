@@ -7,19 +7,17 @@ namespace KingdomIdle.Combat
     public struct CombatStatInput
     {
         public long Attack, MaxHP, Defense;
-        public int EquipmentAttack, EquipmentHealth, PassiveAttack, PassiveHealth;
+        public int EquipmentAttack, EquipmentHealth;
         public int AttackLevel, HealthLevel, AccountLevel, ReincarnationLevel;
-        public decimal AttackAura, HealthAura, CriticalChance, CriticalDamage;
+        public decimal CriticalChance, CriticalDamage;
         public float MoveSpeed, AttackInterval;
         public bool IsMonster;
 
         internal bool SameInput(in CombatStatInput other) =>
             Attack == other.Attack && MaxHP == other.MaxHP && Defense == other.Defense &&
             EquipmentAttack == other.EquipmentAttack && EquipmentHealth == other.EquipmentHealth &&
-            PassiveAttack == other.PassiveAttack && PassiveHealth == other.PassiveHealth &&
             AttackLevel == other.AttackLevel && HealthLevel == other.HealthLevel &&
             AccountLevel == other.AccountLevel && ReincarnationLevel == other.ReincarnationLevel &&
-            AttackAura == other.AttackAura && HealthAura == other.HealthAura &&
             CriticalChance == other.CriticalChance && CriticalDamage == other.CriticalDamage &&
             MoveSpeed == other.MoveSpeed && AttackInterval == other.AttackInterval && IsMonster == other.IsMonster;
     }
@@ -86,7 +84,8 @@ namespace KingdomIdle.Combat
 
     public sealed class CombatStats
     {
-        public CombatStatInput Input { get; private set; }
+        private CombatStatInput _input;
+        public ref readonly CombatStatInput Input => ref _input;
         public CombatStatValues Permanent { get; private set; }
         public CombatStatValues Final { get; private set; }
 
@@ -114,8 +113,8 @@ namespace KingdomIdle.Combat
             public float Apply(float basis) => Flat == 0 && Aura == 0 && Rate == 0 && !Product.HasValue
                 ? basis : (float)Apply((decimal)basis);
 
-            public long Grow(decimal basis, int level, decimal aura, in CombatStatInput input) =>
-                BalanceMath.ScaledStat(basis + Flat, level, aura + Aura, input.AccountLevel,
+            public long Grow(decimal basis, int level, in CombatStatInput input) =>
+                BalanceMath.ScaledStat(basis + Flat, level, Aura, input.AccountLevel,
                     input.ReincarnationLevel, 1m + Rate, Product ?? 1m);
         }
 
@@ -144,10 +143,10 @@ namespace KingdomIdle.Combat
 
             public CombatStatValues Evaluate(in CombatStatInput input)
             {
-                long attack = Attack.Grow((decimal)input.Attack + input.EquipmentAttack + input.PassiveAttack,
-                    input.AttackLevel, input.AttackAura, input);
-                long hp = MaxHP.Grow((decimal)input.MaxHP + input.EquipmentHealth + input.PassiveHealth,
-                    input.HealthLevel, input.HealthAura, input);
+                long attack = Attack.Grow((decimal)input.Attack + input.EquipmentAttack,
+                    input.AttackLevel, input);
+                long hp = MaxHP.Grow((decimal)input.MaxHP + input.EquipmentHealth,
+                    input.HealthLevel, input);
                 float interval = Interval.Apply(input.AttackInterval);
                 return new CombatStatValues(attack, hp, BalanceMath.Round(Defense.Apply((decimal)input.Defense)),
                     input.IsMonster ? 0m : input.CriticalChance + Chance, input.CriticalDamage + Damage,
@@ -159,6 +158,31 @@ namespace KingdomIdle.Combat
         private bool _hasTemporary;
 
         public CombatStatValues Preview(in CombatStatInput candidate) => _permanent.Evaluate(candidate);
+
+        public CombatStatValues Preview(in CombatStatInput candidate, decimal attackAura, decimal healthAura)
+        {
+            var preview = _permanent;
+            preview.Attack.Aura = attackAura;
+            preview.MaxHP.Aura = healthAura;
+            return preview.Evaluate(candidate);
+        }
+
+        public decimal PermanentFlat(CombatStat stat) => stat switch
+        {
+            CombatStat.Attack => _permanent.Attack.Flat,
+            CombatStat.MaxHP => _permanent.MaxHP.Flat,
+            _ => throw new ArgumentOutOfRangeException(nameof(stat))
+        };
+
+        public decimal PermanentRate(CombatStat stat) => stat switch
+        {
+            CombatStat.Attack => _permanent.Attack.Aura,
+            CombatStat.MaxHP => _permanent.MaxHP.Aura,
+            _ => throw new ArgumentOutOfRangeException(nameof(stat))
+        };
+
+        // 같은 영구 변경 묶음에서 뒤의 입력은 앞에서 수정한 값을 이어받는다.
+        internal void Stage(in CombatStatInput input) => _input = input;
 
         internal bool Reset(in CombatStatInput input) => Commit(input, default, default, false, true);
 
@@ -188,7 +212,7 @@ namespace KingdomIdle.Combat
             var next = permanentChanged ? permanent.Evaluate(input) : Permanent;
             var final = temporary ? all.Evaluate(input) : next;
             bool changed = !next.SameValues(Permanent) || !final.SameValues(Final);
-            Input = input;
+            _input = input;
             _permanent = permanent;
             _all = all;
             _hasTemporary = temporary;

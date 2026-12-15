@@ -140,7 +140,7 @@ namespace KingdomIdle.UGUI.Editor
                 if (id == 7)
                 {
                     var p = UserManager.Instance.GetPlayers()[0];
-                    p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.playerStatus.MaxHP / 2), p));
+                    p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.Combatant.Stats.Final.MaxHP / 2), p));
                 }
                 MageSkillDiagnostics.Events.Clear();
                 Require(mage.CastSkill(0), "Cast refused " + id + "/" + mode);

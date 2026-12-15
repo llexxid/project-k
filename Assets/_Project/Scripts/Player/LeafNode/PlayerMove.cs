@@ -69,6 +69,7 @@ public class PlayerMove
     }
     private void Walk(Vector2 destination, float facing)
     {
+        if ((player.Combatant.Effects.Restrictions & ControlRestriction.Move) != 0) return;
         Face(facing); player.SetAnimation(ePlayerAction.Walk);
         CombatMotion.MoveTowards(player, destination, player.Combatant.Stats.Final.MoveSpeed * Time.deltaTime, CombatMotion.PlayerRadius);
     }

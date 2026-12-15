@@ -39,8 +39,6 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public int TargetGeneration { get; private set; }
     public PlayerEquipmentManager PlayerEquipmentManager;
     
-    /// <summary>현재 HP 비율 (0~1).</summary>
-    public float HPRatio => Combatant.Health.Ratio;
 
     [SerializeField]
     private EquipmentDatabase _equipmentDatabase;
@@ -70,7 +68,9 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private CombatSet _pendingSet;
     private int _pendingLife;
     private bool _pendingBasic;
-    private AnimationClip _pendingClip;
+    private AnimationClip _pendingClip, _attackClip;
+    private float _meleeCue, _projectileCue;
+    private float AttackClipLength => _attackClip != null ? _attackClip.length : .4f;
     
     //SpawnPos
     private Vector3 _initialSpawnPos;
@@ -89,12 +89,14 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     #region Unity Life Cycle
     private void Awake()
     {
-        InitializeAnimator();
+        RebuildAnimatorComponent();
+        StatusEffectRuleSO.Bind(Combatant);
         _bodyRenderer = GetComponent<SpriteRenderer>();
         CombatVfxOrder.ApplyBody(_bodyRenderer, VfxFootPosition.y, true);
 
         playerStatus = new PlayerStatus(Combatant);
         Combatant.Damaged += OnDamaged;
+        Combatant.Effects.Changed += OnEffectsChanged;
 
         PlayerEquipmentManager = new PlayerEquipmentManager();
 
@@ -108,7 +110,9 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     void Update()
     {
         if (IsDead) return;
-        ExpireShield();
+        int life = LifeGeneration;
+        Combatant.Tick(CombatMotion.NowUs);
+        if (this == null || !isActiveAndEnabled || IsDead || life != LifeGeneration) return;
 
         // 스킬 애니메이션(IronWill, EnergyPulse, Tripple_Shot 등)이 끝난 뒤
         // outgoing transition이 없는 상태에서 빠져나오기 위해
@@ -123,7 +127,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         if (playerOrder.IsAbort) return;
         if (_pendingBasic && Time.time >= _pendingImpactAt) ResolveBasicAttack(false);
         skillSystem?.Tick();
-        playerOrder.ExecuteNode();
+        if (this != null && isActiveAndEnabled && !IsDead && life == LifeGeneration) playerOrder.ExecuteNode();
     }
     #endregion
 
@@ -148,7 +152,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public AttackAnimationTiming PlayBasicSkillAnimation(
         float requestedInterval, decimal coefficient)
     {
-        float clipLength = GetClipLength("Attack_Anim", 0.4f);
+        float clipLength = AttackClipLength;
 
         float safeInterval = Mathf.Max(
             requestedInterval,
@@ -175,7 +179,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         _pendingSet = CombatSet.Capture();
         _pendingAttack = Combatant.CaptureAttack(coefficient);
         _pendingBasic = true;
-        _pendingImpactAt = Time.time + animationDuration * BasicImpactNormalized(skillSystem.IsRanged ? "OnProjectileRelease" : "OnSkillHit") + .04f;
+        _pendingClip = _attackClip;
+        _pendingImpactAt = Time.time + animationDuration * (skillSystem.IsRanged ? _projectileCue : _meleeCue) + .04f;
         BasicAttackSerial++;
         KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,CurrentTarget,effectiveInterval);
 
@@ -234,17 +239,6 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         return 0.4f;
     }
 
-        private void InitializeAnimator()
-    {
-        Dictionary<ePlayerAction, int> dic = new Dictionary<ePlayerAction, int>();
-        dic.Add(ePlayerAction.Idle, Animator.StringToHash("Idle"));
-        dic.Add(ePlayerAction.Walk, Animator.StringToHash("Walk"));
-        dic.Add(ePlayerAction.Attack, Animator.StringToHash("Attack"));
-        dic.Add(ePlayerAction.Dead, Animator.StringToHash("Dead"));
-
-        _animatorComponent = new AnimatorComponent<ePlayerAction>(_am, dic);
-    }
-
     public void RebuildAnimatorComponent()
     {
         Dictionary<ePlayerAction, int> dic = new Dictionary<ePlayerAction, int>();
@@ -254,22 +248,23 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         dic.Add(ePlayerAction.Dead, Animator.StringToHash("Dead"));
 
         _animatorComponent = new AnimatorComponent<ePlayerAction>(_am, dic);
-    }
 
-    public float GetClipLength(string clipName, float fallback = 0.4f)
-    {
-        if (_am == null || _am.runtimeAnimatorController == null)
-            return fallback;
-
+        _attackClip = null;
+        _meleeCue = _projectileCue = .55f;
+        if (_am == null || _am.runtimeAnimatorController == null) return;
         foreach (var clip in _am.runtimeAnimatorController.animationClips)
         {
-            if (string.Equals(clip.name, clipName, System.StringComparison.OrdinalIgnoreCase))
-                return clip.length;
+            if (!string.Equals(clip.name, "Attack_Anim", StringComparison.OrdinalIgnoreCase)) continue;
+            _attackClip = clip;
+            foreach (var cue in clip.events)
+            {
+                float at = Mathf.Clamp01(cue.time / Mathf.Max(.01f, clip.length));
+                if (cue.functionName == "OnAttackHit" || cue.functionName == "OnSkillHit") _meleeCue = at;
+                else if (cue.functionName == "OnProjectileRelease") _projectileCue = at;
+            }
+            break;
         }
-
-        return fallback;
     }
-
 
     public void SetAnimation(ePlayerAction next)
     {
@@ -290,7 +285,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         // PlaySkillAnimation 이 이미 보호 시간을 잡은 경우에는 중복 설정하지 않는다.
         if (next == ePlayerAction.Attack && Time.time >= _attackAnimEndTime)
         {
-            _attackAnimEndTime = Time.time + GetClipLength("Attack_Anim", 0.4f);
+            _attackAnimEndTime = Time.time + AttackClipLength;
         }
 
         ApplyAnimation(next);
@@ -300,7 +295,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     {
         float protect = animProtectDuration > 0f
             ? animProtectDuration
-            : GetClipLength("Attack_Anim", 0.4f);
+            : AttackClipLength;
         _attackAnimEndTime = Time.time + protect;
 
         if (!string.IsNullOrEmpty(stateName) && _am != null)
@@ -364,8 +359,9 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public bool TakeDamage(IAttackable attacker)
     {
         if (IsDead || attacker == null) return false;
-        ExpireShield();
-        return Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
+        int life = LifeGeneration;
+        Combatant.Tick(CombatMotion.NowUs);
+        return this != null && !IsDead && life == LifeGeneration && Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
     }
 
     internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
@@ -374,8 +370,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         if (!isActiveAndEnabled || IsDead) return false;
         int life = LifeGeneration;
         var set = CombatSet.Capture();
-        ExpireShield();
-        return isActiveAndEnabled && !IsDead && life == LifeGeneration && set.IsCurrent &&
+        Combatant.Tick(CombatMotion.NowUs);
+        return this != null && isActiveAndEnabled && !IsDead && life == LifeGeneration && set.IsCurrent &&
             Combatant.ApplyHit(attack, out result);
     }
 
@@ -409,12 +405,19 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     }
 
     /// <summary>성역 등 회복 효과.</summary>
-    public void Heal(long amount) => Combatant.Heal(amount);
+    public void Heal(long amount)
+    {
+        int life = LifeGeneration;
+        Combatant.Tick(CombatMotion.NowUs);
+        if (this != null && life == LifeGeneration && !IsDead) Combatant.Heal(amount);
+    }
 
-    public void RefillHP() => Combatant.Heal(long.MaxValue);
+    public void RefillHP() => Heal(long.MaxValue);
 
     public void Revive()
     {
+        // 사망 구간에 예정된 상시 효과는 이전 생명에서 넘긴다.
+        if (IsDead) Combatant.Tick(CombatMotion.NowUs);
         CancelCombat();
         Combatant.Revive();
 
@@ -457,6 +460,9 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private void ResolveBasicAttack(bool fromAnimation)
     {
         if (!_pendingBasic || IsDead || playerOrder.IsAbort) return;
+        int serial = BasicAttackSerial;
+        Combatant.Tick(CombatMotion.NowUs);
+        if (this == null || !_pendingBasic || serial != BasicAttackSerial || IsDead || playerOrder.IsAbort) return;
         var set = _pendingSet;
         _pendingBasic = false;
         _pendingSet = default;
@@ -471,18 +477,25 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         {
             if (_pendingSkillTargets.Count == 0) return;
             var (target, generation) = _pendingSkillTargets[0];
+            if (target != null && target.AllocGen == generation) target.Combatant.Tick(CombatMotion.NowUs);
+            if (serial != BasicAttackSerial || _pendingSkillTargets.Count == 0) return;
             _pendingSkillTargets.Clear();
-            if (target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead && target.AllocGen == generation)
+            if (this != null && !IsDead && _pendingLife == LifeGeneration && set.IsCurrent &&
+                target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead && target.AllocGen == generation)
                 skillSystem.HandleProjectileRelease(target, _pendingAttack, set);
             return;
         }
 
         bool sounded = false;
-        int serial = BasicAttackSerial;
         for (int i = 0; i < _pendingSkillTargets.Count; i++)
         {
             if (!set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial) break;
             var (monster, generation) = _pendingSkillTargets[i];
+            if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
+                monster.AllocGen != generation) continue;
+            monster.Combatant.Tick(CombatMotion.NowUs);
+            if (this == null || !set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial ||
+                i >= _pendingSkillTargets.Count) break;
             if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
                 monster.AllocGen != generation) continue;
             if (!IsInMeleeReach(monster.targetPos, skillSystem.AttackRange + .1f, CombatMotion.MeleeImpactLane))

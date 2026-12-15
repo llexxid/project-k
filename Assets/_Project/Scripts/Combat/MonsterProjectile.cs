@@ -66,6 +66,9 @@ namespace KingdomIdle.Combat
             else if (direction.sqrMagnitude > .00001f)
                 transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - _angleOffset);
             if (t < 1) return;
+            if (!Monster.AdvanceTarget(_target, _targetGeneration) || !_set.IsCurrent ||
+                _owner == null || !_owner.isActiveAndEnabled || _owner.AllocGen != _ownerGeneration)
+            { Release(); return; }
             if (Vector2.Distance(_target.transform.position + Vector3.up * .35f, _destination) <= .48f)
             {
                 CombatDiagnostics.Record("projectile-hit", this, _target);

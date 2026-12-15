@@ -304,7 +304,7 @@ namespace KingdomIdle.UGUI
             {
                 Set(_view.progressLabel, boss ? "보스 HP" : $"처치 {state.Kills} / {state.Target}");
                 Set(_view.remainingLabel, boss ? $"{Mathf.CeilToInt(state.RemainingTime)}초" : $"다음 스테이지까지 {Mathf.Max(0, state.Target-state.Kills)}마리");
-                Fill(_view.progressFill, boss ? state.Boss != null ? state.Boss.GetHpRatio() : 0 : (float)state.Kills/state.Target);
+                Fill(_view.progressFill, boss ? state.Boss != null ? state.Boss.Combatant.Health.Ratio : 0 : (float)state.Kills/state.Target);
                 if (_view.chapterSteps != null)
                     for (int i=0;i<_view.chapterSteps.Length;i++)
                     {
@@ -318,10 +318,10 @@ namespace KingdomIdle.UGUI
                 Set(_view.dungeonName, $"{(gold?"골드":"루비")} 던전 · {definition.StageNumber}단계");
                 Set(_view.dungeonTitle, gold ? $"미믹 처치 {state.Kills} / {state.Target}" : $"보스 {Mathf.Min(state.Kills+1,state.Target)} / {state.Target}");
                 Set(_view.dungeonTime, $"{Mathf.Max(0,Mathf.CeilToInt(state.RemainingTime))}초");
-                Set(_view.dungeonProgress, gold ? "" : $"현재 보스 HP  {Mathf.RoundToInt((state.Boss != null ? state.Boss.GetHpRatio() : 0)*100)}%");
+                Set(_view.dungeonProgress, gold ? "" : $"현재 보스 HP  {Mathf.RoundToInt((state.Boss != null ? state.Boss.Combatant.Health.Ratio : 0)*100)}%");
                 SetHidden(_view.dungeonProgress?.gameObject, gold);
                 Set(_view.dungeonReward, gold ? $"처치 기본 골드 +{NumberNotation.Format(state.EarnedGold)}" : $"처치 완료 {state.Kills} / {state.Target}");
-                Fill(_view.dungeonFill, gold ? (float)state.Kills/state.Target : state.Boss != null ? state.Boss.GetHpRatio() : 0);
+                Fill(_view.dungeonFill, gold ? (float)state.Kills/state.Target : state.Boss != null ? state.Boss.Combatant.Health.Ratio : 0);
                 if (_view.btnDungeonReturn != null) _view.btnDungeonReturn.interactable = _sm.CurrentRunState == eStageRunState.Running;
             }
             BindBoss(state.Boss);

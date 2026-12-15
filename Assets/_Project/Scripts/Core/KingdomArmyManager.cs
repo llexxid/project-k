@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using PlayFab;
 using Protocol.Message.Dto;
 using Scripts.Core;
@@ -250,6 +251,7 @@ namespace KingdomIdle.KingdomArmy
         /// <summary>서버가 확정한 직업·해금 트리(·파편 잔액)를 한 트랜잭션에 쓰고 그 캐릭터의 런타임 직업을 바로 적용한다.</summary>
         private void ApplyServerResult(Player player, JobChangeInfo info, JobActionResponseDTO response, OnGetJobResponseDTO unlock)
         {
+            long account = LocalProgression.AccountGeneration;
             string op = unlock != null ? "getjob" : "changejob";
             long fragmentBefore = LocalProgression.Balance(eCurrency.ClassFragment);
             bool saved;
@@ -282,9 +284,14 @@ namespace KingdomIdle.KingdomArmy
                 return;
             }
             // 서버가 이미 바꿨으므로 그 캐릭터의 런타임 직업(스탯·스킬·스프라이트), 파티 보너스, 장비 슬롯을 바로 맞춘다.
-            if (player != null) player.GetComponent<ChangeJob>()?.NotifyServerJobApplied(info.IsNewUnlock);
-            ChangeJob.RefreshPartyAura();
-            EquipmentManager.Instance?.RestoreEquipment();
+            if (account != LocalProgression.AccountGeneration) return;
+            using (PartyPassiveEffectController.BeginChange())
+            {
+                if (player != null) player.GetComponent<ChangeJob>()?.NotifyServerJobApplied(info.IsNewUnlock);
+                PartyPassiveEffectController.Refresh();
+                EquipmentManager.Instance?.RestoreEquipment();
+            }
+            if (account != LocalProgression.AccountGeneration) return;
             OnStateChanged?.Invoke();
             OnJobChangeCompleted?.Invoke(info);
         }
@@ -306,12 +313,7 @@ namespace KingdomIdle.KingdomArmy
                 UserManager.Instance?.RefreshFromServer(ok =>
                 {
                     if (!CurrentJobAccount || generation != _jobRequestGeneration) return;
-                    if (ok)
-                    {
-                        var players = UserManager.Instance?.GetPlayers();
-                        if (players != null) foreach (var member in players) member?.GetComponent<ChangeJob>()?.ApplySavedJob();
-                        ChangeJob.RefreshPartyAura();
-                    }
+                    // 재조회로 확정된 편성·장비·오라는 UserManager가 함께 반영했다.
                     info.Failure = ok ? "서버 응답이 없어 상태를 다시 불러왔습니다." : NetworkManager.DescribeFailure(error, "전직");
                     OnStateChanged?.Invoke();
                     OnJobChangeCompleted?.Invoke(info);

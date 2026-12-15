@@ -71,7 +71,8 @@ namespace KingdomIdle.Combat
                 _hit = true;
                 // 소환 후에는 시전자의 회수만으로 취소하지 않고 재할당 여부를 본다.
                 bool valid = _set.IsCurrent && _owner != null && _owner.AllocGen == _ownerGeneration &&
-                    _target != null && _target.isActiveAndEnabled && !_target.IsDead && _target.LifeGeneration == _targetGeneration;
+                    Monster.AdvanceTarget(_target, _targetGeneration) &&
+                    _set.IsCurrent && _owner != null && _owner.AllocGen == _ownerGeneration;
                 if (valid && Vector2.Distance(_target.VfxFootPosition, _point) <= .55f)
                 {
                     _target.TakeHit(_attack, out _);

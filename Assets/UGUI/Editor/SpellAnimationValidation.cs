@@ -142,7 +142,7 @@ namespace KingdomIdle.UGUI.Editor
                 stage.BeginStage((eStage)0x20003000A);
                 float ready = Time.time + 2;
                 while (Time.time < ready || stage.CurrentRunState != eStageRunState.Running || mage.IsOnCooldown(0)) yield return null;
-                if(id==7){var p=UserManager.Instance.GetPlayers()[0];p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.playerStatus.MaxHP/2),p));}
+                if(id==7){var p=UserManager.Instance.GetPlayers()[0];p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.Combatant.Stats.Final.MaxHP/2),p));}
                 if(id==3 && !bloom && mage.CastSkillAt(0,MageTowerTargeting.BattleCenter()))throw new Exception("Random starfall consumed drag");
                 MageSkillDiagnostics.Events.Clear();
                 if (!mage.CastSkill(0)) throw new Exception("Cast rejected " + variant);

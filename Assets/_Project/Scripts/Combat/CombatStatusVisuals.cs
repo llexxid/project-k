@@ -4,18 +4,16 @@ using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
-    /// <summary>Actor-owned indicators: independent clocks remain in the actual gameplay states.</summary>
+    /// <summary>전투원이 보유한 효과만 표시하며 여기서 전투 시각을 진행시키지 않는다.</summary>
     [DefaultExecutionOrder(100), DisallowMultipleComponent]
     public sealed class CombatStatusVisuals : MonoBehaviour
     {
         Monster _monster;
-        MonsterCCState _control;
         Player _player;
         readonly SpriteRenderer[] _icons = new SpriteRenderer[4];
         public static void Ensure(Component actor)
         {
             var view = actor.GetComponent<CombatStatusVisuals>() ?? actor.gameObject.AddComponent<CombatStatusVisuals>();
-            view._control = actor.GetComponent<MonsterCCState>();
             view.enabled = true;
         }
         void Awake() { _monster = GetComponent<Monster>(); _player = GetComponent<Player>(); }
@@ -26,17 +24,20 @@ namespace KingdomIdle.Combat
             if (!alive) { enabled = false; return; }
             var art = CombatStatusArt.Current;
             if (art == null) { enabled = false; return; }
-            bool stun = _control != null && _control.IsStunned;
-            bool slow = _control != null && _control.SlowFraction > 0;
+            var effects = _monster != null ? _monster.Combatant.Effects : _player.Combatant.Effects;
+            bool stun = (effects.State & CombatState.Stun) != 0;
+            var slowEffect = effects.Find(StatusType.Slow);
+            bool slow = slowEffect != null && slowEffect.Strength > 0;
             bool taunt = _monster != null && _monster.HasTaunt;
-            bool shield = _player != null && _player.ShieldHP > 0;
+            bool shield = _player != null && _player.Combatant.Health.ShieldHP > 0;
             Vector3 foot = _monster != null ? _monster.FootPosition : _player.VfxFootPosition;
             Vector3 head = _monster != null ? _monster.HeadPosition : _player.VfxHeadPosition;
             // HP bars sit at head + .15. Status symbols have their own row above that bar.
             Draw(0, stun, Frame(art.stun, 8), head + new Vector3(taunt ? -.22f : 0, .40f, 0), Color.white, .9f, false);
-            Color slowColor = _control != null && _control.SlowStyle == SlowVisualKind.Void ? new Color(.73f,.48f,.94f,.85f) :
-                _control != null && _control.SlowStyle == SlowVisualKind.Venom ? new Color(.53f,.90f,.32f,.9f) :
-                _control != null && _control.SlowStyle == SlowVisualKind.Molten ? new Color(1,.36f,.19f,.9f) : new Color(.50f,.80f,1,.85f);
+            var style = slow ? (SlowVisualKind)slowEffect.Style : SlowVisualKind.Generic;
+            Color slowColor = style == SlowVisualKind.Void ? new Color(.73f,.48f,.94f,.85f) :
+                style == SlowVisualKind.Venom ? new Color(.53f,.90f,.32f,.9f) :
+                style == SlowVisualKind.Molten ? new Color(1,.36f,.19f,.9f) : new Color(.50f,.80f,1,.85f);
             Draw(1, slow, Frame(art.footRing, 12), foot + Vector3.up * .38f, slowColor, 1.1f, true);
             Draw(2, taunt, art.taunt, head + new Vector3(stun ? .32f : 0, .40f, 0), Color.white, .36f, false);
             Draw(3, shield, Frame(art.footRing, 12), foot + Vector3.up * .47f, new Color(.52f,.79f,1,.9f), 1.35f, true);

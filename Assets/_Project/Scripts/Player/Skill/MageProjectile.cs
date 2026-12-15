@@ -1,6 +1,7 @@
 using Scripts.Core;
 using Scripts.Monster;
 using UnityEngine;
+using UnityEngine.Pool;
 using KingdomIdle.Combat;
 using KingdomIdle.Balance;
 
@@ -27,8 +28,7 @@ public class MageProjectile : MonoBehaviour
 
     private System.Action<MageProjectile> _onReturn;
 
-    private readonly Monster[] _impactTargets = new Monster[3];
-    private readonly int[] _impactGenerations = new int[3];
+    private readonly MonsterTarget[] _impactTargets = new MonsterTarget[3];
 
     private Monster _target;
     private Vector2 _lastKnownTargetPosition;
@@ -138,7 +138,7 @@ public class MageProjectile : MonoBehaviour
     
     private bool CanTrackCurrentTarget() =>
         _target != null && _target.isActiveAndEnabled && _target.AllocGen == _targetAllocGeneration &&
-        _target.MonAction != eMonsterAction.Dead;
+        !_target.Combatant.Health.IsDead && _target.MonAction != eMonsterAction.Dead;
 
     private void UpdateRotation(Vector2 movement)
     {
@@ -161,29 +161,31 @@ public class MageProjectile : MonoBehaviour
     {
         _alive = false;
 
-        // Use the same body anchor as flight. Tall sprite colliders can miss a feet-level
-        // overlap query even when the projectile visibly reaches its selected victim.
+        using var pool = ListPool<MonsterTarget>.Get(out var candidates);
+        CombatMotion.CollectTargets(candidates, _set);
+        if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle) { DoReturnToPool(); return; }
+
+        // 비행과 같은 조준점을 사용하고, 범위 안에 살아 있는 대상 세 명을 먼저 확정한다.
         int hits = 0;
         Monster primary = CanTrackCurrentTarget() ? _target : null;
         if (primary != null && Vector2.Distance(transform.position, Aim(primary)) <= _aoeRadius)
-        { _impactTargets[hits] = primary; _impactGenerations[hits++] = primary.AllocGen; }
-        foreach (var monster in CombatMotion.Monsters)
+            _impactTargets[hits++] = new MonsterTarget(primary);
+        foreach (var candidate in candidates)
         {
-            if (hits >= 3) break;
-            if (monster == null || monster == primary || monster.MonAction == eMonsterAction.Dead ||
+            if (hits == _impactTargets.Length) break;
+            var monster = candidate.Monster;
+            if (!candidate.Alive || monster == primary || monster.MonAction == eMonsterAction.Dead ||
                 Vector2.Distance(transform.position, Aim(monster)) > _aoeRadius) continue;
-            _impactTargets[hits] = monster; _impactGenerations[hits++] = monster.AllocGen;
+            _impactTargets[hits++] = candidate;
         }
-        // Damage can retire a monster or end a wave. Never mutate the live registry
-        // while enumerating it, or hit a pooled instance reused by the next wave.
         for (int i = 0; i < hits; i++)
         {
-            var monster = _impactTargets[i]; _impactTargets[i] = null;
-            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || monster == null ||
-                !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
-                monster.AllocGen != _impactGenerations[i]) continue;
-            CombatDiagnostics.Record("player-projectile-hit", this, monster);
-            monster.TakeHit(_attack, out _);
+            var candidate = _impactTargets[i];
+            _impactTargets[i] = default;
+            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || !candidate.Alive ||
+                candidate.Monster.MonAction == eMonsterAction.Dead) continue;
+            CombatDiagnostics.Record("player-projectile-hit", this, candidate.Monster);
+            candidate.Monster.TakeHit(_attack, out _);
         }
 
         // 소멸 애니메이션 재생 → 끝나면 풀 반환

@@ -7,13 +7,6 @@ public class PlayerStatus
     private readonly Combatant _combatant;
     public string JobName { get; private set; } = "Spearman";
     public event Action<string> OnJobChanged;
-    public event Action OnStatsChanged
-    {
-        add => _combatant.StatsChanged += value;
-        remove => _combatant.StatsChanged -= value;
-    }
-
-    public PlayerStatus() : this(new Combatant()) { }
 
     public PlayerStatus(Combatant combatant)
     {
@@ -25,28 +18,30 @@ public class PlayerStatus
         });
     }
 
-    public long HP => _combatant.Health.CurrentHP;
-    public long MaxHP => _combatant.Stats.Final.MaxHP;
-    public long Atk => _combatant.Stats.Final.Attack;
-    public float MovSpeed => _combatant.Stats.Final.MoveSpeed;
-    public int EquipAtk => _combatant.Stats.Input.EquipmentAttack;
-    public int EquipMaxHP => _combatant.Stats.Input.EquipmentHealth;
-
-    public void ApplyJob(JobData data)
+    internal static void SetJobInput(ref CombatStatInput input, JobData data)
     {
-        if (data == null) return;
-        var input = _combatant.Stats.Input;
         input.MaxHP = data.maxHP;
         input.Attack = data.atk;
         input.MoveSpeed = data.movSpeed;
         input.AttackInterval = data.basicAttack?.cooldown ?? 0f;
+    }
+
+    // ChangeJob이 이전 편성의 효과를 처리하고 예약을 정리한 뒤 호출한다.
+    internal void ApplyJob(JobData data)
+    {
+        var input = _combatant.Stats.Input;
+        SetJobInput(ref input, data);
         JobName = data.jobName;
         _combatant.SetInput(input);
-        OnJobChanged?.Invoke(JobName);
+        if (OnJobChanged != null)
+            PartyPassiveEffectController.AfterChange(() => OnJobChanged?.Invoke(JobName));
     }
 
     public void SetEquipmentBonus(int attack, int health)
     {
+        ref readonly var current = ref _combatant.Stats.Input;
+        if (current.EquipmentAttack == attack && current.EquipmentHealth == health) return;
+        if (!PartyPassiveEffectController.Prepare(_combatant)) return;
         var input = _combatant.Stats.Input;
         input.EquipmentAttack = attack;
         input.EquipmentHealth = health;
@@ -55,27 +50,15 @@ public class PlayerStatus
 
     public void SetProgression(int attack, int health, int account, int reincarnation)
     {
+        ref readonly var current = ref _combatant.Stats.Input;
+        if (current.AttackLevel == attack && current.HealthLevel == health &&
+            current.AccountLevel == account && current.ReincarnationLevel == reincarnation) return;
+        if (!PartyPassiveEffectController.Prepare(_combatant)) return;
         var input = _combatant.Stats.Input;
         input.AttackLevel = attack;
         input.HealthLevel = health;
         input.AccountLevel = account;
         input.ReincarnationLevel = reincarnation;
-        _combatant.SetInput(input);
-    }
-
-    public void SetAura(decimal attack, decimal health)
-    {
-        var input = _combatant.Stats.Input;
-        input.AttackAura = attack;
-        input.HealthAura = health;
-        _combatant.SetInput(input);
-    }
-
-    public void AddPassiveSelfBonus(int attack, int health)
-    {
-        var input = _combatant.Stats.Input;
-        input.PassiveAttack = checked(input.PassiveAttack + attack);
-        input.PassiveHealth = checked(input.PassiveHealth + health);
         _combatant.SetInput(input);
     }
 
@@ -93,7 +76,8 @@ public class PlayerStatus
     private StatBreakdown Breakdown(bool attack)
     {
         var input = _combatant.Stats.Input;
-        decimal aura = attack ? input.AttackAura : input.HealthAura;
+        var stat = attack ? CombatStat.Attack : CombatStat.MaxHP;
+        decimal aura = _combatant.Stats.PermanentRate(stat);
         decimal account = .002m * (input.AccountLevel - 1);
         decimal reincarnation = .01m * input.ReincarnationLevel;
         decimal growth = BalanceMath.GoldMultiplier(attack ? input.AttackLevel : input.HealthLevel);
@@ -101,10 +85,10 @@ public class PlayerStatus
         {
             Base = checked((int)(attack ? input.Attack : input.MaxHP)),
             Equip = attack ? input.EquipmentAttack : input.EquipmentHealth,
-            Passive = attack ? input.PassiveAttack : input.PassiveHealth,
+            Passive = checked((int)_combatant.Stats.PermanentFlat(stat)),
             AuraRate = aura, AccountRate = account, ReincarnationRate = reincarnation,
             GrowthMultiplier = growth, BuffMult = (float)(1m + aura + account + reincarnation),
-            EnhanceRate = (float)(growth - 1m), Final = attack ? Atk : MaxHP
+            EnhanceRate = (float)(growth - 1m), Final = attack ? _combatant.Stats.Final.Attack : _combatant.Stats.Final.MaxHP
         };
     }
 

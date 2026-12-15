@@ -109,25 +109,25 @@ namespace KingdomIdle.Combat
             var checks = new List<string>(); var failed = new List<string>();
             void Check(bool ok, string name) { checks.Add(name); if (!ok) failed.Add(name); }
             var monster = CombatMotion.Monsters.Where(m => m != null && m.MonAction != Scripts.Core.eMonsterAction.Dead)
-                .OrderByDescending(m => m.MaxHp).First();
+                .OrderByDescending(m => m.Combatant.Stats.Final.MaxHP).First();
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, 1.2f, .25f);
             MonsterCCState.Apply(monster, CrowdControlKind.Stun, .35f, 0);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .7f, .1f);
             var cc = monster.GetComponent<MonsterCCState>();
-            Check(cc.DiagnosticKind == "Stun" && Mathf.Approximately((float)monster.SpeedMultiplier, .75f), "Stun and strongest slow coexist");
+            Check(cc.DiagnosticKind == "Stun" && Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
             Check(monster.MonAction == Scripts.Core.eMonsterAction.Idle, "Stun cancels the visible attack pose");
             yield return new WaitForSeconds(.45f);
-            Check(cc.DiagnosticKind == "Slow" && Mathf.Approximately((float)monster.SpeedMultiplier, .75f), "Original poison survives stun expiry");
+            Check(cc.DiagnosticKind == "Slow" && Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
             yield return new WaitForSeconds(.85f);
-            Check(!cc.enabled && monster.SpeedMultiplier == 1, "Control expires without a permanent movement penalty");
+            Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed, "Control expires without a permanent movement penalty");
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .25f, .4f);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .8f, .2f);
-            Check(Mathf.Approximately((float)monster.SpeedMultiplier, .6f), "Weaker slow cannot overwrite stronger slow");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
             yield return new WaitForSeconds(.35f);
-            Check(Mathf.Approximately((float)monster.SpeedMultiplier, .8f), "Longer weaker slow resumes after stronger expiry");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
-            Check(monster.SpeedMultiplier == 1 && !cc.enabled, "Pool release clears every control clock");
+            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed && !cc.enabled, "Pool release clears every control clock");
             var prefab = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).prefab;
             var first = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f); int generation = first.SpawnGen;
             first.Release(); var second = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f);
@@ -158,9 +158,9 @@ namespace KingdomIdle.Combat
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             Check(!monster.HasTaunt,"Pool disable clears taunt ownership");
             knight.GrantShield(100,5);
-            float hp=knight.HPRatio;
+            float hp=knight.Combatant.Health.Ratio;
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));
-            Check(knight.ShieldHP==60 && Mathf.Approximately(hp,knight.HPRatio),"Shield absorbs damage before health");
+            Check(knight.Combatant.Health.ShieldHP==60 && Mathf.Approximately(hp,knight.Combatant.Health.Ratio),"Shield absorbs damage before health");
             mage.transform.position=Vector3.zero;monster.transform.position=new Vector3(.6f,0,0);
             var pulse = new EnergyPulse(mage,null,1,12,10,0);
             pulse.Execute();
@@ -190,7 +190,7 @@ namespace KingdomIdle.Combat
                 if (unit.Health.CurrentHP != half)
                     throw new InvalidOperationException("Initial HP loss diverged for " + player.playerStatus.JobName);
                 player.TakeDamage(new ActiveSkill.DamageProxy(1, null));
-                if (unit.Health.CurrentHP != half - 1 || player.HPRatio != unit.Health.Ratio ||
+                if (unit.Health.CurrentHP != half - 1 || player.Combatant.Stats.Final.MaxHP != maximum ||
                     Mathf.Abs(unit.Health.Ratio - (float)unit.Health.CurrentHP / maximum) > .0001f)
                     throw new InvalidOperationException("Live HP and displayed HP diverged for " + player.playerStatus.JobName);
                 player.Heal(long.MaxValue);

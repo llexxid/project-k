@@ -118,7 +118,7 @@ namespace KingdomIdle.EditorTools
                         report.Check(Mathf.Abs(duration - Mathf.Min(clipLength, Mathf.Clamp(spec.interval * .6f, .55f, 1.05f))) < .001f &&
                             Mathf.Abs(impact - duration * normalized) < .001f, name + " runtime lock and impact share duration");
                         report.Check(Mathf.Abs(monster.Animator.speed * duration - clipLength) < .001f &&
-                            Mathf.Abs(monster.AttackInterval - spec.interval) < .001f && monster.damage == 1,
+                            Mathf.Abs(monster.Combatant.Stats.Final.AttackInterval - spec.interval) < .001f && monster.Combatant.Stats.Final.Attack == 1,
                             name + " playback speed, catalog interval and damage preserved");
 
                         var sourceProjectile = Get<GameObject>(monster, "_projectilePrefab");
@@ -128,20 +128,20 @@ namespace KingdomIdle.EditorTools
                             shotTemplate.name = sourceProjectile.name; shotTemplate.SetActive(false);
                             Set(monster, "_projectilePrefab", shotTemplate);
                         }
-                        long before = target.ShieldHP;
+                        long before = target.Combatant.Health.ShieldHP;
                         monster.Animator.Update(0);
                         monster.Animator.Update(impact + .002f);
                         report.Check(!Get<bool>(monster, "_pendingImpact"), name + " authored AnimationEvent resolves pending impact");
                         if (shotTemplate == null)
                         {
-                            report.Check(target.ShieldHP == before - 1, name + " melee or tongue event deals exactly one damage");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " melee or tongue event deals exactly one damage");
                             Set(monster, "_impactAt", Time.time - .041f); Tick(monster);
                             monster.ResolveAttackImpact();
-                            report.Check(target.ShieldHP == before - 1, name + " late fallback and duplicate event cannot double-hit");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " late fallback and duplicate event cannot double-hit");
                         }
                         else
                         {
-                            report.Check(target.ShieldHP == before, name + " throw event launches without instant damage");
+                            report.Check(target.Combatant.Health.ShieldHP == before, name + " throw event launches without instant damage");
                             var shot = OwnedShots(shotTemplate).Single();
                             float flight = Get<float>(shot, "_duration");
                             float minimum = name == "GOBLIN_BOMBER" ? .45f : .12f;
@@ -150,11 +150,11 @@ namespace KingdomIdle.EditorTools
                             report.Check(Mathf.Abs(flight - Mathf.Max(minimum, distance / Mathf.Max(1, speed))) < .001f,
                                 name + " existing speed and minimum flight time preserved");
                             Set(shot, "_elapsed", -Time.deltaTime); Tick(shot);
-                            report.Check(target.ShieldHP == before && Get<bool>(shot, "_flying"), name + " zero elapsed flight cannot hit");
+                            report.Check(target.Combatant.Health.ShieldHP == before && Get<bool>(shot, "_flying"), name + " zero elapsed flight cannot hit");
                             Set(shot, "_elapsed", flight); Tick(shot);
-                            report.Check(target.ShieldHP == before - 1 && !Get<bool>(shot, "_flying"), name + " landing deals one damage");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1 && !Get<bool>(shot, "_flying"), name + " landing deals one damage");
                             Tick(shot); monster.ResolveAttackImpact();
-                            report.Check(target.ShieldHP == before - 1, name + " completed flight and duplicate event cannot double-hit");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " completed flight and duplicate event cannot double-hit");
                         }
 
                         Set(monster, "_attackEnds", Time.time - .001f);
@@ -164,15 +164,15 @@ namespace KingdomIdle.EditorTools
                         report.Check(monster.TryBeginAttack(), name + " catalog interval permits the next attack");
                         if (shotTemplate == null)
                         {
-                            before = target.ShieldHP;
+                            before = target.Combatant.Health.ShieldHP;
                             Set(monster, "_impactAt", Time.time - .041f); Tick(monster);
-                            report.Check(target.ShieldHP == before - 1, name + " absent event uses the fallback exactly once");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " absent event uses the fallback exactly once");
                             monster.GetComponentInChildren<MonsterAttackCue>().CombatImpact(); Tick(monster);
-                            report.Check(target.ShieldHP == before - 1, name + " event after fallback cannot double-hit");
+                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " event after fallback cannot double-hit");
                         }
-                        before = target.ShieldHP;
+                        before = target.Combatant.Health.ShieldHP;
                         actor.SetActive(false); monster.ResolveAttackImpact();
-                        report.Check(target.ShieldHP == before && !Get<bool>(monster, "_pendingImpact"), name + " pool disable cancels pending damage");
+                        report.Check(target.Combatant.Health.ShieldHP == before && !Get<bool>(monster, "_pendingImpact"), name + " pool disable cancels pending damage");
                     }
                     catch (Exception e) { report.Check(false, name + ": " + e.GetBaseException().Message); }
                     finally

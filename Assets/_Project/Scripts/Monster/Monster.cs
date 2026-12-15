@@ -88,7 +88,6 @@ namespace Scripts.Monster
 		public GameObject gameobj => transform.gameObject;		
 		
 		[SerializeField] private MonsterStat _stat;
-		private double _speedMultiplier = 1d;
 		[NonSerialized] eMonsterType _type;
 		long _dropTableNumber;
 
@@ -121,6 +120,8 @@ namespace Scripts.Monster
 		//Todo : SkillComponent . 몬스터 스킬
 		void Awake()
 		{
+			StatusEffectRuleSO.Bind(Combatant);
+			Combatant.Effects.Changed += OnEffectsChanged;
 			Combatant.HealthChanged += HandleHealthChanged;
 			Combatant.Damaged += HandleDamage;
 			_detectRadius = 8f;
@@ -140,7 +141,7 @@ namespace Scripts.Monster
 
 		void Update()
 		{
-			if (Combatant.Health.IsDead) return;
+			if (!AdvanceCombat()) return;
 			ApplyKnockbackMovement();
             TickCombat();
 
@@ -151,7 +152,15 @@ namespace Scripts.Monster
 			_stateManchine.currentState?.OnUpdate();
 		}
 
-		public float GetHpRatio() => Combatant.Health.Ratio;
+		internal bool AdvanceCombat()
+		{
+			if (!isActiveAndEnabled || Combatant.Health.IsDead) return false;
+			int life = AllocGen;
+			Combatant.Tick(CombatMotion.NowUs);
+			if (!isActiveAndEnabled || life != AllocGen || Combatant.Health.IsDead) return false;
+			ValidateTaunt();
+			return isActiveAndEnabled && life == AllocGen && !Combatant.Health.IsDead;
+		}
 
 		/// <summary>
 		/// 상대좌표 - 내 좌표한 값을 매개변수로 받습니다.
@@ -196,20 +205,6 @@ namespace Scripts.Monster
 			}, stat._extraHp);
 		}
 
-		public double GetSpeed()
-		{
-			return Combatant.Stats.Final.MoveSpeed * _speedMultiplier;
-		}
-
-		/// <summary>이동속도 배율. 마탑의 둔화(Slow) 등 외부 효과가 일시적으로 낮춘다.</summary>
-		public double SpeedMultiplier
-		{
-			get { return _speedMultiplier; }
-			set { _speedMultiplier = value <= 0d ? 0d : value; }
-		}
-
-		/// <summary>최대 체력. 단일 대상 스킬의 보스 우선 타게팅 판정 등에 사용.</summary>
-		public long MaxHp => Combatant.Stats.Final.MaxHP;
 		public void ResetTarget(IDamageable target)
 		{
             if (Target != target) return;
@@ -240,7 +235,6 @@ namespace Scripts.Monster
 			//생성자
 			OnDeath = null;
 			Ratio = 1.0;
-			_speedMultiplier = 1d; // 외부 둔화 효과 잔류 방지
 			_monAction = eMonsterAction.Walk; // stale Dead 상태 방지: 재사용 시 Action 초기화
 			_allocGen++; // stale 비동기 태스크 차단용 세대 갱신
 			_stateManchine.BeginMachine(new MonsterMoveState(this));
@@ -264,13 +258,14 @@ namespace Scripts.Monster
 		internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
 		{
 			result = default;
-			if (!isActiveAndEnabled || Combatant.Health.IsDead) return false;
+			var set = CombatSet.Capture();
+			if (!AdvanceCombat() || !set.IsCurrent) return false;
 			return Combatant.ApplyHit(attack, out result);
 		}
 
 		public bool TakeDamage(IAttackable attacker)
 		{
-			if (!isActiveAndEnabled || attacker == null || Combatant.Health.IsDead) return false;
+			if (attacker == null || !AdvanceCombat()) return false;
 			return Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
 		}
 
@@ -286,7 +281,7 @@ namespace Scripts.Monster
 			_monAction = eMonsterAction.Dead;
 			_knockbackVelocity = Vector2.zero;
 			CancelAttack();
-			_tauntOwner = null;
+			DetachTaunt();
 			SetTarget(null);
 			foreach (var col in GetComponentsInChildren<Collider2D>()) col.enabled = false;
 			foreach (var body in GetComponentsInChildren<Rigidbody2D>())
@@ -310,8 +305,13 @@ namespace Scripts.Monster
 		public void InterruptBehaviourTree()
 		{
 			_monAI.InterruptBT();
-            CancelAttack();
-            SetIdle();
+			StopAction();
+		}
+
+		internal void StopAction()
+		{
+			CancelAttack();
+			SetIdle();
 		}
 		public void RestartBehaviourTree()
 		{
