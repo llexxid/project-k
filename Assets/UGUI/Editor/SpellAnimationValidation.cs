@@ -225,8 +225,13 @@ namespace KingdomIdle.UGUI.Editor
             if(monster==null || monster.MonAction==eMonsterAction.Dead)return;
             monster.InterruptBehaviourTree();
             monster.transform.position+=point-monster.FootPosition;
-            var field=typeof(Monster).GetField("_stat",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
-            var stat=(Monster.MonsterStat)field.GetValue(monster);stat._hp=stat._maxHp=100000000;field.SetValue(monster,stat);
+            var input = monster.Combatant.Stats.Input;
+            if (input.MaxHP != 100000000)
+            {
+                input.MaxHP = 100000000;
+                monster.Combatant.SetInput(input);
+            }
+            monster.Combatant.Heal(input.MaxHP);
         }
         static void Capture(string name)
         {

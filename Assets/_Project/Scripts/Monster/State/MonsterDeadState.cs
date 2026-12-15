@@ -11,11 +11,7 @@ namespace Scripts.Monster.State
 {
 	public class MonsterDeadState : EntityState<Monster>
 	{
-		// ── [WaveManager] stale 태스크 방지 ──
-		// OnEnter 시점의 AllocGen을 캡처. 비동기 대기 후 풀 재할당으로 AllocGen이
-		// 변했다면 (= 같은 인스턴스가 다른 wave 몬스터로 재사용됨) OnDead를 발사하지 않는다.
 		private int _allocGenAtEnter;
-		// ── [WaveManager 끝] ──
 
 		public MonsterDeadState(Monster owner)
 			: base(owner)
@@ -37,11 +33,8 @@ namespace Scripts.Monster.State
 		private async UniTaskVoid AfterAnimationEnd(float time)
 		{
 			await UniTask.Delay(TimeSpan.FromSeconds(time));
-			// 이미 풀에 반환된 경우 (이중 해제 방지)
-			if (_owner == null || !_owner.IsActive) return;
-			// 재할당된 몬스터(=다른 wave에서 재사용 중)에는 OnDead를 발사하지 않음
-			if (_owner.AllocGen != _allocGenAtEnter) return;
-			_owner.OnDead();
+			// 사망 통지는 피격 시 끝났다. 아직 같은 생명일 때만 회수한다.
+			if (_owner == null || !_owner.IsActive || _owner.AllocGen != _allocGenAtEnter) return;
 			MonsterSpawner.Instance.ReleaseMonster(_owner.Type, _owner);
 		}
 		public override void OnUpdate()

@@ -389,8 +389,8 @@ namespace KingdomIdle.UGUI.Editor
         }
         static long CurrentHp(Monster monster)
         {
-            var stat = (Monster.MonsterStat)typeof(Monster).GetField("_stat", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(monster);
-            return stat._hp + stat._extraHp;
+            var health = monster.Combatant.Health;
+            return checked(health.CurrentHP + health.ExtraHP);
         }
         static float FlashAmount(SpriteRenderer renderer)
         {

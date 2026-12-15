@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using KingdomIdle.Balance;
 using Newtonsoft.Json;
 using UnityEngine;
@@ -172,19 +173,24 @@ namespace KingdomIdle.Combat
 
         public static object RunHealth()
         {
+            if (CombatMotion.Players.Count == 0)
+                throw new InvalidOperationException("RunHealth requires at least one active player.");
             var rows = new List<object>();
             foreach (var player in CombatMotion.Players.ToArray())
             {
                 player.Revive();
-                long maximum = player.playerStatus.MaxHP;
-                // Reproduce a stat/job clamp without touching the legacy PlayerData HP.
-                player.playerStatus.HP = maximum / 2;
+                var unit = player.Combatant;
+                long maximum = unit.Stats.Final.MaxHP;
+                long half = maximum / 2;
+                player.TakeDamage(new ActiveSkill.DamageProxy((ulong)(maximum - half), null));
+                if (unit.Health.CurrentHP != half)
+                    throw new InvalidOperationException("Initial HP loss diverged for " + player.playerStatus.JobName);
                 player.TakeDamage(new ActiveSkill.DamageProxy(1, null));
-                if (player.playerStatus.HP != maximum / 2 - 1 ||
-                    Mathf.Abs(player.HPRatio - (float)player.playerStatus.HP / maximum) > .0001f)
+                if (unit.Health.CurrentHP != half - 1 || player.HPRatio != unit.Health.Ratio ||
+                    Mathf.Abs(unit.Health.Ratio - (float)unit.Health.CurrentHP / maximum) > .0001f)
                     throw new InvalidOperationException("Live HP and displayed HP diverged for " + player.playerStatus.JobName);
                 player.Heal(long.MaxValue);
-                if (player.playerStatus.HP != maximum) throw new InvalidOperationException("Healing exceeded maximum HP");
+                if (unit.Health.CurrentHP != maximum) throw new InvalidOperationException("Healing exceeded maximum HP");
                 rows.Add(new { job = player.playerStatus.JobName, maximum, passed = true });
                 player.Revive();
             }
@@ -208,28 +214,85 @@ namespace KingdomIdle.Combat
             string account="combat-acceptance-"+Guid.NewGuid().ToString("N");
             LocalProgression.OpenTestAccount(account);
             var daily = QuestCatalog.Instance.Get(20003);
+            Check(daily != null && daily.Category == eQuestCategory.Daily &&
+                daily.ObjectiveType == eQuestObjectiveType.BattleTime && daily.TargetId == 0,
+                "Daily battle-time fixture uses the live catalog");
+            long now = LocalProgression.UtcNow;
             Check(LocalProgression.Execute("seed",s=>{
                 s.Wallet[eCurrency.Gold]=100;s.Equipment.Add(new EquipmentSave{Id="copy-test"});
                 s.MainClears.Add(0x20001000B);
                 s.MageSkills[0]=new MageSave();s.UnlockedJobs[0]=new HashSet<string>{"Spearman"};
                 s.CompletedQuests.Add(QuestCatalog.Instance.Definitions.First().QuestId);
-                QuestEconomy.Count(s,eQuestObjectiveType.BattleTime,0,daily.RequiredCount);return true;
+                // 서버 집계로 이관된 이전 로컬 저장 형태를 격리 계정에서만 재현한다.
+                QuestEconomy.Before(s, now);
+                QuestEconomy.Count(s, daily.ObjectiveType, daily.TargetId, daily.RequiredCount);
+                QuestEconomy.After(s, now);
+                return true;
             }),"Durable isolated fixture");
-            var state=LocalProgression.State;var copy=state.DeepClone();
+            var saved = LocalProgression.State;
+            var state = saved.DeepClone();
+            Check(saved.MainBattle == null && saved.PendingMainCompletion == null &&
+                state.MainBattle == null && state.PendingMainCompletion == null,
+                "Absent main battle and completion stay null");
+            Check(JsonConvert.SerializeObject(saved) == JsonConvert.SerializeObject(state),
+                "Empty battle snapshot preserves every serialized field");
+
+            // 저장된 계정과 분리한 대조군에서 선택 필드까지 모두 채워 참조 공유를 검사한다.
+            string run = Guid.NewGuid().ToString("N");
+            state.MainBattle = new MainBattleSave { RunId = run, Stage = state.MainStage, AcceptedKills = { [1] = 1 } };
+            state.PendingMainCompletion = new MainWaveCompletionSave
+            {
+                RunId = run, RequestId = Guid.NewGuid().ToString("N"), Stage = state.MainStage, TotalKills = { [1] = 2 }
+            };
+            var copy = state.DeepClone();
             string pendingKey=QuestEconomy.Key(daily,state);
             Check(JsonConvert.SerializeObject(state)==JsonConvert.SerializeObject(copy),"Deep clone preserves every serialized field");
             Check(typeof(ProgressionState).GetFields().Where(f=>!f.FieldType.IsValueType && f.FieldType!=typeof(string)).All(f=>!ReferenceEquals(f.GetValue(state),f.GetValue(copy))),"All mutable top-level collections copied");
+            copy.MainBattle.AcceptedKills.Clear();
+            copy.PendingMainCompletion.TotalKills.Clear();
+            Check(state.MainBattle.AcceptedKills[1] == 1 && state.PendingMainCompletion.TotalKills[1] == 2,
+                "Battle and completion kill maps are independent copies");
+            Check(QuestProgressEvaluator.Read(state, "D" + state.QuestDay, daily.ObjectiveType, daily.TargetId) == daily.RequiredCount &&
+                state.PendingQuests.TryGetValue(pendingKey, out var pending) && pending.Rewards.Count > 0,
+                "Daily battle-time counter produced a pending reward");
             long rewardAmount=state.PendingQuests[pendingKey].Rewards[0].Amount;
             copy.Equipment[0].Level=10;copy.MageSkills[0].Enhance=10;copy.UnlockedJobs[0].Add("Knight");copy.PendingQuests[pendingKey].Gold=5;
             copy.CompletedQuests.Clear();copy.PendingQuests[pendingKey].Rewards[0].Amount++;copy.PendingQuests[pendingKey].Rewards.Clear();
             Check(state.Equipment[0].Level==0 && state.MageSkills[0].Enhance==0 && !state.UnlockedJobs[0].Contains("Knight") && state.PendingQuests[pendingKey].Gold==0,"Nested draft mutations cannot leak");
             Check(state.CompletedQuests.Count>0 && state.PendingQuests[pendingKey].Rewards[0].Amount==rewardAmount,
                 "Completed quests, pending reward lists and reward items are independent copies");
-            LocalProgression.RecordSkillCast(0);LocalProgression.RecordSkillCast(1);LocalProgression.RecordSkillCast(1);
-            LocalProgression.TickSkillCounters(); // Write an immutable snapshot on a worker.
-            LocalProgression.RecordSkillCast(2); // A newer event arrives during that write.
+            // 실제 시전은 승인만 한다. 이전 버전의 미저장 집계만 격리 계정에 주입해 저장 순서를 검사한다.
+            const BindingFlags fields = BindingFlags.Static | BindingFlags.NonPublic;
+            var dirty = typeof(LocalProgression).GetField("_countersDirty", fields);
+            var sequence = typeof(LocalProgression).GetField("_counterSequence", fields);
+            var deadline = typeof(LocalProgression).GetField("_nextCounterSave", fields);
+            var worker = typeof(LocalProgression).GetField("_counterSave", fields);
+            string total = QuestProgressEvaluator.CounterKey("L", eQuestObjectiveType.SkillCast, 0);
+            void LegacyCast(int id)
+            {
+                if (!LocalProgression.IsTestAccount) throw new InvalidOperationException("Requires an isolated QA account");
+                var current = LocalProgression.State;
+                long previous = (long)sequence.GetValue(null);
+                bool wasDirty = (bool)dirty.GetValue(null);
+                string counters = JsonConvert.SerializeObject(current.Counters);
+                Check(LocalProgression.RecordSkillCast(id) && counters == JsonConvert.SerializeObject(current.Counters) &&
+                    (long)sequence.GetValue(null) == previous && (bool)dirty.GetValue(null) == wasDirty,
+                    $"Cast {id} is accepted without local aggregation");
+                QuestEconomy.Count(current, eQuestObjectiveType.SkillCast, id, 1);
+                sequence.SetValue(null, checked(previous + 1));
+                dirty.SetValue(null, true);
+            }
+            void StartSave()
+            {
+                deadline.SetValue(null, 0f);
+                LocalProgression.TickSkillCounters();
+                Check(worker.GetValue(null) != null, "A real asynchronous counter save started");
+            }
+
+            LegacyCast(0); LegacyCast(1); LegacyCast(1);
+            StartSave();
+            LegacyCast(2);
             Check(LocalProgression.Execute("credit-during-autosave",s=>{LocalProgression.Credit(s,eCurrency.Gold,7);return true;}),"Economic transaction orders behind pending autosave");
-            string total="L|"+(int)eQuestObjectiveType.SkillCast+"|0";
             Check(LocalProgression.State.Counters[total]==4 && LocalProgression.Balance(eCurrency.Gold)==107,"In-flight save neither loses events nor overwrites currency");
             LocalProgression.FlushSkillCounters();LocalProgression.OpenTestAccount(account);
             Check(LocalProgression.State.Counters[total]==4 && LocalProgression.Balance(eCurrency.Gold)==107,"Counters and economic transaction survive reopen");
@@ -239,18 +302,19 @@ namespace KingdomIdle.Combat
             LocalProgression.Changed+=onChanged;
             try
             {
-                LocalProgression.RecordSkillCast(0);
+                LegacyCast(0);
                 Check(notifications==0,"Skill collection does not publish before saving");
-                // 저장 간격을 기다리는 대신 실제 worker 저장을 시작해 거절 거래와의 순서를 재현한다.
-                typeof(LocalProgression).GetField("_nextCounterSave",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).SetValue(null,0f);
-                LocalProgression.TickSkillCounters();
+                StartSave();
                 Check(!LocalProgression.Execute("rejected-after-autosave",_=>false) && notifications==1,
                     "Successful autosave still notifies when the following transaction is rejected");
-                LocalProgression.RecordSkillCast(0);
+                LegacyCast(0);
                 Check(LocalProgression.FlushSkillCounters() && notifications==2,
                     "Explicit counter flush publishes its saved revision exactly once");
             }
             finally { LocalProgression.Changed-=onChanged; }
+            LocalProgression.OpenTestAccount(account);
+            Check(LocalProgression.State.Counters[total] == 6 && LocalProgression.Balance(eCurrency.Gold) == 107,
+                "Rejected transaction and explicit flush preserve the six legacy casts and gold");
             return new {passed=checks.Count,checks};
         }
     }

@@ -98,24 +98,7 @@ namespace Reincarnation
         {
             var loot = KingdomIdle.Rewards.LootNotifications.Capture(false, false);
             long stage = (long)r.StageState.CurrentStage;
-            bool saved = LocalProgression.Execute("server-reincarnation", s =>
-            {
-                if (!MainWaveProgression.ApplyServerState(s, r.MainBattle)) return false;
-                UserManager.ApplyReincarnation(s, r.Reincarnation);
-                UserManager.ApplyCurrency(s, r.Currency);
-                s.AttackLevel = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, r.EnchantATKCount));
-                s.HealthLevel = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, r.EnchantHPCount));
-                if (StageParser.GetStageType((eStage)stage) == eStageType.Main)
-                {
-                    s.MainStage = stage;
-                    s.CycleFrontierStage = Math.Max(stage, (long)r.StageState.HighestStage);
-                    s.CycleBossStage = UserManager.CycleBossClears(s.CycleFrontierStage);
-                }
-                s.HighestMainClear = Math.Max(0, (long)r.StageState.MainClear);
-                s.GoldRemainder = 0;
-                s.ReincarnatedBattle = null;
-                return true;
-            });
+            bool saved = LocalProgression.Execute("server-reincarnation", s => ApplyConfirmed(s, r));
             var state = LocalProgression.State;
             Debug.Log($"[Reincarnation] gained={r.GainedLevel} | server Level={r.Reincarnation?.Level} Count={r.Reincarnation?.Count} Today={r.Reincarnation?.TodayCount} Stage=0x{stage:X} ATK={r.EnchantATKCount} HP={r.EnchantHPCount} Gold={r.Currency?.Gold}" +
                 $" | state Level={state.ReincarnationLevel} Count={state.ReincarnationCount} Today={state.ReincarnationsToday} Stage=0x{state.MainStage:X} ATK={state.AttackLevel} HP={state.HealthLevel} Gold={LocalProgression.Balance(eCurrency.Gold)} | saved={saved}");
@@ -131,6 +114,26 @@ namespace Reincarnation
             FinishRequest();
             MoveToServerStage();
             OnReincarnationCompleted?.Invoke(true, $"환생 완료! 환생 레벨 +{r.GainedLevel}");
+        }
+
+        internal static bool ApplyConfirmed(ProgressionState s, OnReincarnationResponseDTO r)
+        {
+            long stage = (long)r.StageState.CurrentStage;
+            if (!MainWaveProgression.ApplyServerState(s, r.MainBattle)) return false;
+            UserManager.ApplyReincarnation(s, r.Reincarnation);
+            UserManager.ApplyCurrency(s, r.Currency);
+            s.AttackLevel = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, r.EnchantATKCount));
+            s.HealthLevel = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, r.EnchantHPCount));
+            if (StageParser.GetStageType((eStage)stage) == eStageType.Main)
+            {
+                s.MainStage = stage;
+                s.CycleFrontierStage = Math.Max(stage, (long)r.StageState.HighestStage);
+                s.CycleBossStage = UserManager.CycleBossClears(s.CycleFrontierStage);
+            }
+            s.HighestMainClear = Math.Max(0, (long)r.StageState.MainClear);
+            s.GoldRemainder = 0;
+            s.ReincarnatedBattle = null;
+            return true;
         }
 
         private void RejectServerResult(PlayFabError error)

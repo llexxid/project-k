@@ -6,10 +6,82 @@ using System.Linq;
 using Newtonsoft.Json;
 using KingdomIdle.OfflineRewards;
 using KingdomIdle.UGUI;
+using Protocol.Message.Dto;
+using Reincarnation;
+using WireStage = Protocol.Message.Data.eStage;
 namespace KingdomIdle.Balance
 {
     public static class BalanceAcceptance
     {
+        private static void CheckReincarnation(string account, Action<bool, string> check)
+        {
+            const long previousStage = 0x200040001, lastClear = 0x20003000B;
+            long now = LocalProgression.UtcNow;
+            check(LocalProgression.Execute("test-reinc-setup", s =>
+            {
+                s.MainStage = s.CycleFrontierStage = previousStage;
+                s.MainBattle = new MainBattleSave { Stage = previousStage, RunId = Guid.NewGuid().ToString("N") };
+                s.CycleBossStage = Scripts.Core.UserManager.CycleBossClears(previousStage);
+                s.CycleStartedUtc = now - 601;
+                s.PendingReincarnation = true;
+                s.HighestMainClear = lastClear;
+                s.MainClears.Add(lastClear);
+                s.AttackLevel = 7;
+                s.HealthLevel = 9;
+                s.GoldRemainder = 999999;
+                s.Wallet[eCurrency.Ruby] = 37;
+                s.RubyGoldLevel = 2;
+                return true;
+            }), "Reincarnation setup with three bosses and upgraded gold stats");
+            var before = LocalProgression.State;
+            var preview = new ReincarnationPolicy().Evaluate(
+                new ReincarnationState(before.ReincarnationLevel, before.ReincarnationCount), true, before.CycleBossStage);
+            check(before.CycleBossStage == 3 && before.CycleStartedUtc == now - 601 &&
+                LocalProgression.Balance(eCurrency.Gold) == 100 && preview.CanReincarnate &&
+                preview.LevelGain == 15 && preview.NextState.Level == 15, "Three boss clears grant 15 reincarnation levels");
+
+            var response = new OnReincarnationResponseDTO
+            {
+                ProtocolVersion = IdleKingdomFunction.Common.ApiVersions.ProtocolVersion, ServerVersion = 1,
+                GainedLevel = (int)preview.LevelGain,
+                Reincarnation = new ReincarnationStateDTO
+                {
+                    Level = (int)preview.NextState.Level, Count = preview.NextState.Count, TodayCount = 1,
+                    Day = LocalProgression.KstDay, LastUtc = now, LastHighestStage = previousStage
+                },
+                StageState = new UserStageQuery
+                {
+                    CurrentStage = WireStage.Stage1_1, HighestStage = WireStage.Stage1_1, MainClear = (WireStage)lastClear
+                },
+                MainBattle = new MainBattleStateDTO { Stage = WireStage.Stage1_1, RunId = "invalid", AcceptedKills = new() },
+                EnchantATKCount = 0, EnchantHPCount = 0,
+                Currency = new CurrencyQueryDTO(0, 50, 0, 0, ruby: 37)
+            };
+            var draft = before.DeepClone();
+            string snapshot = JsonConvert.SerializeObject(draft);
+            check(!ReincarnationService.ApplyConfirmed(draft, response) && JsonConvert.SerializeObject(draft) == snapshot,
+                "Invalid battle cannot partially apply reincarnation");
+            response.MainBattle.RunId = Guid.NewGuid().ToString("N");
+            check(!LocalProgression.TestFailedWrite(s => ReincarnationService.ApplyConfirmed(s, response)) &&
+                ReferenceEquals(LocalProgression.State, before) && before.Wallet[eCurrency.Gold] == 100 &&
+                before.AttackLevel == 7 && before.HealthLevel == 9 && before.PendingReincarnation,
+                "Failed reincarnation write preserves the original balance and levels");
+            check(LocalProgression.Execute("test-reinc", s => ReincarnationService.ApplyConfirmed(s, response)) &&
+                LocalProgression.State.Revision == before.Revision + 1, "Reincarnation atomic commit");
+
+            bool Confirmed(ProgressionState s) =>
+                s.ReincarnationLevel == 15 && s.ReincarnationCount == 1 && s.CycleBossStage == 0 &&
+                s.MainStage == 0x200010001 && s.CycleFrontierStage == s.MainStage &&
+                s.MainBattle?.RunId == response.MainBattle.RunId && s.MainBattle.Stage == s.MainStage &&
+                s.HighestMainClear == lastClear && s.MainClears.Contains(0x200010001) && s.MainClears.SetEquals(before.MainClears) &&
+                s.CycleStartedUtc == now && s.LastReincarnationUtc == now && !s.PendingReincarnation &&
+                s.AttackLevel == 0 && s.HealthLevel == 0 && s.Wallet[eCurrency.Gold] == 0 && s.GoldRemainder == 0 &&
+                s.Wallet[eCurrency.AncientCoin] == 50 && s.Wallet[eCurrency.Ruby] == 37 && s.RubyGoldLevel == 2;
+            check(Confirmed(LocalProgression.State), "Reincarnation keeps permanent first-clear ledger");
+            LocalProgression.OpenTestAccount(account);
+            check(Confirmed(LocalProgression.State), "Reincarnation reset and permanent growth survive reopening");
+        }
+
         public static Dictionary<string,object> Run()
         {
             var checks=new List<string>();
@@ -102,8 +174,7 @@ namespace KingdomIdle.Balance
             LocalProgression.OpenTestAccount(account);Check(LocalProgression.Balance(eCurrency.Gold)==100 && LocalProgression.State.Claims.Contains("test-credit-id"),"Snapshot survives reopening with receipt");
             Check(LocalProgression.Execute("test-firstclear",s=>{s.MainClears.Add(0x200010001);return true;}),"Quest eligible setup");
             Check(QuestEconomy.Claim(10001) && LocalProgression.Balance(eCurrency.AncientCoin)==50 && !QuestEconomy.Claim(10001),"Guide payout exactly once");
-            Check(LocalProgression.Execute("test-reinc",s=>{s.CycleBossStage=3;s.CycleStartedUtc=LocalProgression.UtcNow-601;s.PendingReincarnation=true;Reincarnation.ReincarnationService.CommitAtBoundary(s,"test-battle");return true;}),"Reincarnation atomic commit");
-            Check(LocalProgression.State.ReincarnationLevel==15 && LocalProgression.State.CycleBossStage==0 && LocalProgression.State.MainStage==0x200010001 && LocalProgression.State.MainClears.Contains(0x200010001),"Reincarnation keeps permanent first-clear ledger");
+            CheckReincarnation(account, Check);
             Check(RubyServerAcceptance.Run().Count > 0,"Server ruby state, retry identity and durable result acceptance");
             Check(QuestEconomy.DynamicGold(new ProgressionState{OfflineStage=0x200010001,OfflineKpm=3.25m,RubyGoldLevel=1})==66.3m,"Dynamic quest gold retains fractional income");
             LocalProgression.Execute("qa-ruby-setup",s=>{s.MainClears.Add(0x200020005);s.AccountLevel=200;s.Experience=0;s.Wallet[eCurrency.Ruby]=100;return true;});

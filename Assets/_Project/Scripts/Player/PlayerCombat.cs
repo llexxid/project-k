@@ -6,8 +6,7 @@ public partial class Player
 {
     public int LifeGeneration { get; private set; }
     public int BasicAttackSerial { get; private set; }
-    public long ShieldHP => Time.time < _shieldExpires ? _shieldHP : 0;
-    private long _shieldHP;
+    public long ShieldHP => Time.time < _shieldExpires ? Combatant.Health.ShieldHP : 0;
     private float _shieldExpires, _pendingImpactAt;
     private float _vfxFootY = -.5f, _vfxHeadY = .5f;
     private SpriteRenderer _bodyRenderer;
@@ -20,7 +19,7 @@ public partial class Player
 
     private void LateUpdate()
     {
-        if (!_isDead && !IsInAttackAnimation && !playerOrder.IsAbort)
+        if (!IsDead && !IsInAttackAnimation && !playerOrder.IsAbort)
         {
             Vector2 feet = VfxFootPosition;
             Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(transform, CombatMotion.PlayerRadius, 1.2f)) - feet;
@@ -34,9 +33,16 @@ public partial class Player
 
     public void GrantShield(long amount, float duration)
     {
-        _shieldHP = System.Math.Max(ShieldHP, amount);
+        ExpireShield();
+        Combatant.GrantShield(amount);
         _shieldExpires = Time.time + duration;
         CombatStatusVisuals.Ensure(this);
+    }
+
+    private void ExpireShield()
+    {
+        if (Combatant.Health.ShieldHP > 0 && Time.time >= _shieldExpires)
+            Combatant.ClearShield();
     }
 
     public float BasicImpactNormalized(string eventName)
@@ -54,7 +60,8 @@ public partial class Player
     {
         _hasPendingSkillDamage = false; _pendingSkillTargets.Clear(); _pendingGenerations.Clear();
         _hasPendingVFX = false; _pendingVFXPositions.Clear(); _pendingVFXTargets.Clear();
-        _attackAnimEndTime = 0; _pendingAnimRecovery = false; _shieldHP = 0;
+        _attackAnimEndTime = 0; _pendingAnimRecovery = false;
+        Combatant.ClearShield();
         ResetTarget(_currentTarget);
         LifeGeneration++;
     }

@@ -9,7 +9,6 @@ using KingdomIdle.Combat;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Scripts.Monster;
-using System.Reflection;
 using Scripts.Core;
 using Scripts.Core.Manager;
 using Scripts.Core.SO;
@@ -184,8 +183,8 @@ namespace KingdomIdle.UGUI
         static long flashHpBefore;
         static long CurrentHp(Monster target)
         {
-            var stat = (Monster.MonsterStat)typeof(Monster).GetField("_stat", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
-            return stat._hp + stat._extraHp;
+            var health = target.Combatant.Health;
+            return checked(health.CurrentHP + health.ExtraHP);
         }
         static float FlashAmount(SpriteRenderer renderer)
         {

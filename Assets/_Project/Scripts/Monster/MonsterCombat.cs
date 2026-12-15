@@ -30,7 +30,7 @@ namespace Scripts.Monster
         public bool IsRetreating => _retreatAfterAttack && Time.time < _retreatUntil;
         private float TongueLane => Mathf.Max(CombatMotion.MeleeImpactLane, _bodyHeight * .45f);
         public float BodyRadius => Mathf.Clamp(_bodyHeight * .34f, .19f, .5f);
-        public float AttackInterval => Mathf.Max(.7f, (float)_stat._atkSpeed);
+        public float AttackInterval => Combatant.Stats.Final.AttackInterval;
         public bool IsAttackLocked => Time.time < _attackEnds;
         public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.IsDead && _tauntOwner.LifeGeneration == _tauntGeneration;
         public Player TauntOwner => HasTaunt ? _tauntOwner : null;
@@ -44,13 +44,16 @@ namespace Scripts.Monster
             SetTarget(null);
             CancelAttack();
             _knockbackVelocity = Vector2.zero;
-            _lastAttackTime = Time.time - AttackInterval + .25f;
+            // 풀 할당은 스폰 수치 적용보다 먼저다. 첫 할당은 프리팹, 재할당은 직전 기준 간격을 쓴다.
+            float interval = Combatant.Stats.Permanent.AttackInterval;
+            if (interval == 0) interval = Mathf.Max(.7f, (float)_stat._atkSpeed);
+            _lastAttackTime = Time.time - interval + .25f;
             transform.rotation = Quaternion.identity; _facingDir = 1;
         }
 
         public bool TryTaunt(Player knight)
         {
-            if (HasTaunt || knight == null || knight.IsDead || _monAction == eMonsterAction.Dead) return false;
+            if (HasTaunt || knight == null || knight.IsDead || Combatant.Health.IsDead) return false;
             _tauntOwner = knight; _tauntGeneration = knight.LifeGeneration;
             CombatStatusVisuals.Ensure(this);
             CancelAttack(); SetTarget(knight);
@@ -154,7 +157,7 @@ namespace Scripts.Monster
 
         private void TickCombat()
         {
-            if (_monAction == eMonsterAction.Dead) { CancelAttack(); return; }
+            if (Combatant.Health.IsDead) { CancelAttack(); return; }
             if (_monAI == null || _monAI.IsAbort) return;
             // Event timing is authoritative; this covers culled animators/missing events.
             if (_pendingImpact && Time.time >= _impactAt + .04f) ResolveAttackImpact();
@@ -173,7 +176,7 @@ namespace Scripts.Monster
 
         public void ResolveAttackImpact()
         {
-            if (!_pendingImpact || _monAction == eMonsterAction.Dead || _monAI.IsAbort) return;
+            if (!_pendingImpact || Combatant.Health.IsDead || _monAI.IsAbort) return;
             _pendingImpact = false;
             if (_attackTarget == null || !_attackTarget.isActiveAndEnabled || _attackTarget.IsDead || _attackTarget.LifeGeneration != _attackTargetGeneration) return;
             if (_totemPrefab != null)
@@ -241,14 +244,14 @@ namespace Scripts.Monster
 
         private void SetIdle()
         {
-            if (_monAction == eMonsterAction.Dead || _am == null) return;
+            if (Combatant.Health.IsDead || _am == null) return;
             _am.speed = 1;
             if (_monAction != eMonsterAction.Idle) ChangeState(_idleState ??= new MonsterIdleState(this));
         }
 
         private void LateUpdate()
         {
-            if (_monAction != eMonsterAction.Dead)
+            if (!Combatant.Health.IsDead)
             {
                 Vector2 feet = FootPosition;
                 Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(transform, BodyRadius, .8f);

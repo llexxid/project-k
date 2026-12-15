@@ -7,6 +7,9 @@ using Scripts.Core;
 using Scripts.Monster;
 using UnityEditor;
 using UnityEditor.Animations;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -100,8 +103,8 @@ namespace KingdomIdle.EditorTools
                         var spec = roster.Single(s => s.type.ToString() == name);
                         actor = Object.Instantiate(spec.prefab, root.transform);
                         var monster = actor.GetComponent<Monster>();
-                        monster.Init(spec.type, new Monster.MonsterStat(1000, 0, 1, 1, spec.interval), 0);
                         monster.OnAlloc();
+                        monster.Init(spec.type, new Monster.MonsterStat(1000, 0, 1, 1, spec.interval), 0);
                         actor.transform.position -= monster.FootPosition;
                         monster.SetTarget(target);
                         target.GrantShield(10000, 3600);
@@ -211,21 +214,30 @@ namespace KingdomIdle.EditorTools
                         entry.FindPropertyRelative("_combat").FindPropertyRelative("_attackIntervalSec").floatValue;
                 }
             }
-            var group = new SerializedObject(AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/AddressableAssetsData/AssetGroups/Stage Monsters.asset"));
-            var addresses = group.FindProperty("m_SerializeEntries"); var result = new List<Spec>();
-            foreach (var item in intervals)
+            var settings = AddressableAssetSettingsDefaultObject.Settings;
+            if (settings == null) throw new InvalidOperationException("Addressables settings missing.");
+            var entriesInBuild = new List<AddressableAssetEntry>();
+            settings.GetAllAssets(entriesInBuild, false, group => group.GetSchema<BundledAssetGroupSchema>()?.IncludeInBuild == true);
+            var required = intervals.Keys.ToDictionary(id => ((eMonsterType)id).ToString(), StringComparer.Ordinal);
+            var prefabs = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+            foreach (var entry in entriesInBuild)
             {
-                var type = (eMonsterType)item.Key;
-                for (int a = 0; a < addresses.arraySize; a++)
-                {
-                    var address = addresses.GetArrayElementAtIndex(a);
-                    if (address.FindPropertyRelative("m_Address").stringValue != type.ToString()) continue;
-                    result.Add(new Spec { type = type, interval = item.Value, prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
-                        AssetDatabase.GUIDToAssetPath(address.FindPropertyRelative("m_GUID").stringValue)) });
-                    break;
-                }
+                if (!entry.parentGroup.GetSchema<BundledAssetGroupSchema>().IncludeAddressInCatalog ||
+                    !required.ContainsKey(entry.address)) continue;
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(entry.AssetPath);
+                if (entry.MainAssetType != typeof(GameObject) || prefab == null ||
+                    !PrefabUtility.IsPartOfPrefabAsset(prefab) || !prefab.TryGetComponent<Monster>(out _))
+                    throw new InvalidOperationException($"Invalid monster prefab {entry.address}: {entry.AssetPath}");
+                if (!prefabs.TryAdd(entry.address, prefab))
+                    throw new InvalidOperationException($"Duplicate monster address: {entry.address}");
             }
-            if (result.Count != intervals.Count) throw new InvalidOperationException("Stage monster address is missing.");
+            var result = new List<Spec>();
+            foreach (var pair in required)
+            {
+                if (!prefabs.TryGetValue(pair.Key, out var prefab))
+                    throw new InvalidOperationException($"Missing monster address: {pair.Key}");
+                result.Add(new Spec { type = (eMonsterType)pair.Value, interval = intervals[pair.Value], prefab = prefab });
+            }
             return result;
         }
 

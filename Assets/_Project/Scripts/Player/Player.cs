@@ -17,13 +17,14 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     //Public Property
     public User User => _user;
-    public bool IsDead => _isDead;
+    public Combatant Combatant { get; } = new();
+    public bool IsDead => Combatant.Health.IsDead;
     public ePlayerAction CurrentAction => _currentAction; 
-    public ulong damage => (ulong)(playerStatus?.Atk ?? 0);
+    public ulong damage => (ulong)Combatant.Stats.Final.Attack;
     public Vector3 targetPos => VfxFootPosition;
     public Vector3 attackerPos => VfxFootPosition;
     public GameObject gameobj => transform.gameObject;
-    public int PlayerIndex => _data._index;    
+    public int PlayerIndex { get; private set; }
     /// <summary>현재 공격 애니메이션의 재생 여부를 반환</summary>
     public bool IsInAttackAnimation => Time.time < _attackAnimEndTime;
     public MageProjectile MageProjectilePrefab => _mageProjectilePrefab;
@@ -31,22 +32,15 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
    
     //Public Variables
     public PlayerOrder playerOrder;
-    public PlayerStatus playerStatus;
+    public PlayerStatus playerStatus { get; private set; }
     public SkillSystem skillSystem;   
     public Animator _am;
     public IDamageable currentTarget;
     public PlayerEquipmentManager PlayerEquipmentManager;
     
     /// <summary>현재 HP 비율 (0~1).</summary>
-    public float HPRatio
-    {
-        get
-        {
-            long maxHP = playerStatus?.MaxHP ?? 1;
-            return maxHP > 0 ? Mathf.Clamp01((float)(playerStatus?.HP ?? 0) / maxHP) : 0f;
-        }
-    }
-    
+    public float HPRatio => Combatant.Health.Ratio;
+
     [SerializeField]
     private EquipmentDatabase _equipmentDatabase;
     [SerializeField]
@@ -59,9 +53,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private IDamageable _currentTarget;    
     
     //Data
-    private PlayerData _data;
     private User _user;
-    private bool _isDead;
     private const float MAX_ATTACK_ANIMATION_SPEED = 3f; //스킬모션 최대 스피드(3배까지) 
     private const float MIN_SKILL_INTERVAL = 0.1f; //스킬모션 최소 작동시간(0.1초까지)
 
@@ -100,7 +92,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         _bodyRenderer = GetComponent<SpriteRenderer>();
         CombatVfxOrder.ApplyBody(_bodyRenderer, VfxFootPosition.y, true);
 
-        playerStatus = new PlayerStatus();
+        playerStatus = new PlayerStatus(Combatant);
+        Combatant.Damaged += OnDamaged;
 
         PlayerEquipmentManager = new PlayerEquipmentManager();
 
@@ -113,7 +106,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     
     void Update()
     {
-        if (_isDead) return;
+        if (IsDead) return;
+        ExpireShield();
 
         // 스킬 애니메이션(IronWill, EnergyPulse, Tripple_Shot 등)이 끝난 뒤
         // outgoing transition이 없는 상태에서 빠져나오기 위해
@@ -206,10 +200,13 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         yield return new WaitForSeconds(deadAnimLength);
 
         // A wave transition may already have revived this actor (and it may have died again).
-        if (!_isDead || LifeGeneration != generation) yield break;
+        if (!IsDead || LifeGeneration != generation) yield break;
 
-        OnDeath?.Invoke(this);
+        var listeners = OnDeath;
         OnDeath = null;
+        listeners?.Invoke(this);
+        // 사망 통지 중 부활하면 새 생명의 구독과 활성 상태를 유지한다.
+        if (this == null || !IsDead || LifeGeneration != generation) yield break;
         gameObject.SetActive(false);
         playerOrder?.InterruptBT();
 
@@ -361,42 +358,17 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     public bool TakeDamage(IAttackable attacker)
     {
-        if (_isDead || attacker == null) return false;
-        ulong dmg = attacker.damage;
-
-        DamageTextBridge.ShowOnTransform(transform, dmg, Color.white);
-
-        bool IsAlive = setHp(dmg);
-        if (!IsAlive) return false;
-        return true;
+        if (IsDead || attacker == null) return false;
+        ExpireShield();
+        return Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
     }
-    
-    private bool setHp(ulong damage)
+
+    private void OnDamaged(DamageResult hit, bool died)
     {
-        long shield = ShieldHP;
-        if (shield > 0)
-        {
-            ulong absorbed = System.Math.Min(damage, (ulong)shield);
-            _shieldHP -= (long)absorbed; damage -= absorbed;
-            if (damage == 0) return true;
-        }
-        // PlayerStatus owns live health. Legacy PlayerData can retain an old job's
-        // HP after equipment/progression changes; it must not create hidden health.
-        long currentHp = System.Math.Clamp(playerStatus.HP, 0, playerStatus.MaxHP);
-        if (damage >= (ulong)currentHp)
-        {
-            _data._Hp = 0; _data._extraHp = 0; playerStatus.HP = 0;
-            OnDead();
-            return false;
-        }
-
-        playerStatus.HP = currentHp - (long)damage;
-        _data._Hp = playerStatus.HP;
-        _data._extraHp = 0;
-
-        return true;
+        DamageTextBridge.ShowOnTransform(transform, hit.Damage, Color.white);
+        if (died) OnDead();
     }
-    
+
     public bool Attack(IDamageable target)
     {
         return true;
@@ -428,32 +400,14 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
 
     /// <summary>성역 등 회복 효과.</summary>
-    public void Heal(long amount)
-    {
-        if (_isDead || amount <= 0) return;
-        long maxHP = playerStatus?.MaxHP ?? _data._MaxHp;
-        _data._Hp = playerStatus.HP + System.Math.Min(amount, System.Math.Max(0, maxHP - playerStatus.HP));
-        playerStatus.HP = _data._Hp;
-    }
+    public void Heal(long amount) => Combatant.Heal(amount);
 
-    /// <summary>현재 HP 를 MaxHP 로 채운다 (직업 변경 등 전체 스탯 리셋 시).</summary>
-    public void RefillHP()
-    {
-        if (playerStatus == null) return;
-        _data._Hp = playerStatus.MaxHP;
-        playerStatus.HP = _data._Hp;
-        _data._extraHp = 0;
-        playerStatus.HP = playerStatus.MaxHP;
-    }
+    public void RefillHP() => Combatant.Heal(long.MaxValue);
 
     public void Revive()
     {
         CancelCombat();
-        _isDead = false;
-        _data._Hp = playerStatus.MaxHP;
-        playerStatus.HP = _data._Hp;
-        _data._extraHp = 0;
-        playerStatus.HP = playerStatus.MaxHP;
+        Combatant.Revive();
 
         if (_initialSpawnPosCaptured)
             transform.position = _initialSpawnPos;
@@ -491,7 +445,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     // 스킬 데미지 적용 (Animation Event)
     public void OnSkillHit()
     {
-        if (!_hasPendingSkillDamage || _isDead || playerOrder.IsAbort) return;
+        if (!_hasPendingSkillDamage || IsDead || playerOrder.IsAbort) return;
         _hasPendingSkillDamage = false;
         bool sounded = false;
 
@@ -533,7 +487,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
      */
     public void Init(PlayerData data, User user)
     {
-        _data = data;
+        PlayerIndex = data._index;
         _user = user;
 
         if (!_initialSpawnPosCaptured)
@@ -541,14 +495,12 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             _initialSpawnPos = transform.position;
             _initialSpawnPosCaptured = true;
         }
-        //각 플레이어별 장비 매니저 초기화용 호출. Awake에서는 _data가 초기화되어있지 않아 init에서 실행
-        PlayerEquipmentManager.Init(playerStatus, _data._index);
+        // Awake 이후 편성 인덱스가 정해지면 장비 관리자를 연결한다.
+        PlayerEquipmentManager.Init(playerStatus, PlayerIndex);
     }
 
     private void OnDead()
     {
-        if (_isDead) return;
-        _isDead = true;
         CancelCombat();
         CustomLogger.Log("Player Is Dead!!");
         SetAnimation(ePlayerAction.Dead);
