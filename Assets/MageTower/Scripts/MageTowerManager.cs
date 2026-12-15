@@ -139,7 +139,7 @@ namespace KingdomIdle.MageTower
             for (int i = 0; i < party.Count; i++)
             {
                 var (player, life) = party[i];
-                if (player == null || player.LifeGeneration != life || player.IsDead) continue;
+                if (player == null || player.LifeGeneration != life || player.Combatant.Health.IsDead) continue;
                 player.Combatant.Tick(now);
                 if (!set.IsCurrent) return false;
             }

@@ -10,7 +10,7 @@ public class PlayerDetection
     public bool Detect()
     {
         var target = _player.CurrentTarget;
-        if (target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead &&
+        if (target != null && target.isActiveAndEnabled && !target.Combatant.Health.IsDead &&
             target.AllocGen == _player.TargetGeneration)
         {
             var reachable = FindCloserMeleeTarget(target);
@@ -39,7 +39,7 @@ public class PlayerDetection
         foreach (var candidate in CombatMotion.Monsters)
         {
             if (candidate == null || candidate == target || !candidate.isActiveAndEnabled ||
-                candidate.MonAction == eMonsterAction.Dead) continue;
+                candidate.Combatant.Health.IsDead) continue;
             Vector2 offset = (Vector2)candidate.FootPosition - origin;
             if (offset.x * facing <= 0 || Mathf.Abs(offset.x) > range ||
                 Mathf.Abs(offset.y) > CombatMotion.MeleeLane || offset.sqrMagnitude >= distance) continue;

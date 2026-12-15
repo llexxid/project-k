@@ -46,7 +46,7 @@ namespace KingdomIdle.MageTower
             foreach (var col in _results)
             {
                 var monster = col.GetComponentInParent<Monster>();
-                if (monster == null || monster.MonAction == eMonsterAction.Dead || !_hit.Add(monster)) continue;
+                if (!KingdomIdle.Combat.CombatMotion.IsValidMonster(monster) || !_hit.Add(monster)) continue;
                 Attack(monster); if (_hit.Count >= 6) break;
             }
         }

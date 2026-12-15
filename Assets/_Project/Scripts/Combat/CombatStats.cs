@@ -186,8 +186,6 @@ namespace KingdomIdle.Combat
 
         internal bool Reset(in CombatStatInput input) => Commit(input, default, default, false, true);
 
-        internal bool ClearTemporary() => _hasTemporary && Commit(Input, _permanent, _permanent, false, false);
-
         internal bool SetInput(in CombatStatInput input) =>
             (Permanent.MaxHP == 0 || !input.SameInput(Input)) && Commit(input, _permanent, _all, _hasTemporary, true);
 

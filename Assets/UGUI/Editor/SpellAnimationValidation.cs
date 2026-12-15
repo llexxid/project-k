@@ -150,7 +150,7 @@ namespace KingdomIdle.UGUI.Editor
                 var frames = new HashSet<string>();
                 float firstDamage = -1;
                 float peakOffset=0,peakSlow=0,afterLeavingSlow=-1;
-                var actors=CombatMotion.Monsters.Where(m=>m!=null&&m.MonAction!=eMonsterAction.Dead).Take(3).ToArray();
+                var actors=CombatMotion.Monsters.Where(m=>m!=null&&!m.Combatant.Health.IsDead).Take(3).ToArray();
                 var names=actors.Select(m=>m.name).ToArray();
                 var begin=MageSkillDiagnostics.Events.First(e=>e.kind=="begin");
                 var center=new Vector3(begin.x,begin.y,0);
@@ -172,7 +172,7 @@ namespace KingdomIdle.UGUI.Editor
                     if(meteor && actors.Length>0)
                     {
                         PlaceDurable(actors[0],center+Vector3.right*(Time.time-start<2.6f?0:2.5f));
-                        float slow=actors[0].GetComponent<MonsterCCState>()?.SlowFraction??0;
+                        float slow=(float)(actors[0].Combatant.Effects.Find(StatusType.Slow)?.Strength??0);
                         if(Time.time-start<2.6f)peakSlow=Mathf.Max(peakSlow,slow);
                         if(Time.time-start>2.85f && Time.time-start<3.2f)afterLeavingSlow=slow;
                     }
@@ -222,7 +222,7 @@ namespace KingdomIdle.UGUI.Editor
         }
         static void PlaceDurable(Monster monster,Vector3 point)
         {
-            if(monster==null || monster.MonAction==eMonsterAction.Dead)return;
+            if(monster==null || monster.Combatant.Health.IsDead)return;
             monster.InterruptBehaviourTree();
             monster.transform.position+=point-monster.FootPosition;
             var input = monster.Combatant.Stats.Input;

@@ -21,11 +21,6 @@ public class ChangeJob : MonoBehaviour
     /// <summary>안내용 가드: 보스 웨이브·던전에서는 전직 버튼을 막는다. 최종 판정은 서버다(던전 진행 중 1025, 메인 사냥 중은 허용).</summary>
     public static bool CanQueueChange => StageManager.Instance == null || StageManager.Instance.CurrentDefinition == null ||
         (StageManager.Instance.CurrentDefinition.Type == eStageType.Main && !StageManager.Instance.IsBossWave);
-    public void ChangeJobByName(string name)
-    {
-        int index = jobDatabase.jobs.FindIndex(j => j != null && j.jobName == name);
-        if (index >= 0) TryChangeJob(index);
-    }
     public bool IsJobUnlocked(int index)
     {
         var data = jobDatabase.GetJob(index);
@@ -69,7 +64,7 @@ public class ChangeJob : MonoBehaviour
         if (index >= 0 && _player.playerStatus.JobName != name) ApplyJobByIndex(index);
         else if (index >= 0 && _player.skillSystem.SlotCount == 0) ApplyJobByIndex(index);
     }
-    public void ApplyJobByIndex(int index)
+    private void ApplyJobByIndex(int index)
     {
         JobData data = jobDatabase.GetJob(index); if (data == null) return;
         if (!JobData.IsAvailable(data.jobName)) data = jobDatabase.GetJob("Spearman");
@@ -87,7 +82,7 @@ public class ChangeJob : MonoBehaviour
         _player.playerOrder?.ApplyRanges(_player.skillSystem);
         if (_spriteRenderer != null && data.jobSprite != null) _spriteRenderer.sprite = data.jobSprite;
         if (_player._am != null && data.animatorController != null) { _player._am.runtimeAnimatorController = data.animatorController; _player.RebuildAnimatorComponent(); }
-        if (!_player.IsDead) _player.SetAnimation(ePlayerAction.Idle);
+        if (!_player.Combatant.Health.IsDead) _player.SetAnimation(ePlayerAction.Idle);
         if (OnJobChanged != null)
             PartyPassiveEffectController.AfterChange(() => OnJobChanged?.Invoke(data.jobName, index, jobDatabase.Count));
     }

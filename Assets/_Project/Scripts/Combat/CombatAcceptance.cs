@@ -108,17 +108,20 @@ namespace KingdomIdle.Combat
         {
             var checks = new List<string>(); var failed = new List<string>();
             void Check(bool ok, string name) { checks.Add(name); if (!ok) failed.Add(name); }
-            var monster = CombatMotion.Monsters.Where(m => m != null && m.MonAction != Scripts.Core.eMonsterAction.Dead)
+            var monster = CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead)
                 .OrderByDescending(m => m.Combatant.Stats.Final.MaxHP).First();
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, 1.2f, .25f);
             MonsterCCState.Apply(monster, CrowdControlKind.Stun, .35f, 0);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .7f, .1f);
             var cc = monster.GetComponent<MonsterCCState>();
-            Check(cc.DiagnosticKind == "Stun" && Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
+            var effects = monster.Combatant.Effects;
+            Check(cc != null && (effects.State & CombatState.Stun) != 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
             Check(monster.MonAction == Scripts.Core.eMonsterAction.Idle, "Stun cancels the visible attack pose");
             yield return new WaitForSeconds(.45f);
-            Check(cc.DiagnosticKind == "Slow" && Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
+            Check((effects.State & CombatState.Stun) == 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
             yield return new WaitForSeconds(.85f);
             Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed, "Control expires without a permanent movement penalty");
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .25f, .4f);
@@ -142,8 +145,8 @@ namespace KingdomIdle.Combat
         {
             var checks=new List<string>();
             void Check(bool ok,string name) { if(!ok)throw new InvalidOperationException(name);checks.Add(name); }
-            var players=CombatMotion.Players.Where(p=>p!=null && !p.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
-            var monster=CombatMotion.Monsters.First(m=>m!=null && m.MonAction!=Scripts.Core.eMonsterAction.Dead);
+            var players=CombatMotion.Players.Where(p=>p!=null && !p.Combatant.Health.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
+            var monster=CombatMotion.Monsters.First(m=>m!=null && !m.Combatant.Health.IsDead);
             var knight=players[0];var other=players[1];var mage=players[2];
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             Check(monster.TryTaunt(knight) && monster.TauntOwner==knight,"First living taunt owner acquired");
@@ -151,7 +154,7 @@ namespace KingdomIdle.Combat
             monster.SetTarget(other);
             Check(ReferenceEquals(monster.Target,knight),"Ordinary retarget cannot override taunt");
             knight.TakeDamage(new ActiveSkill.DamageProxy(ulong.MaxValue,other));
-            Check(knight.IsDead && !monster.HasTaunt,"Owner death releases taunt");
+            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt,"Owner death releases taunt");
             knight.Revive();
             Check(!monster.HasTaunt,"Revived instance cannot reclaim old taunt");
             Check(monster.TryTaunt(other),"New taunt accepted after former owner died");
@@ -167,7 +170,8 @@ namespace KingdomIdle.Combat
             yield return new WaitForSeconds(.21f);
             pulse.Tick();
             var cc=monster.GetComponent<MonsterCCState>();
-            Check(monster.IsBalanceBoss ? cc==null || cc.DiagnosticKind!="Stun" : cc!=null && cc.DiagnosticKind=="Stun",
+            bool stunned = (monster.Combatant.Effects.State & CombatState.Stun) != 0;
+            Check(monster.IsBalanceBoss ? !stunned : cc!=null && stunned,
                 monster.IsBalanceBoss ? "Boss immune to EnergyPulse stun" : "Ordinary enemy stunned by EnergyPulse");
             var start = monster.transform.position;
             yield return new WaitForSeconds(.3f);

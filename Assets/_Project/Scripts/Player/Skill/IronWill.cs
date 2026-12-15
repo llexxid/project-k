@@ -18,7 +18,7 @@ public sealed class IronWill : ActiveSkill
         // Preserve the previous total defensive budget: 4% x 5s becomes a 20% shield.
         _shieldFraction = (decimal)(healPercent * duration);
     }
-    public override bool CanExecute() => _player.isActiveAndEnabled && !_player.IsDead;
+    public override bool CanExecute() => _player.isActiveAndEnabled && !_player.Combatant.Health.IsDead;
     internal override void CancelCast() => _targets.Clear();
     public override float Execute()
     {
@@ -28,14 +28,14 @@ public sealed class IronWill : ActiveSkill
         _player.PlaySkillAnimation("IronWill", .65f);
         _player.GrantShield(BalanceMath.Floor(_player.Combatant.Stats.Final.MaxHP * _shieldFraction), _duration);
         _targets.Clear();
-        if (_player == null || _player.IsDead || life != _player.LifeGeneration || !set.IsCurrent || job != _player.playerStatus.JobName) return 0f;
+        if (_player == null || _player.Combatant.Health.IsDead || life != _player.LifeGeneration || !set.IsCurrent || job != _player.playerStatus.JobName) return 0f;
         foreach (var monster in CombatMotion.Monsters)
             if (monster != null && Vector2.Distance(monster.transform.position, _player.transform.position) <= 2.2f)
                 _targets.Add((monster, monster.AllocGen));
         for (int i = 0; i < _targets.Count; i++)
         {
             var (monster, generation) = _targets[i];
-            if (_player == null || _player.IsDead || life != _player.LifeGeneration || !set.IsCurrent) break;
+            if (_player == null || _player.Combatant.Health.IsDead || life != _player.LifeGeneration || !set.IsCurrent) break;
             if (monster != null && monster.AllocGen == generation) monster.TryTaunt(_player);
         }
         _targets.Clear();

@@ -114,7 +114,7 @@ namespace KingdomIdle.MageTower
                 if (!MageTowerTargeting.IsOnScreen(cam, col.transform.position)) continue;
 
                 var monster = col.GetComponentInParent<Scripts.Monster.Monster>();
-                if (monster == null || monster.MonAction == eMonsterAction.Dead) continue;
+                if (!KingdomIdle.Combat.CombatMotion.IsValidMonster(monster)) continue;
                 int id = monster.GetInstanceID();
                 if (!_hitIds.Add(id)) continue;
 

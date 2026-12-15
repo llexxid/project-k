@@ -273,7 +273,7 @@ namespace KingdomIdle.UGUI
                 var player = _players[i];
                 if (player == null || player.playerStatus == null) continue;
 
-                bool dead = player.IsDead || !player.gameObject.activeInHierarchy;
+                bool dead = player.Combatant.Health.IsDead || !player.gameObject.activeInHierarchy;
                 ShieldHealthBar.Set(_view.members[i]?.hpFill, dead ? 0f : player.Combatant.Health.Ratio,
                     dead ? 0 : player.Combatant.Health.ShieldHP, player.Combatant.Stats.Final.MaxHP);
 

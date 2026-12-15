@@ -24,10 +24,10 @@ namespace KingdomIdle.Combat
             void Check(bool ok,string label){report.checks.Add(label);if(!ok)report.failed.Add(label);}
             SpriteRenderer Icon(Component owner,string name)=>owner.GetComponentsInChildren<SpriteRenderer>(true).FirstOrDefault(r=>r.name=="Status_"+name);
             bool Visible(Component owner,string name)=>Icon(owner,name)!=null && Icon(owner,name).enabled;
-            var monster=CombatMotion.Monsters.Where(m=>m!=null&&m.MonAction!=eMonsterAction.Dead).OrderByDescending(m=>m.Combatant.Stats.Final.MaxHP).First();
+            var monster=CombatMotion.Monsters.Where(m=>m!=null&&!m.Combatant.Health.IsDead).OrderByDescending(m=>m.Combatant.Stats.Final.MaxHP).First();
             bool Speed(float factor) => monster.Combatant.Stats.Permanent.MoveSpeed > 0 &&
                 Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * factor);
-            var party=CombatMotion.Players.Where(p=>p!=null&&!p.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
+            var party=CombatMotion.Players.Where(p=>p!=null&&!p.Combatant.Health.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
             var player=party[0];
             foreach(var p in party)p.playerOrder.InterruptBT();
             foreach(var m in CombatMotion.Monsters)m.InterruptBehaviourTree();
@@ -35,8 +35,9 @@ namespace KingdomIdle.Combat
             MonsterCCState.Apply(monster,CrowdControlKind.Slow,1.6f,.25f,slowStyle:SlowVisualKind.Venom);
             MonsterCCState.Apply(monster,CrowdControlKind.Stun,.55f,0);
             var cc=monster.GetComponent<MonsterCCState>();
+            var effects=monster.Combatant.Effects;
             yield return null;yield return null;
-            Check(cc.IsStunned&&Speed(.75f),"Stun and venom movement penalty apply together");
+            Check((effects.State & CombatState.Stun)!=0&&Speed(.75f),"Stun and venom movement penalty apply together");
             Check(Visible(monster,"Stun")&&Visible(monster,"Slow"),"Independent stun and slow visuals coexist");
             Check(Icon(monster,"Stun").transform.position.y>monster.HeadPosition.y+.25f,"Stun indicator clears head and HP bar");
             Check(Vector3.Distance(Icon(monster,"Slow").transform.position,monster.FootPosition+Vector3.up*.38f)<.01f,"Slow ring uses stable body foot anchor");
@@ -54,12 +55,12 @@ namespace KingdomIdle.Combat
                 Mathf.Abs(report.indicatorMovementX-report.actorMovementX)<.01f,"Sustained indicator follows movement");
             capture?.Invoke("status-stun-venom");
             yield return new WaitForSeconds(.7f);
-            Check(!cc.IsStunned && !Visible(monster,"Stun") && Visible(monster,"Slow"),"Stun visual expires while longer slow remains");
+            Check((effects.State & CombatState.Stun)==0 && !Visible(monster,"Stun") && Visible(monster,"Slow"),"Stun visual expires while longer slow remains");
             MonsterCCState.Apply(monster,CrowdControlKind.Slow,.35f,.4f,slowStyle:SlowVisualKind.Void);
             yield return null;yield return null;
-            Check(cc.SlowStyle==SlowVisualKind.Void&&Speed(.6f),"Stronger void slow wins without multiplying slows");
+            Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Void&&Speed(.6f),"Stronger void slow wins without multiplying slows");
             yield return new WaitForSeconds(.45f);
-            Check(cc.SlowStyle==SlowVisualKind.Venom&&Speed(.75f),"Original venom slow and color resume after stronger slow expires");
+            Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Venom&&Speed(.75f),"Original venom slow and color resume after stronger slow expires");
             MonsterCCState.Apply(monster,CrowdControlKind.Slow,.7f,.25f,slowStyle:SlowVisualKind.Venom);
             yield return new WaitForSeconds(.4f);
             Check(Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
@@ -92,7 +93,7 @@ namespace KingdomIdle.Combat
             MonsterCCState.Apply(monster,CrowdControlKind.Slow,10,.25f);
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             yield return null;yield return null;
-            Check(!cc.IsStunned&&cc.SlowFraction==0&&!Visible(monster,"Stun")&&!Visible(monster,"Slow")&&!Visible(monster,"Taunt"),"Pool disable/reuse clears every persistent status visual");
+            Check((effects.State & CombatState.Stun)==0&&effects.Find(StatusType.Slow)==null&&!Visible(monster,"Stun")&&!Visible(monster,"Slow")&&!Visible(monster,"Taunt"),"Pool disable/reuse clears every persistent status visual");
             report.count=report.checks.Count;report.passed=report.failed.Count==0;completed(report);
         }
     }

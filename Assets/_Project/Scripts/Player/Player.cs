@@ -18,7 +18,6 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     //Public Property
     public User User => _user;
     public Combatant Combatant { get; } = new(CombatMotion.RollCritical);
-    public bool IsDead => Combatant.Health.IsDead;
     public ePlayerAction CurrentAction => _currentAction; 
     public ulong damage => (ulong)Combatant.Stats.Final.Attack;
     public Vector3 targetPos => VfxFootPosition;
@@ -109,10 +108,10 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     
     void Update()
     {
-        if (IsDead) return;
+        if (Combatant.Health.IsDead) return;
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);
-        if (this == null || !isActiveAndEnabled || IsDead || life != LifeGeneration) return;
+        if (this == null || !isActiveAndEnabled || Combatant.Health.IsDead || life != LifeGeneration) return;
 
         // 스킬 애니메이션(IronWill, EnergyPulse, Tripple_Shot 등)이 끝난 뒤
         // outgoing transition이 없는 상태에서 빠져나오기 위해
@@ -127,7 +126,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         if (playerOrder.IsAbort) return;
         if (_pendingBasic && Time.time >= _pendingImpactAt) ResolveBasicAttack(false);
         skillSystem?.Tick();
-        if (this != null && isActiveAndEnabled && !IsDead && life == LifeGeneration) playerOrder.ExecuteNode();
+        if (this != null && isActiveAndEnabled && !Combatant.Health.IsDead && life == LifeGeneration) playerOrder.ExecuteNode();
     }
     #endregion
 
@@ -210,13 +209,13 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         yield return new WaitForSeconds(deadAnimLength);
 
         // A wave transition may already have revived this actor (and it may have died again).
-        if (!IsDead || LifeGeneration != generation) yield break;
+        if (!Combatant.Health.IsDead || LifeGeneration != generation) yield break;
 
         var listeners = OnDeath;
         OnDeath = null;
         listeners?.Invoke(this);
         // 사망 통지 중 부활하면 새 생명의 구독과 활성 상태를 유지한다.
-        if (this == null || !IsDead || LifeGeneration != generation) yield break;
+        if (this == null || !Combatant.Health.IsDead || LifeGeneration != generation) yield break;
         gameObject.SetActive(false);
         playerOrder?.InterruptBT();
 
@@ -358,20 +357,20 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     public bool TakeDamage(IAttackable attacker)
     {
-        if (IsDead || attacker == null) return false;
+        if (Combatant.Health.IsDead || attacker == null) return false;
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);
-        return this != null && !IsDead && life == LifeGeneration && Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
+        return this != null && !Combatant.Health.IsDead && life == LifeGeneration && Combatant.ApplyDamage(new DamageResult(attacker.damage, false));
     }
 
     internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
     {
         result = default;
-        if (!isActiveAndEnabled || IsDead) return false;
+        if (!isActiveAndEnabled || Combatant.Health.IsDead) return false;
         int life = LifeGeneration;
         var set = CombatSet.Capture();
         Combatant.Tick(CombatMotion.NowUs);
-        return this != null && isActiveAndEnabled && !IsDead && life == LifeGeneration && set.IsCurrent &&
+        return this != null && isActiveAndEnabled && !Combatant.Health.IsDead && life == LifeGeneration && set.IsCurrent &&
             Combatant.ApplyHit(attack, out result);
     }
 
@@ -409,7 +408,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     {
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);
-        if (this != null && life == LifeGeneration && !IsDead) Combatant.Heal(amount);
+        if (this != null && life == LifeGeneration && !Combatant.Health.IsDead) Combatant.Heal(amount);
     }
 
     public void RefillHP() => Heal(long.MaxValue);
@@ -417,7 +416,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public void Revive()
     {
         // 사망 구간에 예정된 상시 효과는 이전 생명에서 넘긴다.
-        if (IsDead) Combatant.Tick(CombatMotion.NowUs);
+        if (Combatant.Health.IsDead) Combatant.Tick(CombatMotion.NowUs);
         CancelCombat();
         Combatant.Revive();
 
@@ -459,10 +458,10 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     private void ResolveBasicAttack(bool fromAnimation)
     {
-        if (!_pendingBasic || IsDead || playerOrder.IsAbort) return;
+        if (!_pendingBasic || Combatant.Health.IsDead || playerOrder.IsAbort) return;
         int serial = BasicAttackSerial;
         Combatant.Tick(CombatMotion.NowUs);
-        if (this == null || !_pendingBasic || serial != BasicAttackSerial || IsDead || playerOrder.IsAbort) return;
+        if (this == null || !_pendingBasic || serial != BasicAttackSerial || Combatant.Health.IsDead || playerOrder.IsAbort) return;
         var set = _pendingSet;
         _pendingBasic = false;
         _pendingSet = default;
@@ -480,8 +479,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             if (target != null && target.AllocGen == generation) target.Combatant.Tick(CombatMotion.NowUs);
             if (serial != BasicAttackSerial || _pendingSkillTargets.Count == 0) return;
             _pendingSkillTargets.Clear();
-            if (this != null && !IsDead && _pendingLife == LifeGeneration && set.IsCurrent &&
-                target != null && target.isActiveAndEnabled && target.MonAction != eMonsterAction.Dead && target.AllocGen == generation)
+            if (this != null && !Combatant.Health.IsDead && _pendingLife == LifeGeneration && set.IsCurrent &&
+                target != null && target.isActiveAndEnabled && !target.Combatant.Health.IsDead && target.AllocGen == generation)
                 skillSystem.HandleProjectileRelease(target, _pendingAttack, set);
             return;
         }
@@ -491,12 +490,12 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         {
             if (!set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial) break;
             var (monster, generation) = _pendingSkillTargets[i];
-            if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
+            if (monster == null || !monster.isActiveAndEnabled || monster.Combatant.Health.IsDead ||
                 monster.AllocGen != generation) continue;
             monster.Combatant.Tick(CombatMotion.NowUs);
             if (this == null || !set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial ||
                 i >= _pendingSkillTargets.Count) break;
-            if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
+            if (monster == null || !monster.isActiveAndEnabled || monster.Combatant.Health.IsDead ||
                 monster.AllocGen != generation) continue;
             if (!IsInMeleeReach(monster.targetPos, skillSystem.AttackRange + .1f, CombatMotion.MeleeImpactLane))
             {
@@ -505,7 +504,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             }
             CombatDiagnostics.Record("player-melee-hit",this,monster,skillSystem.GetSlotCooldown(0));
             if (!sounded) { CombatAudio.PlayerImpact(this); sounded = true; }
-            if (!monster.TakeHit(_pendingAttack, out _) && serial == BasicAttackSerial && !IsDead)
+            if (!monster.TakeHit(_pendingAttack, out _) && serial == BasicAttackSerial && !Combatant.Health.IsDead)
                 SetAnimation(ePlayerAction.Idle);
         }
         if (serial == BasicAttackSerial) _pendingSkillTargets.Clear();

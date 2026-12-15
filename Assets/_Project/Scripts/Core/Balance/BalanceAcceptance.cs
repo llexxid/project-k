@@ -128,9 +128,12 @@ namespace KingdomIdle.Balance
             actor.Effects.ApplyPassive(EffectSource.Passive, 1, 0, 5, 10);
             actor.Effects.ApplyPassive(EffectSource.PartyAura, 1, 0, .10m, .20m);
             stats.SetProgression(10,300,10,5);
-            Check(actor.Stats.Final.Attack == 112 && stats.AtkBreakdown().Final == actor.Stats.Final.Attack,
+            long Displayed(PlayerStatus.StatBreakdown parts) => BalanceMath.Round(parts.AdditiveSum * parts.GrowthMultiplier *
+                (1m + parts.AuraRate + parts.AccountRate + parts.ReincarnationRate));
+            Check(actor.Stats.Final.Attack == 112 && Displayed(stats.AtkBreakdown()) == actor.Stats.Final.Attack,
                 "Displayed attack combines equipment, passive, additive rates and gold growth");
-            Check(actor.Stats.Final.MaxHP > int.MaxValue && actor.Stats.Final.MaxHP == (long)decimal.Round(2000210m * 1.268m * BalanceMath.GoldMultiplier(300), 0, MidpointRounding.AwayFromZero),
+            Check(actor.Stats.Final.MaxHP > int.MaxValue && Displayed(stats.MaxHPBreakdown()) == actor.Stats.Final.MaxHP &&
+                actor.Stats.Final.MaxHP == (long)decimal.Round(2000210m * 1.268m * BalanceMath.GoldMultiplier(300), 0, MidpointRounding.AwayFromZero),
                 "Large health and displayed breakdown preserve 64-bit values");
             int statChanges = 0; actor.StatsChanged += () => statChanges++;
             stats.SetEquipmentBonus(40,2000000); stats.SetProgression(10,300,10,5);

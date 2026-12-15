@@ -40,7 +40,7 @@ namespace KingdomIdle.MageTower
         {
             _owner = owner; _skill = skill; _set = set; _awakening = awakening; _bloom = bloom;
             _attack = new AttackSnapshot(power, bloom ? (decimal)skill.bloomPowerMultiplier : 1m,
-                skill.IsHealing ? 0m : (decimal)(bloom ? skill.bloomCriticalChance : skill.criticalChance), (decimal)skill.criticalDamage);
+                (decimal)skill.CriticalChanceFor(bloom), (decimal)skill.criticalDamage);
             _areaMultiplier = (decimal)skill.bloomAreaPowerMultiplier;
             _secondaryMultiplier = _attack.Coefficient * (decimal)skill.secondaryPowerRatio;
             _battle = LocalProgression.State.ActiveBattleId; _initial = position ?? target.FootPosition;
@@ -118,7 +118,7 @@ namespace KingdomIdle.MageTower
             Player lowest = null; double ratio = .9;
             foreach (var player in players)
             {
-                if (player == null || player.playerStatus == null || player.Combatant.Health.CurrentHP <= 0) continue;
+                if (player == null || player.playerStatus == null || player.Combatant.Health.IsDead) continue;
                 double current = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
                 if (current < ratio) { lowest = player; ratio = current; }
             }
@@ -499,7 +499,7 @@ namespace KingdomIdle.MageTower
             Player lowest = null; double ratio = 1;
             foreach (var player in players)
             {
-                if (player == null || player.playerStatus == null || player.Combatant.Health.CurrentHP <= 0 ||
+                if (player == null || player.playerStatus == null || player.Combatant.Health.IsDead ||
                     (player.VfxFootPosition - _initial).sqrMagnitude > _skill.radius * _skill.radius) continue;
                 double candidate = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
                 if (candidate < ratio) { lowest = player; ratio = candidate; }
@@ -510,7 +510,7 @@ namespace KingdomIdle.MageTower
             long hpBefore = lowest.Combatant.Health.CurrentHP;
 #endif
             lowest.Heal(BalanceMath.Damage(_attack.Power, _attack.Coefficient));
-            if (!Valid || lowest == null || lowest.LifeGeneration != life || lowest.IsDead) return;
+            if (!Valid || lowest == null || lowest.LifeGeneration != life || lowest.Combatant.Health.IsDead) return;
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
             MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.Combatant.Health.CurrentHP - hpBefore, _bloom);
 #endif

@@ -138,7 +138,7 @@ public class MageProjectile : MonoBehaviour
     
     private bool CanTrackCurrentTarget() =>
         _target != null && _target.isActiveAndEnabled && _target.AllocGen == _targetAllocGeneration &&
-        !_target.Combatant.Health.IsDead && _target.MonAction != eMonsterAction.Dead;
+        !_target.Combatant.Health.IsDead;
 
     private void UpdateRotation(Vector2 movement)
     {
@@ -174,7 +174,7 @@ public class MageProjectile : MonoBehaviour
         {
             if (hits == _impactTargets.Length) break;
             var monster = candidate.Monster;
-            if (!candidate.Alive || monster == primary || monster.MonAction == eMonsterAction.Dead ||
+            if (!candidate.Alive || monster == primary ||
                 Vector2.Distance(transform.position, Aim(monster)) > _aoeRadius) continue;
             _impactTargets[hits++] = candidate;
         }
@@ -182,8 +182,7 @@ public class MageProjectile : MonoBehaviour
         {
             var candidate = _impactTargets[i];
             _impactTargets[i] = default;
-            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || !candidate.Alive ||
-                candidate.Monster.MonAction == eMonsterAction.Dead) continue;
+            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || !candidate.Alive) continue;
             CombatDiagnostics.Record("player-projectile-hit", this, candidate.Monster);
             candidate.Monster.TakeHit(_attack, out _);
         }

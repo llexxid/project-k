@@ -28,7 +28,7 @@ public sealed class BasicAttackSingle : ActiveSkill
     {
         var target = _player.CurrentTarget;
         if (target == null || !target.isActiveAndEnabled || target.AllocGen != _player.TargetGeneration ||
-            target.MonAction == eMonsterAction.Dead) return false;
+            target.Combatant.Health.IsDead) return false;
 
         return _player.IsInMeleeReach(target.targetPos, _range);
     }

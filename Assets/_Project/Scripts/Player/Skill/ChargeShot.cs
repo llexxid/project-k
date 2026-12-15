@@ -49,7 +49,7 @@ public sealed class ChargeShot : ActiveSkill
         if (mono == null || !mono.gameObject.activeInHierarchy) return false;
 
         var mon = mono.GetComponentInParent<Monster>();
-        if (mon != null && mon.MonAction == eMonsterAction.Dead) return false;
+        if (mon != null && mon.Combatant.Health.IsDead) return false;
 
         float dist = Vector2.Distance(_player.transform.position, target.targetPos);
         return dist <= _range;
@@ -80,7 +80,7 @@ public sealed class ChargeShot : ActiveSkill
     public override void Tick()
     {
         if (_phase == Phase.Idle) return;
-        if (!_set.IsCurrent || !_player.isActiveAndEnabled || _player.IsDead || _player.LifeGeneration != _ownerLife)
+        if (!_set.IsCurrent || !_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || _player.LifeGeneration != _ownerLife)
         {
             CancelCast();
             return;
@@ -115,7 +115,7 @@ public sealed class ChargeShot : ActiveSkill
     private void ApplyOneHit()
     {
         if (_set.IsCurrent && _player.LifeGeneration == _ownerLife && _target != null && _target.isActiveAndEnabled &&
-            _target.MonAction != eMonsterAction.Dead && _target.AllocGen == _generation)
+            !_target.Combatant.Health.IsDead && _target.AllocGen == _generation)
             _target.TakeHit(_attack, out _);
     }
 }

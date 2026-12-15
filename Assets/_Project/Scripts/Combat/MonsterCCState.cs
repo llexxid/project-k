@@ -14,25 +14,6 @@ namespace KingdomIdle.Combat
         private PooledSpellVfx _statusVfx;
         private int _statusVfxGen;
 
-        public bool IsStunned => (_monster.Combatant.Effects.State & CombatState.Stun) != 0;
-        public float SlowFraction => (float)(_monster.Combatant.Effects.Find(StatusType.Slow)?.Strength ?? 0);
-        public SlowVisualKind SlowStyle => (SlowVisualKind)(_monster.Combatant.Effects.Find(StatusType.Slow)?.Style ?? 0);
-
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-        public string DiagnosticKind => IsStunned ? "Stun" : SlowFraction > 0 ? "Slow" : "None";
-        public float DiagnosticRemaining
-        {
-            get
-            {
-                long end = 0;
-                foreach (var effect in _monster.Combatant.Effects.ActiveEffects)
-                    if (effect.Status == StatusType.Stun || effect.Status == StatusType.Slow)
-                        end = System.Math.Max(end, effect.ExpiresUs);
-                return System.Math.Max(0L, end - CombatMotion.NowUs) / 1000000f;
-            }
-        }
-#endif
-
         private void Awake()
         {
             _monster = GetComponent<Monster>();

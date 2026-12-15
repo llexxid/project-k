@@ -22,6 +22,9 @@ public class PlayerStatus
     {
         input.MaxHP = data.maxHP;
         input.Attack = data.atk;
+        input.Defense = data.defense;
+        input.CriticalChance = (decimal)data.criticalChance;
+        input.CriticalDamage = (decimal)data.criticalDamage;
         input.MoveSpeed = data.movSpeed;
         input.AttackInterval = data.basicAttack?.cooldown ?? 0f;
     }
@@ -32,7 +35,7 @@ public class PlayerStatus
         var input = _combatant.Stats.Input;
         SetJobInput(ref input, data);
         JobName = data.jobName;
-        _combatant.SetInput(input);
+        PartyPassiveEffectController.ApplyInput(_combatant, input);
         if (OnJobChanged != null)
             PartyPassiveEffectController.AfterChange(() => OnJobChanged?.Invoke(JobName));
     }
@@ -45,7 +48,7 @@ public class PlayerStatus
         var input = _combatant.Stats.Input;
         input.EquipmentAttack = attack;
         input.EquipmentHealth = health;
-        _combatant.SetInput(input);
+        PartyPassiveEffectController.ApplyInput(_combatant, input);
     }
 
     public void SetProgression(int attack, int health, int account, int reincarnation)
@@ -59,36 +62,32 @@ public class PlayerStatus
         input.HealthLevel = health;
         input.AccountLevel = account;
         input.ReincarnationLevel = reincarnation;
-        _combatant.SetInput(input);
+        PartyPassiveEffectController.ApplyInput(_combatant, input);
     }
 
     public struct StatBreakdown
     {
-        public int Base, Equip, Passive;
-        public float BuffMult, EnhanceRate;
-        public long Final;
-        public decimal AuraRate, AccountRate, ReincarnationRate, GrowthMultiplier;
-        public long AdditiveSum => (long)Base + Equip + Passive;
-        public bool HasBuff => Math.Abs(BuffMult - 1f) > .0001f;
-        public bool HasEnhance => Math.Abs(EnhanceRate) > .0001f;
+        public long Base;
+        public int Equip;
+        public decimal Passive, AuraRate, AccountRate, ReincarnationRate, GrowthMultiplier;
+        public decimal AdditiveSum => (decimal)Base + Equip + Passive;
+        public bool HasBuff => AuraRate + AccountRate + ReincarnationRate != 0m;
+        public bool HasEnhance => GrowthMultiplier != 1m;
     }
 
     private StatBreakdown Breakdown(bool attack)
     {
-        var input = _combatant.Stats.Input;
+        ref readonly var input = ref _combatant.Stats.Input;
         var stat = attack ? CombatStat.Attack : CombatStat.MaxHP;
-        decimal aura = _combatant.Stats.PermanentRate(stat);
-        decimal account = .002m * (input.AccountLevel - 1);
-        decimal reincarnation = .01m * input.ReincarnationLevel;
-        decimal growth = BalanceMath.GoldMultiplier(attack ? input.AttackLevel : input.HealthLevel);
         return new StatBreakdown
         {
-            Base = checked((int)(attack ? input.Attack : input.MaxHP)),
+            Base = attack ? input.Attack : input.MaxHP,
             Equip = attack ? input.EquipmentAttack : input.EquipmentHealth,
-            Passive = checked((int)_combatant.Stats.PermanentFlat(stat)),
-            AuraRate = aura, AccountRate = account, ReincarnationRate = reincarnation,
-            GrowthMultiplier = growth, BuffMult = (float)(1m + aura + account + reincarnation),
-            EnhanceRate = (float)(growth - 1m), Final = attack ? _combatant.Stats.Final.Attack : _combatant.Stats.Final.MaxHP
+            Passive = _combatant.Stats.PermanentFlat(stat),
+            AuraRate = _combatant.Stats.PermanentRate(stat),
+            AccountRate = BalanceMath.AccountRate(input.AccountLevel),
+            ReincarnationRate = BalanceMath.ReincarnationRate(input.ReincarnationLevel),
+            GrowthMultiplier = BalanceMath.GoldMultiplier(attack ? input.AttackLevel : input.HealthLevel)
         };
     }
 

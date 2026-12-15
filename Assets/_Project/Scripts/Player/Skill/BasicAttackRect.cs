@@ -36,7 +36,7 @@ public sealed class BasicAttackRect : ActiveSkill
     {
         var target = _player.CurrentTarget;
         if (_released || target == null || !target.isActiveAndEnabled || target.AllocGen != _player.TargetGeneration ||
-            target.Combatant.Health.IsDead || target.MonAction == eMonsterAction.Dead) return false;
+            target.Combatant.Health.IsDead) return false;
 
         return _player.IsInMeleeReach(target.targetPos, _range);
     }
@@ -52,7 +52,7 @@ public sealed class BasicAttackRect : ActiveSkill
         using var pool = ListPool<MonsterTarget>.Get(out var candidates);
         CombatMotion.CollectTargets(candidates, set);
         // 경과 피해의 사망 알림이 전직·대상 교체·다음 세트를 시작할 수 있다.
-        if (_player == null || !_player.isActiveAndEnabled || _player.IsDead || life != _player.LifeGeneration ||
+        if (_player == null || !_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || life != _player.LifeGeneration ||
             !set.IsCurrent || serial != _player.BasicAttackSerial || _player.CurrentTarget != primary ||
             generation != _player.TargetGeneration || !CanExecute() ||
             (_player.Combatant.Effects.Restrictions & ControlRestriction.Attack) != 0) return 0f;
@@ -63,7 +63,7 @@ public sealed class BasicAttackRect : ActiveSkill
         {
             if (_targets.Count == 3) break;
             var monster = candidate.Monster;
-            if (!candidate.Alive || monster == primary || monster.MonAction == eMonsterAction.Dead) continue;
+            if (!candidate.Alive || monster == primary) continue;
             if (_player.IsInMeleeReach(monster.FootPosition, _range, CombatMotion.MeleeLane)) _targets.Add(monster);
         }
         _player.SetPendingSkillDamage(_targets);

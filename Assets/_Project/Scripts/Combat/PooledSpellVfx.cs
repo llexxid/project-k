@@ -107,8 +107,8 @@ namespace KingdomIdle.Combat
         private void LateUpdate()
         {
             if (followTarget != null && (!followTarget.gameObject.activeInHierarchy ||
-                (_followPlayer != null && (_followPlayer.IsDead || _followPlayer.LifeGeneration != _followGeneration)) ||
-                (_followMonster != null && (_followMonster.MonAction == Scripts.Core.eMonsterAction.Dead || _followMonster.AllocGen != _followGeneration))))
+                (_followPlayer != null && (_followPlayer.Combatant.Health.IsDead || _followPlayer.LifeGeneration != _followGeneration)) ||
+                (_followMonster != null && (_followMonster.Combatant.Health.IsDead || _followMonster.AllocGen != _followGeneration))))
             { Release(); return; }
             if (followTarget != null)
                 transform.position = followTarget.position + followOffset;

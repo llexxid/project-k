@@ -161,7 +161,7 @@ public class SkillSystem
     // ────────────────────────────────────────────
     public bool TryExecuteSkills()
     {
-        if (Time.time < _busyUntil || _player.IsDead || !_player.isActiveAndEnabled) return false;
+        if (Time.time < _busyUntil || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled) return false;
         var set = CombatSet.Capture();
         if (!set.IsCurrent) return false;
         int life = _player.LifeGeneration;
@@ -172,7 +172,7 @@ public class SkillSystem
         long now = CombatMotion.NowUs;
         if (_player.Combatant.Effects.NowUs < now) _player.Combatant.Tick(now);
         if (target != null && target.AllocGen == generation) target.AdvanceCombat();
-        if (_player == null || !_player.isActiveAndEnabled || _player.IsDead || life != _player.LifeGeneration ||
+        if (_player == null || !_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || life != _player.LifeGeneration ||
             !set.IsCurrent || basic != _basicAttack || serial != _player.BasicAttackSerial ||
             !ReferenceEquals(target, _player.CurrentTarget) || generation != _player.TargetGeneration) return false;
         var restricted = _player.Combatant.Effects.Restrictions;
@@ -217,14 +217,14 @@ public class SkillSystem
             var skill = _specials[i];
             int life = _player.LifeGeneration;
             skill.Tick();
-            if (_player == null || _player.IsDead || !_player.isActiveAndEnabled || life != _player.LifeGeneration ||
+            if (_player == null || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled || life != _player.LifeGeneration ||
                 i >= _specials.Count || _specials[i] != skill) return;
 
             if (!skill.IsSelfTriggered || !skill.IsReady || Time.time < _busyUntil ||
                 (_player.Combatant.Effects.Restrictions & ControlRestriction.Skill) != 0) continue;
             var set = CombatSet.Capture();
             if (set.IsCurrent && skill.CanExecute() && set.IsCurrent &&
-                _player != null && _player.isActiveAndEnabled && !_player.IsDead && life == _player.LifeGeneration &&
+                _player != null && _player.isActiveAndEnabled && !_player.Combatant.Health.IsDead && life == _player.LifeGeneration &&
                 i < _specials.Count && _specials[i] == skill)
             {
                 float busy = skill.Execute();

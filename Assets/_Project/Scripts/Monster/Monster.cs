@@ -193,12 +193,13 @@ namespace Scripts.Monster
 			InitializeCombatant(stat);
 		}
 
-		private void InitializeCombatant(MonsterStat stat)
+		private void InitializeCombatant(MonsterStat stat, long defense = 0)
 		{
 			Combatant.Initialize(new CombatStatInput
 			{
 				IsMonster = true,
 				MaxHP = stat._hp,
+				Defense = defense,
 				Attack = checked((long)stat._atk),
 				MoveSpeed = (float)stat._moveSpeed,
 				AttackInterval = (float)stat._atkSpeed
@@ -274,7 +275,7 @@ namespace Scripts.Monster
 		private void HandleDamage(DamageResult hit, bool died)
 		{
 			if (!isActiveAndEnabled) return;
-			DamageTextBridge.ShowWorld(HeadPosition, hit.Damage);
+			DamageTextBridge.ShowWorld(HeadPosition, hit.Damage, hit.IsCritical);
 			_hitFlash?.Play();
 			if (!died) return;
 
@@ -358,7 +359,7 @@ namespace Scripts.Monster
 
         public bool IsBalanceBoss { get; private set; }
         public KingdomIdle.Balance.BalanceMath.Enemy BalanceReward { get; private set; }
-        public void ApplyBalance(KingdomIdle.Balance.BalanceMath.Enemy numbers, bool boss, bool ranged, bool mimic, float moveSpeed = 0, float attackIntervalSec = 0)
+        public void ApplyBalance(KingdomIdle.Balance.BalanceMath.Enemy numbers, bool boss, bool ranged, bool mimic, float moveSpeed = 0, float attackIntervalSec = 0, long defense = 0)
         {
             BalanceReward = numbers; IsBalanceBoss = boss;
             Exp = numbers.Experience; Ratio = 1;
@@ -366,7 +367,7 @@ namespace Scripts.Monster
             _detectRadius = 8f;
             InitializeCombatant(new MonsterStat(numbers.HP, 0, checked((ulong)numbers.Attack),
                 moveSpeed > 0 ? moveSpeed : mimic ? 1.2 : 1.5,
-                attackIntervalSec > 0 ? attackIntervalSec : boss || mimic ? 1.5 : 1.0));
+                attackIntervalSec > 0 ? attackIntervalSec : boss || mimic ? 1.5 : 1.0), defense);
         }
 
 		// ── 넉백 ──

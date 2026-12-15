@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 
 namespace KingdomIdle.UGUI
@@ -22,6 +23,7 @@ namespace KingdomIdle.UGUI
         private static bool _pickingMode;
         private static int _candidate = -1;
         private static MageTowerManager _subscribedManager;
+        private static long _displayedPartyAttack;
 
         public static bool IsOpen => _view != null && _view.gameObject.activeSelf;
         public static void RefreshIfOpen() { if (IsOpen) Refresh(); }
@@ -127,9 +129,25 @@ namespace KingdomIdle.UGUI
             RefreshActions(mgr);
         }
 
+        private static void OnPermanentInputsChanged()
+        {
+            var mgr = MageTowerManager.Instance;
+            if (!IsOpen || mgr == null || _displayedPartyAttack == mgr.PermanentPartyAttack) return;
+            _displayedPartyAttack = mgr.PermanentPartyAttack;
+            // 숫자 표기 전환 때도 새 위력을 쓰도록 피해 문구와 바인딩만 함께 바꾼다.
+            foreach (var entry in _cells)
+            {
+                int id = entry.Key;
+                if (entry.Value == null || !mgr.IsOwned(id)) continue;
+                var skill = mgr.GetSkillById(id);
+                if (skill != null) entry.Value.SetPower(skill, true, mgr.GetEffectiveDamage(id), mgr.IsBloomEnabled(id));
+            }
+        }
+
         private static void RebuildInventory(MageTowerManager mgr)
         {
             if (_view == null || _view.invGrid == null) return;
+            _displayedPartyAttack = mgr.PermanentPartyAttack;
             _equippableItems.Clear();
 
             var catalog = UIManager.Instance != null ? UIManager.Instance.Catalog : null;
@@ -238,12 +256,14 @@ namespace KingdomIdle.UGUI
             Unsubscribe();
             if (mgr == null) return;
             _subscribedManager = mgr;
+            PartyPassiveEffectController.PermanentInputsChanged += OnPermanentInputsChanged;
             mgr.OnActionCompleted += OnActionCompleted;
             mgr.OnStateChanged += RefreshIfOpen;
         }
 
         private static void Unsubscribe()
         {
+            PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
             if (_subscribedManager != null)
             {
                 _subscribedManager.OnActionCompleted -= OnActionCompleted;

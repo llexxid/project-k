@@ -36,7 +36,7 @@ public sealed class BasicAttackProjectile : ActiveSkill
     {
         var target = _player.CurrentTarget;
         if (target == null || !target.isActiveAndEnabled || target.AllocGen != _player.TargetGeneration ||
-            target.MonAction == eMonsterAction.Dead) return false;
+            target.Combatant.Health.IsDead) return false;
 
         float dist = Vector2.Distance(_player.VfxFootPosition, target.targetPos);
         return dist <= _range;

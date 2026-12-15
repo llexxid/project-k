@@ -30,11 +30,7 @@ namespace KingdomIdle.UGUI
             }
             if (nameLabel != null) nameLabel.text = skill.DisplayName(bloom);
             if (stateLabel != null) { stateLabel.text = equipped ? "◆ 장착 중" : bloom ? "개화" : owned ? "보유" : "미보유"; stateLabel.color = equipped ? UguiTheme.BronzeLight : bloom ? MageSkillPresentation.BloomAccent : UguiTheme.TextSecondary; }
-            Action refresh = () => {
-                if (dmgLabel == null) return;
-                dmgLabel.text = !owned ? "미보유 · 자세히" : MageSkillPresentation.PowerSummary(skill, power, bloom);
-            };
-            NumberNotationBinding.Bind(this, refresh); refresh();
+            SetPower(skill, owned, power, bloom);
             if (button != null)
             {
                 button.onClick.RemoveAllListeners();
@@ -42,6 +38,15 @@ namespace KingdomIdle.UGUI
                 if (onClick != null) button.onClick.AddListener(() => onClick());
             }
             if (canvasGroup != null) { canvasGroup.alpha = 1f; canvasGroup.interactable = true; canvasGroup.blocksRaycasts = true; }
+        }
+
+        internal void SetPower(MageTowerSkillSO skill, bool owned, long power, bool bloom)
+        {
+            Action refresh = () => {
+                if (dmgLabel == null) return;
+                dmgLabel.text = !owned ? "미보유 · 자세히" : MageSkillPresentation.PowerSummary(skill, power, bloom);
+            };
+            NumberNotationBinding.Bind(this, refresh); refresh();
         }
     }
 }

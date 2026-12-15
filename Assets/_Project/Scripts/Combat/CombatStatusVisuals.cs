@@ -19,8 +19,8 @@ namespace KingdomIdle.Combat
         void Awake() { _monster = GetComponent<Monster>(); _player = GetComponent<Player>(); }
         void LateUpdate()
         {
-            bool alive = _monster != null ? _monster.isActiveAndEnabled && _monster.MonAction != eMonsterAction.Dead :
-                _player != null && _player.isActiveAndEnabled && !_player.IsDead;
+            bool alive = _monster != null ? _monster.isActiveAndEnabled && !_monster.Combatant.Health.IsDead :
+                _player != null && _player.isActiveAndEnabled && !_player.Combatant.Health.IsDead;
             if (!alive) { enabled = false; return; }
             var art = CombatStatusArt.Current;
             if (art == null) { enabled = false; return; }

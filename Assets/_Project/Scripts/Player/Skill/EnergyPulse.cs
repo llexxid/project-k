@@ -43,7 +43,7 @@ public sealed class EnergyPulse : ActiveSkill
 
     public override bool CanExecute()
     {
-        if (!_player.isActiveAndEnabled || _player.IsDead || _isPlaying) return false;
+        if (!_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || _isPlaying) return false;
         _targets.Clear();
         foreach (var mon in CombatMotion.Monsters)
             if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
@@ -57,7 +57,7 @@ public sealed class EnergyPulse : ActiveSkill
         return false;
     }
 
-    private bool InRange(Monster mon) => mon != null && mon.isActiveAndEnabled && mon.MonAction != eMonsterAction.Dead &&
+    private bool InRange(Monster mon) => mon != null && mon.isActiveAndEnabled && !mon.Combatant.Health.IsDead &&
         ((Vector2)(mon.transform.position-_player.transform.position)).sqrMagnitude <= _triggerRange*_triggerRange;
 
     public override float Execute()
@@ -86,11 +86,11 @@ public sealed class EnergyPulse : ActiveSkill
         {
             var (mon, generation) = _targets[i];
             if (!_set.IsCurrent || _player.LifeGeneration != _lifeGeneration) return;
-            if (mon == null || !mon.isActiveAndEnabled || mon.AllocGen != generation || mon.MonAction == eMonsterAction.Dead) continue;
+            if (mon == null || !mon.isActiveAndEnabled || mon.AllocGen != generation || mon.Combatant.Health.IsDead) continue;
             CombatDiagnostics.Record(mon.IsBalanceBoss ? "pulse-boss-immune" : "pulse-control",_player,mon);
             if (!mon.TakeHit(_attack, out _) || mon == null || mon.AllocGen != generation ||
-                !mon.isActiveAndEnabled || mon.MonAction == eMonsterAction.Dead || !_set.IsCurrent || mon.IsBalanceBoss ||
-                _player == null || _player.IsDead || _player.LifeGeneration != _lifeGeneration) continue;
+                !mon.isActiveAndEnabled || mon.Combatant.Health.IsDead || !_set.IsCurrent || mon.IsBalanceBoss ||
+                _player == null || _player.Combatant.Health.IsDead || _player.LifeGeneration != _lifeGeneration) continue;
 
             Vector2 dir = ((Vector2)mon.transform.position - (Vector2)_player.transform.position).normalized;
             if (dir.sqrMagnitude < .001f) dir = _player.transform.localScale.x < 0 ? Vector2.left : Vector2.right;
@@ -103,7 +103,7 @@ public sealed class EnergyPulse : ActiveSkill
     public override void Tick()
     {
         if (!_isPlaying) return;
-        if (!_set.IsCurrent || _player.IsDead || !_player.isActiveAndEnabled || _player.LifeGeneration != _lifeGeneration)
+        if (!_set.IsCurrent || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled || _player.LifeGeneration != _lifeGeneration)
         { CancelCast(); return; }
         if (_impactPending && Time.time >= _impactTime) { _impactPending = false; Impact(); }
         if (_isPlaying && Time.time >= _playEndTime)

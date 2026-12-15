@@ -23,7 +23,7 @@ public partial class Player
 
     private void LateUpdate()
     {
-        if (!IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
+        if (!Combatant.Health.IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
         {
             Vector2 feet = VfxFootPosition;
             Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(transform, CombatMotion.PlayerRadius, 1.2f)) - feet;
@@ -39,13 +39,13 @@ public partial class Player
     {
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);
-        if (this == null || !isActiveAndEnabled || IsDead || life != LifeGeneration) return;
+        if (this == null || !isActiveAndEnabled || Combatant.Health.IsDead || life != LifeGeneration) return;
         Combatant.Effects.GrantShield(amount, CombatMotion.DurationUs(duration), PlayerIndex);
     }
 
     private void OnEffectsChanged()
     {
-        if (!isActiveAndEnabled || IsDead) return;
+        if (!isActiveAndEnabled || Combatant.Health.IsDead) return;
         var effects = Combatant.Effects;
         if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Shield)) != 0)
             CombatStatusVisuals.Ensure(this);

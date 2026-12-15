@@ -33,7 +33,7 @@ namespace Scripts.Monster
         private float TongueLane => Mathf.Max(CombatMotion.MeleeImpactLane, _bodyHeight * .45f);
         public float BodyRadius => Mathf.Clamp(_bodyHeight * .34f, .19f, .5f);
         public bool IsAttackLocked => Time.time < _attackEnds;
-        public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.IsDead &&
+        public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.Combatant.Health.IsDead &&
             Combatant.Effects.Find(StatusType.Taunt)?.SourceGeneration == _tauntOwner.LifeGeneration &&
             CombatMotion.Players.Contains(_tauntOwner);
         public Player TauntOwner => HasTaunt ? _tauntOwner : null;
@@ -62,19 +62,19 @@ namespace Scripts.Monster
         // 대상의 마지막 주기 피해가 같은 프레임의 공격보다 먼저 끝날 수 있다.
         internal static bool AdvanceTarget(Player target, int generation)
         {
-            if (target == null || !target.isActiveAndEnabled || target.IsDead || target.LifeGeneration != generation) return false;
+            if (target == null || !target.isActiveAndEnabled || target.Combatant.Health.IsDead || target.LifeGeneration != generation) return false;
             target.Combatant.Tick(CombatMotion.NowUs);
-            return target != null && target.isActiveAndEnabled && !target.IsDead && target.LifeGeneration == generation;
+            return target != null && target.isActiveAndEnabled && !target.Combatant.Health.IsDead && target.LifeGeneration == generation;
         }
 
         public bool TryTaunt(Player knight)
         {
-            if (knight == null || !knight.isActiveAndEnabled || knight.IsDead) return false;
+            if (knight == null || !knight.isActiveAndEnabled || knight.Combatant.Health.IsDead) return false;
             var set = CombatSet.Capture();
             int life = AllocGen, ownerLife = knight.LifeGeneration;
             if (!AdvanceTarget(knight, ownerLife) || life != AllocGen ||
                 !AdvanceCombat() || !set.IsCurrent || knight == null ||
-                !knight.isActiveAndEnabled || knight.IsDead || knight.LifeGeneration != ownerLife ||
+                !knight.isActiveAndEnabled || knight.Combatant.Health.IsDead || knight.LifeGeneration != ownerLife ||
                 !CombatMotion.Players.Contains(knight) || HasTaunt) return false;
             if (!Combatant.Effects.ApplyTaunt(knight.PlayerIndex, ownerLife)) return false;
             if (life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
@@ -137,12 +137,12 @@ namespace Scripts.Monster
         {
             ValidateTaunt();
             if (HasTaunt) { SetTarget(_tauntOwner); return; }
-            if (Target is Player current && current.isActiveAndEnabled && !current.IsDead) return;
+            if (Target is Player current && current.isActiveAndEnabled && !current.Combatant.Health.IsDead) return;
             SetTarget(null);
             Player best = null; float nearest = float.MaxValue;
             foreach (var candidate in CombatMotion.Players)
             {
-                if (candidate == null || candidate.IsDead) continue;
+                if (candidate == null || candidate.Combatant.Health.IsDead) continue;
                 float distance = (candidate.VfxFootPosition - FootPosition).sqrMagnitude;
                 if (distance < nearest) { nearest = distance; best = candidate; }
             }
@@ -152,7 +152,7 @@ namespace Scripts.Monster
         public bool CanReachTarget()
         {
             AcquireTarget();
-            if (Target is not Player player || player.IsDead) return false;
+            if (Target is not Player player || player.Combatant.Health.IsDead) return false;
             Vector2 delta = player.VfxFootPosition - FootPosition;
             // The tongue can strike an adjacent body; melee's .52 minimum and narrow lane do not apply.
             if (_usesTongueAttack) return Mathf.Abs(delta.x) <= AttackRadius && Mathf.Abs(delta.y) <= TongueLane;
@@ -164,7 +164,7 @@ namespace Scripts.Monster
         public void ApproachTarget()
         {
             if (IsAttackLocked || _monAI.IsAbort || (Combatant.Effects.Restrictions & ControlRestriction.Move) != 0) return;
-            if (Target is not Player player || player.IsDead) { SetIdle(); return; }
+            if (Target is not Player player || player.Combatant.Health.IsDead) { SetIdle(); return; }
             Vector2 current = FootPosition, target = player.VfxFootPosition;
             Vector2 destination = IsRangedAttack ? target : CombatMotion.Approach(current, target, AttackRadius, Mathf.Abs(GetInstanceID()));
             if (_retreatAfterAttack)
@@ -310,7 +310,7 @@ namespace Scripts.Monster
             float distance = AttackRadius * AttackRadius * .75f * .75f;
             foreach (var player in CombatMotion.Players)
             {
-                if (player == null || !player.isActiveAndEnabled || player.IsDead) continue;
+                if (player == null || !player.isActiveAndEnabled || player.Combatant.Health.IsDead) continue;
                 float candidate = (player.VfxFootPosition - FootPosition).sqrMagnitude;
                 if (candidate < distance) { distance = candidate; nearest = player; }
             }

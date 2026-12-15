@@ -7,14 +7,15 @@ namespace Scripts.Core
     [Serializable]
     public struct StageEnemyData
     {
-        [SerializeField] private long _hp, _attack, _gold, _experience;
+        [SerializeField] private long _hp, _attack, _gold, _experience, _defense;
         [SerializeField] private float _moveSpeed, _attackIntervalSec;
         public BalanceMath.Enemy Numbers => new(_hp, _attack, _gold, _experience);
+        public long Defense => _defense;
         public float MoveSpeed => _moveSpeed;
         public float AttackIntervalSec => _attackIntervalSec;
         public bool IsValid => _hp > 0 && _attack > 0 && _gold >= 0 && _experience >= 0 && _moveSpeed > 0 && _attackIntervalSec > 0;
-        public StageEnemyData(long hp, long attack, long gold, long experience, float moveSpeed, float interval)
-        { _hp = hp; _attack = attack; _gold = gold; _experience = experience; _moveSpeed = moveSpeed; _attackIntervalSec = interval; }
+        public StageEnemyData(long hp, long attack, long gold, long experience, float moveSpeed, float interval, long defense = 0)
+        { _hp = hp; _attack = attack; _gold = gold; _experience = experience; _defense = defense; _moveSpeed = moveSpeed; _attackIntervalSec = interval; }
     }
 
     [Serializable]

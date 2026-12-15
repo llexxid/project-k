@@ -24,7 +24,7 @@ namespace KingdomIdle.Combat
         internal static void Launch(GameObject prefab, Monster owner, Player target, Vector3 start, float speed,
             float arc, float angleOffset, in AttackSnapshot attack, CombatSet set)
         {
-            if (prefab == null || owner == null || target == null || target.IsDead) return;
+            if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
             MonsterProjectile shot = null;
             while (pool.Count > 0 && shot == null) shot = pool.Pop();
@@ -53,7 +53,7 @@ namespace KingdomIdle.Combat
         {
             if (!_flying) return;
             if (!_set.IsCurrent || _owner == null || !_owner.isActiveAndEnabled || _owner.AllocGen != _ownerGeneration ||
-                _target == null || !_target.isActiveAndEnabled || _target.IsDead || _target.LifeGeneration != _targetGeneration)
+                _target == null || !_target.isActiveAndEnabled || _target.Combatant.Health.IsDead || _target.LifeGeneration != _targetGeneration)
             { Release(); return; }
             _elapsed += Time.deltaTime;
             float t = Mathf.Clamp01(_elapsed / _duration);

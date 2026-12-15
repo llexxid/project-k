@@ -10,6 +10,8 @@ namespace KingdomIdle.Combat
     {
         private const int Slots = 3;
         private static Change _current;
+        // 반올림한 최종값이 같아도 원래 입력을 표시하는 화면은 갱신해야 한다.
+        internal static event Action PermanentInputsChanged;
 
         public static IDisposable BeginChange()
         {
@@ -69,21 +71,35 @@ namespace KingdomIdle.Combat
                     catch (Exception ex) { failure ??= ex; }
                 }
                 if (failure != null) throw failure;
-                if (Completed == null) return;
-                foreach (Action notify in Completed.GetInvocationList())
-                {
-                    if (Account != LocalProgression.AccountGeneration) break;
-                    try { notify(); }
-                    catch (Exception ex) { UnityEngine.Debug.LogException(ex); }
-                }
+                if (_actors.Count != 0) Notify(PermanentInputsChanged, Account);
+                Notify(Completed, Account);
+            }
+        }
+
+        private static void Notify(Action listeners, long account)
+        {
+            if (listeners == null) return;
+            foreach (Action notify in listeners.GetInvocationList())
+            {
+                if (account != LocalProgression.AccountGeneration) break;
+                try { notify(); }
+                catch (Exception ex) { UnityEngine.Debug.LogException(ex); }
             }
         }
 
         internal static bool Prepare(Combatant actor)
         {
             if (_current != null) return _current.Prepare(actor);
+            long account = LocalProgression.AccountGeneration;
             actor.Tick(CombatMotion.NowUs);
-            return true;
+            return account == LocalProgression.AccountGeneration;
+        }
+
+        internal static void ApplyInput(Combatant actor, in CombatStatInput input)
+        {
+            long account = LocalProgression.AccountGeneration;
+            actor.SetInput(input);
+            if (_current == null) Notify(PermanentInputsChanged, account);
         }
 
         internal static void AfterChange(Action notify)

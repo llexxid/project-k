@@ -4,6 +4,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using KingdomIdle.Gacha;
 using KingdomIdle.MageTower;
 using Newtonsoft.Json;
@@ -113,7 +114,7 @@ namespace KingdomIdle.UGUI
                                 StartCoroutine(KingdomIdle.Combat.CombatPresentationAcceptance.Run(result=>Write(c.id,new{result,state=Snapshot()})));
                                 continue;
                             case "status-fixture":
-                                var statusTarget=KingdomIdle.Combat.CombatMotion.Monsters.First(m=>m!=null&&m.MonAction!=eMonsterAction.Dead);
+                                var statusTarget=KingdomIdle.Combat.CombatMotion.Monsters.First(m=>m!=null&&!m.Combatant.Health.IsDead);
                                 if(c.value==0)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Stun,4,0);
                                 if(c.value==1)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Slow,4,.25f,slowStyle:KingdomIdle.Combat.SlowVisualKind.Venom);
                                 if(c.value==2)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Slow,4,.20f,slowStyle:KingdomIdle.Combat.SlowVisualKind.Void);
@@ -280,19 +281,28 @@ namespace KingdomIdle.UGUI
                 manualAuto=MageTowerManager.Instance?.IsAutoEnabled(),
                 equipmentCards=FindObjectsByType<EquipCellView>(FindObjectsSortMode.None).Count(x=>x.isActiveAndEnabled),
                 aim=aimGraphic==null?null:new{valid=aimGraphic.valid,size=new[]{aimSize.x,aimSize.y}},
-                party=players?.Select(p=>new{p.PlayerIndex,id=p.GetInstanceID(),active=p.isActiveAndEnabled,dead=p.IsDead,job=p.playerStatus.JobName,atk=p.Combatant.Stats.Final.Attack,hp=p.Combatant.Health.CurrentHP,maxHP=p.Combatant.Stats.Final.MaxHP,ratio=p.Combatant.Health.Ratio,position=new[]{p.transform.position.x,p.transform.position.y,p.transform.position.z},feet=new[]{p.VfxFootPosition.x,p.VfxFootPosition.y},action=p.CurrentAction.ToString(),target=p.CurrentTarget?.gameobj?.name}).ToArray(),
+                party=players?.Select(p=>new{p.PlayerIndex,id=p.GetInstanceID(),active=p.isActiveAndEnabled,dead=p.Combatant.Health.IsDead,job=p.playerStatus.JobName,atk=p.Combatant.Stats.Final.Attack,hp=p.Combatant.Health.CurrentHP,maxHP=p.Combatant.Stats.Final.MaxHP,ratio=p.Combatant.Health.Ratio,position=new[]{p.transform.position.x,p.transform.position.y,p.transform.position.z},feet=new[]{p.VfxFootPosition.x,p.VfxFootPosition.y},action=p.CurrentAction.ToString(),target=p.CurrentTarget?.gameobj?.name}).ToArray(),
                 cp=CombatPowerCalculator.CalculatePartyPowerV1(players),mage=s.MageSkills,slot=s.MageSlots,
                 mageEvents=MageSkillDiagnostics.Events.ToArray(),
                 peakShakeOffset=_peakShakeOffset,screenShake=GamePresentationSettings.ScreenShake,
                 combatEvents=KingdomIdle.Combat.CombatDiagnostics.Events.ToArray(),
                 combatParty=players?.Select(p=>new{p.PlayerIndex,p.Combatant.Health.ShieldHP,p.BasicAttackSerial,p.LifeGeneration,facing=p.transform.localScale.x,sprite=p.GetComponent<SpriteRenderer>()?.sprite?.name,retreat=p.playerOrder?._move?.IsRetreating}).ToArray(),
                 mageCooldown=Enumerable.Range(0,5).Select(i=>new{slot=i,casting=MageTowerManager.Instance?.IsCasting(i),ratio=MageTowerManager.Instance?.GetCooldownRatio(i)}).ToArray(),
-                crowdControl=FindObjectsByType<KingdomIdle.Combat.MonsterCCState>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>new{target=x.name,active=x.enabled,kind=x.DiagnosticKind,remaining=x.DiagnosticRemaining}).ToArray(),
+                crowdControl=FindObjectsByType<KingdomIdle.Combat.MonsterCCState>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>
+                {
+                    var effects = x.GetComponent<Scripts.Monster.Monster>().Combatant.Effects;
+                    string kind = (effects.State & CombatState.Stun) != 0 ? "Stun" :
+                        (effects.State & CombatState.Slow) != 0 ? "Slow" : "None";
+                    long end = 0;
+                    foreach (var effect in effects.ActiveEffects)
+                        if (effect.Status is StatusType.Stun or StatusType.Slow) end = Math.Max(end, effect.ExpiresUs);
+                    return new { target=x.name, active=x.enabled, kind, remaining=Math.Max(0L,end-CombatMotion.NowUs)/1000000f };
+                }).ToArray(),
                 mageVisuals=FindObjectsByType<KingdomIdle.Combat.PooledSpellVfx>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>new{x.name,generation=x.SpawnGen,position=new[]{x.transform.position.x,x.transform.position.y},renderers=x.GetComponentsInChildren<SpriteRenderer>().Select(r=>new{r.name,sprite=r.sprite?.name,alpha=r.color.a,size=new[]{r.bounds.size.x,r.bounds.size.y},localPosition=new[]{r.transform.localPosition.x,r.transform.localPosition.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray()}).ToArray(),
                 statusVisuals=FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None).Where(r=>r.enabled&&r.name.StartsWith("Status_")).Select(r=>new{r.name,sprite=r.sprite?.name,position=new[]{r.transform.position.x,r.transform.position.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray(),
                 time=Time.time,timeScale=Time.timeScale,
-                monsters=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && m.MonAction!=eMonsterAction.Dead).Select(m=>new{type=m.Type.ToString(),m.BalanceReward,m.IsBalanceBoss,m.FacingDir,tauntOwner=m.TauntOwner?.PlayerIndex,position=new[]{m.transform.position.x,m.transform.position.y,m.transform.position.z},hp=m.Combatant.Health.Ratio,action=m.MonAction.ToString(),colliders=m.GetComponentsInChildren<Collider2D>().Select(c=>c.enabled).ToArray()}).ToArray(),
-                visualBounds=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && m.MonAction!=eMonsterAction.Dead).Select(m=>{
+                monsters=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && !m.Combatant.Health.IsDead).Select(m=>new{type=m.Type.ToString(),m.BalanceReward,m.IsBalanceBoss,m.FacingDir,tauntOwner=m.TauntOwner?.PlayerIndex,position=new[]{m.transform.position.x,m.transform.position.y,m.transform.position.z},hp=m.Combatant.Health.Ratio,action=m.MonAction.ToString(),colliders=m.GetComponentsInChildren<Collider2D>().Select(c=>c.enabled).ToArray()}).ToArray(),
+                visualBounds=FindObjectsByType<Scripts.Monster.Monster>(FindObjectsSortMode.None).Where(m=>m.isActiveAndEnabled && !m.Combatant.Health.IsDead).Select(m=>{
                     var renderer=m.GetComponentInChildren<SpriteRenderer>();var camera=Camera.main;
                     var min=renderer!=null && camera!=null?camera.WorldToViewportPoint(renderer.bounds.min):Vector3.zero;
                     var max=renderer!=null && camera!=null?camera.WorldToViewportPoint(renderer.bounds.max):Vector3.zero;
@@ -306,6 +316,197 @@ namespace KingdomIdle.UGUI
                 lastError=LocalProgression.LastError};
         }
         private void Write(string id,object data)=>File.WriteAllText(Path.Combine(_directory,"balance-"+id+".json"),JsonConvert.SerializeObject(data,Formatting.Indented));
+    }
+}
+#elif COMBAT_DEVICE_QA && UNITY_ANDROID && !UNITY_EDITOR && !DEVELOPMENT_BUILD && !LOBBY_DEVICE_QA && !ENVIRONMENT_SIMULATION_QA
+using System;
+using KingdomIdle.Combat;
+using Scripts.Core.Manager;
+using Scripts.Monster;
+using Unity.Profiling;
+using UnityEngine;
+
+namespace KingdomIdle.UGUI
+{
+    // 일반 로그인과 관측을 분리한다. 프레임의 합계만 logcat으로 남긴다.
+    public sealed class BalanceDeviceProbe : MonoBehaviour
+    {
+        private readonly float[] _times = new float[480];
+        private readonly (Monster monster, int life)[] _seen = new (Monster, int)[64];
+        private int _next, _warmup = 3;
+        private double _end;
+        private bool _paused, _threadSupported, _frameSupported;
+        private long _threadStart;
+        private ProfilerRecorder _recorder;
+        private Window _window;
+
+        private struct Window
+        {
+            public int count, over33, over50, collections, battle, stopped;
+            public int peak, peakPlayers, peakMonsters, peakFrame, full, effects, perActor;
+            public int stun, slow, taunt, poison, shield, reused, reuseEffects, reuseState;
+            public long bytes;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void Observe()
+        {
+            var root = new GameObject(nameof(BalanceDeviceProbe));
+            DontDestroyOnLoad(root);
+            root.AddComponent<BalanceDeviceProbe>();
+        }
+
+        private void Awake()
+        {
+            _end = Time.realtimeSinceStartupAsDouble + 1800;
+            try { _recorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
+            catch (Exception) { _recorder = default; }
+            try
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                var control = new byte[16384];
+                _threadSupported = GC.GetAllocatedBytesForCurrentThread() - before >= control.Length;
+                GC.KeepAlive(control);
+            }
+            catch (Exception) { _threadSupported = false; }
+        }
+
+        private long FrameBytes()
+        {
+            try { return _recorder.Valid && _recorder.Count > 0 ? _recorder.LastValue : -1; }
+            catch (Exception) { return -1; }
+        }
+
+        private void Begin()
+        {
+            _window = new Window { collections = GC.CollectionCount(0) };
+            if (_threadSupported) _threadStart = GC.GetAllocatedBytesForCurrentThread();
+        }
+
+        private void LateUpdate()
+        {
+            if (_paused) return;
+            if (Time.realtimeSinceStartupAsDouble >= _end)
+            {
+                Report("end");
+                Destroy(gameObject);
+                return;
+            }
+            if (_warmup > 0)
+            {
+                _frameSupported |= FrameBytes() >= 16384;
+                if (--_warmup == 0) Begin();
+                return;
+            }
+
+            ref var w = ref _window;
+            float ms = Time.unscaledDeltaTime * 1000f;
+            _times[w.count++] = ms;
+            if (ms > 1000f / 30) w.over33++;
+            if (ms > 50) w.over50++;
+            if (_frameSupported)
+            {
+                long bytes = FrameBytes();
+                if (bytes < 0) _frameSupported = false;
+                else w.bytes += bytes;
+            }
+
+            if (Time.timeScale == 0) w.stopped++;
+            else if (StageManager.Instance != null &&
+                     StageManager.Instance.CurrentSession is { IsBattleRunning: true, HasPendingResult: false }) w.battle++;
+            int players = 0, monsters = 0, effects = 0;
+            foreach (var player in CombatMotion.Players)
+            {
+                if (player == null || !player.isActiveAndEnabled || player.Combatant.Health.IsDead) continue;
+                players++;
+                effects += Count(player.Combatant.Effects);
+            }
+            foreach (var enemy in CombatMotion.Monsters)
+            {
+                if (enemy == null || !enemy.isActiveAndEnabled || enemy.Combatant.Health.IsDead) continue;
+                monsters++;
+                effects += Count(enemy.Combatant.Effects);
+                ObserveLife(enemy);
+            }
+            if (players + monsters > w.peak)
+            {
+                w.peak = players + monsters;
+                w.peakPlayers = players;
+                w.peakMonsters = monsters;
+                w.peakFrame = Time.frameCount;
+            }
+            if (players == 3 && monsters == 6) w.full++;
+            w.effects = Math.Max(w.effects, effects);
+            if (w.count == _times.Length)
+            {
+                Report("sample");
+                Begin();
+            }
+        }
+
+        private int Count(StatusEffectController effects)
+        {
+            var state = effects.State;
+            if ((state & CombatState.Stun) != 0) _window.stun++;
+            if ((state & CombatState.Slow) != 0) _window.slow++;
+            if ((state & CombatState.Taunt) != 0) _window.taunt++;
+            if ((state & CombatState.Poison) != 0) _window.poison++;
+            if ((state & CombatState.Shield) != 0) _window.shield++;
+            int count = effects.ActiveEffects.Count;
+            _window.perActor = Math.Max(_window.perActor, count);
+            return count;
+        }
+
+        private void ObserveLife(Monster enemy)
+        {
+            // 재할당 뒤 처음 관측한 프레임이다. 그 사이 새로 걸린 효과도 포함된다.
+            for (int i = 0; i < _seen.Length; i++)
+            {
+                ref var entry = ref _seen[i];
+                if (!ReferenceEquals(entry.monster, enemy)) continue;
+                if (entry.life == enemy.AllocGen) return;
+                entry.life = enemy.AllocGen;
+                _window.reused++;
+                if (enemy.Combatant.Effects.ActiveEffects.Count != 0) _window.reuseEffects++;
+                if (enemy.Combatant.Effects.State != CombatState.None) _window.reuseState++;
+                return;
+            }
+            _seen[_next] = (enemy, enemy.AllocGen);
+            _next = (_next + 1) % _seen.Length;
+        }
+
+        private void Report(string reason)
+        {
+            var w = _window;
+            int n = w.count;
+            if (n == 0)
+            {
+                Debug.Log($"[CombatQA] {reason} n=0");
+                return;
+            }
+            long thread = _threadSupported ? GC.GetAllocatedBytesForCurrentThread() - _threadStart : -1;
+            int collections = GC.CollectionCount(0) - w.collections;
+            Array.Sort(_times, 0, n);
+            float median = (_times[(n-1)/2] + _times[n/2]) * .5f;
+            Debug.Log(FormattableString.Invariant($"[CombatQA] {reason} frame={Time.frameCount} n={n} battle={w.battle} stopped={w.stopped} median={median:F2} p95={_times[(95*n-1)/100]:F2} max={_times[n-1]:F2} over33={w.over33} over50={w.over50} players={w.peakPlayers} monsters={w.peakMonsters} peakFrame={w.peakFrame} full={w.full} fxMax={w.effects} actorMax={w.perActor} stun={w.stun} slow={w.slow} taunt={w.taunt} poison={w.poison} shield={w.shield} reused={w.reused} reuseFx={w.reuseEffects} reuseState={w.reuseState} gc={collections} frameBytes={(_frameSupported && w.bytes > 0 ? w.bytes : -1)} threadBytes={thread}"));
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (_paused == paused) return;
+            _paused = paused;
+            if (paused) Report("pause");
+            else
+            {
+                Debug.Log("[CombatQA] resume");
+                if (_warmup == 0) Begin();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_recorder.Valid) _recorder.Dispose();
+        }
     }
 }
 #endif

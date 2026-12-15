@@ -28,7 +28,7 @@ namespace KingdomIdle.Combat
         internal static void Launch(ShamanTotemStrike prefab, Monster owner, Player target,
             in AttackSnapshot attack, CombatSet set)
         {
-            if (prefab == null || owner == null || target == null || target.IsDead) return;
+            if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
             ShamanTotemStrike effect = null;
             while (pool.Count > 0 && effect == null) effect = pool.Pop();
@@ -53,7 +53,7 @@ namespace KingdomIdle.Combat
             {
                 float nearest = float.MaxValue;
                 foreach (var player in CombatMotion.Players)
-                    if (player != null && player.isActiveAndEnabled && !player.IsDead)
+                    if (player != null && player.isActiveAndEnabled && !player.Combatant.Health.IsDead)
                         nearest = Mathf.Min(nearest, ((Vector2)player.VfxFootPosition - candidate).sqrMagnitude);
                 return nearest;
             }

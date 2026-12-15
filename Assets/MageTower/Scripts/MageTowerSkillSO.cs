@@ -65,6 +65,7 @@ namespace KingdomIdle.MageTower
         public GameObject bloomCastingPrefab;
         public GameObject bloomSecondaryPrefab;
         public bool IsHealing => spellKind == MageSpellKind.Sanctuary;
+        public float CriticalChanceFor(bool bloom) => IsHealing ? 0f : bloom ? bloomCriticalChance : criticalChance;
 
         [Header("SFX")]
         [Tooltip("스킬 발동 시 1회 재생되는 SFX 이름 (eSFXType 항목과 정확히 일치해야 함)")]
