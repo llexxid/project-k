@@ -230,11 +230,35 @@ namespace Scripts.Core.SO
                 source.SpawnPointSetId, source.FlowConfigId, "main-" + chapter + "-" + wave, source.TimeLimitSec,
                 source.LoopSpawnIntervalSec, source.LoopSpawnAliveThreshold, source.HasBgm, source.BgmType, source.Enabled, entries);
             var encounter = source.Encounter;
-            record.SetEncounter(new StageEncounterData(encounter.EnvironmentPoolId, encounter.BatchDelaySec,
-                encounter.ResetTimerPerEnemy, _endless.DropRate(chapter, wave), 0, 0, _endless.FirstClear(wave)));
+            var pool = encounter.EnvironmentPoolId;
+            var preset = EndlessField(chapter, wave, ref pool);
+            record.SetEncounter(new StageEncounterData(pool, encounter.BatchDelaySec,
+                encounter.ResetTimerPerEnemy, _endless.DropRate(chapter, wave), 0, 0, _endless.FirstClear(wave), preset));
             if (_endlessCache.Count >= 128) _endlessCache.Clear();
             _endlessCache.Add(id, record);
             return true;
+        }
+
+        // 첫 지역 순환은 14·17, 33·36, 52·53번 전장이다. 이후 지역별로 다섯 장을 순환한다.
+        private string EndlessField(int chapter, int wave, ref string pool)
+        {
+            const string suffix = "/Main";
+            if ((wave != 4 && wave != 8) || string.IsNullOrEmpty(pool) || !pool.EndsWith(suffix, StringComparison.Ordinal))
+                return null;
+
+            string region = pool.Substring(0, pool.Length - suffix.Length);
+            int theme = (chapter - 4) % 3;
+            int first = wave == 4 ? theme : (theme == 1 ? 4 : 3);
+            int slot = 1 + (first + (chapter - 4) / 3) % 5;
+            string special = region + "/Special";
+            string target = $"{region}_Special_{slot:00}";
+            foreach (var item in _environmentPresets)
+            {
+                if (item.PoolId != special || item.PresetId != target || item.Weight <= 0) continue;
+                pool = item.PoolId;
+                return item.PresetId;
+            }
+            return null;
         }
 
         public bool TryGetBossFlow(string configId, out BossFlowRecord record)

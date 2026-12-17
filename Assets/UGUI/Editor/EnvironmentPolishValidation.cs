@@ -64,12 +64,7 @@ namespace KingdomIdle.UGUI.Editor
                 Camera camera = cameraObject.GetComponent<Camera>();
                 camera.scene = scene;
                 camera.enabled = false;
-                camera.transform.SetPositionAndRotation(spec.position, spec.rotation);
-                camera.orthographic = spec.orthographic;
-                camera.orthographicSize = spec.orthographicSize;
-                camera.fieldOfView = spec.fieldOfView;
-                camera.nearClipPlane = spec.nearClip;
-                camera.farClipPlane = spec.farClip;
+                spec.Apply(camera);
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.black;
                 camera.allowHDR = false;
@@ -324,12 +319,21 @@ namespace KingdomIdle.UGUI.Editor
             return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
-        sealed class CameraSpec
+        internal sealed class CameraSpec
         {
             public Vector3 position;
             public Quaternion rotation;
             public bool orthographic;
             public float fieldOfView, orthographicSize, nearClip, farClip;
+            public void Apply(Camera camera)
+            {
+                camera.transform.SetPositionAndRotation(position, rotation);
+                camera.orthographic = orthographic;
+                camera.orthographicSize = orthographicSize;
+                camera.fieldOfView = fieldOfView;
+                camera.nearClipPlane = nearClip;
+                camera.farClipPlane = farClip;
+            }
             public JObject ToJson() => new()
             {
                 ["source"] = MainScene + " / Main Camera + CM_GamePlay Lens", ["orthographic"] = orthographic,
@@ -340,7 +344,7 @@ namespace KingdomIdle.UGUI.Editor
         }
 
         // Read the saved scene, without opening it or running scene scripts in the user's editor.
-        static CameraSpec ReadCameraSpec()
+        internal static CameraSpec ReadCameraSpec()
         {
             string yaml = File.ReadAllText(MainScene);
             var blocks = Regex.Matches(yaml, @"^--- !u!(\d+) &([^\r\n]+)\r?\n(.*?)(?=^---|\z)", RegexOptions.Multiline | RegexOptions.Singleline)

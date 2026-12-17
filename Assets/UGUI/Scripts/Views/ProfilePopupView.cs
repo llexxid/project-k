@@ -39,10 +39,11 @@ namespace KingdomIdle.UGUI
         [SerializeField] internal TMP_Text leagueTrophyLabel;
 
         [Header("Stats grid (label→value)")]
-        [SerializeField] internal TMP_Text[] statValues;    // 스테이지클리어/랭킹/승/퍼펙트/킬/최고리그
+        [SerializeField] internal TMP_Text[] statValues;    // 최고 클리어 / 환생 레벨·횟수 / 골드 던전 / 처치 / 루비 던전
 
         [Header("Game-unique")]
-        [SerializeField] internal TMP_Text kingdomLevelLabel;   // 왕국 레벨(게임 고유)
+        [UnityEngine.Serialization.FormerlySerializedAs("kingdomLevelLabel")]
+        [SerializeField] internal TMP_Text currentStageLabel;
         [SerializeField] internal TMP_Text totalJobsLabel;      // 보유 전직 수(게임 고유)
 
         internal void Populate(string playerName, long power)
@@ -50,7 +51,7 @@ namespace KingdomIdle.UGUI
             var state = LocalProgression.State;
             Set(nameLabel, string.IsNullOrWhiteSpace(playerName) ? "모험가" : playerName);
             Set(levelLabel, state.AccountLevel.ToString());
-            Set(kingdomLevelLabel, $"Lv. {state.AccountLevel}");
+            Set(currentStageLabel, StageText(state.MainStage));
             Set(powerLabel, NumberNotation.Format(power));
             var next = BalanceMath.NextExp(state.AccountLevel);
             Set(xpLabel, next.HasValue ? $"{NumberNotation.Format(state.Experience)} / {NumberNotation.Format(next.Value)}" : "최대 레벨");
@@ -59,12 +60,14 @@ namespace KingdomIdle.UGUI
             foreach (var unlocked in state.UnlockedJobs.Values)
                 foreach (var job in unlocked) if (JobData.IsAvailable(job)) jobs.Add(job);
             Set(totalJobsLabel, $"{jobs.Count}종");
-            string stage = state.HighestMainClear > 0
-                ? $"{StageParser.GetStageNumber((eStage)state.HighestMainClear)}-{StageParser.GetWaveNumber((eStage)state.HighestMainClear)}" : "미완료";
-            string[] values = { stage, NumberNotation.Format(state.ReincarnationLevel), NumberNotation.Format(state.ReincarnationCount),
+            string stage = state.HighestMainClear > 0 ? StageText(state.HighestMainClear) : "미완료";
+            string[] values = { stage, NumberNotation.Format(state.ReincarnationLevel), $"{NumberNotation.Format(state.ReincarnationCount)}회",
                 $"{state.GoldDungeonClear}단계", NumberNotation.Format(state.Kills), $"{state.RubyDungeonClear}단계" };
             for (int i = 0; i < values.Length && i < statValues.Length; i++) Set(statValues[i], values[i]);
         }
+
+        private static string StageText(long id) =>
+            $"{StageParser.GetStageNumber((eStage)id)}-{StageParser.GetWaveNumber((eStage)id)}";
 
         static void Set(TMP_Text label, string value)
         { if (label != null && label.text != value) label.text = value; }

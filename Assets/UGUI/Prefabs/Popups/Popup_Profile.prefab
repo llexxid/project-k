@@ -1483,6 +1483,7 @@ GameObject:
   - component: {fileID: 1454165448135558656}
   - component: {fileID: 4825465814617964116}
   - component: {fileID: 7569930853608813414}
+  - component: {fileID: 8980217365042930041}
   m_Layer: 5
   m_Name: StatsGrid
   m_TagString: Untagged
@@ -1539,6 +1540,21 @@ MonoBehaviour:
   m_Spacing: {x: 12, y: 12}
   m_Constraint: 1
   m_ConstraintCount: 3
+--- !u!114 &8980217365042930041
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 599502716454228069}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9ea51b8420ed54c428947b09ea4efe32, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.UGUI.ResponsiveGrid
+  minimumCellWidth: 1
+  cellHeight: 96
+  maximumColumns: 3
 --- !u!114 &7569930853608813414
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3227,7 +3243,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC655\uAD6D \uB808\uBCA8"
+  m_text: "\uD604\uC7AC \uBA54\uC778 \uC2A4\uD14C\uC774\uC9C0"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: e8c81bad0478536459fd7c980f22b8c0, type: 2}
   m_sharedMaterial: {fileID: 5254148882110426649, guid: e8c81bad0478536459fd7c980f22b8c0,
@@ -3374,7 +3390,7 @@ MonoBehaviour:
   - {fileID: 6541525452084255976}
   - {fileID: 8745179577532150567}
   - {fileID: 7617127571474418044}
-  kingdomLevelLabel: {fileID: 5076488592522191864}
+  currentStageLabel: {fileID: 5076488592522191864}
   totalJobsLabel: {fileID: 1714072066058716217}
 --- !u!1 &2186257662898117512
 GameObject:
@@ -4800,7 +4816,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: Lv. 1
+  m_text: 1-1
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: e8c81bad0478536459fd7c980f22b8c0, type: 2}
   m_sharedMaterial: {fileID: 5254148882110426649, guid: e8c81bad0478536459fd7c980f22b8c0,

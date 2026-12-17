@@ -33,6 +33,8 @@ namespace KingdomIdle.UGUI
             }
             Refresh();
         }
+        private static string Bonus(int level) => $"+{(BalanceMath.RubyMultiplier(level) - 1m) * 100m:0}%";
+
         private void Refresh()
         {
             var state=LocalProgression.State;
@@ -52,15 +54,15 @@ namespace KingdomIdle.UGUI
                 bool capped=i==1 && state.AccountLevel>=BalanceMath.AccountCap;
                 bool available = batch || RubyProgression.Available, busy = RubyProgression.IsBusy;
                 bool pending = RubyProgression.HasPendingRequest, queued = RubyProgression.WaitingForWave;
-                string multiplier = $"×{BalanceMath.RubyMultiplier(level):0.00}";
-                string detail = !available ? "서버 연동 준비 중" : busy ? "서버에 확인 중입니다." :
-                    pending ? "이전 요청의 결과 확인이 필요합니다." : recovering ? "저장된 서버 결과 확인이 필요합니다." :
-                    held ? "보류된 육성 입력을 확인해 주세요." : queued ? "이전 성장 요청 처리 대기" :
+                string multiplier = Bonus(level);
+                string preview = level == confirmedLevel ? "" : "예상 ";
+                string detail = !available ? "서버 연동 준비 중" : busy ? "서버 확인 중" :
+                    pending ? "이전 요청 확인 필요" : recovering ? "저장된 결과 확인 필요" :
+                    held ? "보류한 강화 확인 필요" : queued ? "이전 강화 처리 대기" :
                     !unlocked ? "메인 2-5 클리어 후 해금" :
-                    cost.HasValue && !capped
-                        ? $"{multiplier}  →  ×{BalanceMath.RubyMultiplier(level+1):0.00}"
-                        : level == confirmedLevel ? $"현재 {multiplier}" : multiplier;
-                string levelText = $"Lv. {level}/50";
+                    !cost.HasValue || capped ? $"{preview}{multiplier}" :
+                    $"{preview}{multiplier} → {Bonus(level+1)}";
+                string levelText = $"Lv. {level}/{BalanceMath.RubyCap}";
                 if (_cards[i].levelLabel?.text != levelText || _cards[i].bonusLabel?.text != detail)
                     _cards[i].Set(i==1?"경험치 획득":"골드 획득",levelText,detail,UguiTheme.RoyalBlue);
                 if (pending && state.PendingRubyRequestExperience == (i==1))
@@ -76,8 +78,12 @@ namespace KingdomIdle.UGUI
                 else
                 {
                     bool ready = batch ? EconomyBatchProgression.CanAcceptGrowth : available && !busy && !pending && !queued;
-                    string upgradeCost = cost.HasValue ? $"{NumberNotation.Format(cost.Value)} 루비" : "강화 완료";
-                    _buy[i].Set(busy ? "확인 중…" : !cost.HasValue || capped ? "최대 단계" : "1회 강화",upgradeCost,
+                    string title = busy ? "확인 중…" : !unlocked ? "잠김" :
+                        !cost.HasValue ? (level == confirmedLevel ? "강화 완료" : "강화 대기") : capped ? "경험치 상한" :
+                        ruby < cost.Value ? "루비 부족" : "1회 강화";
+                    string upgradeCost = !cost.HasValue ? $"최대 Lv. {BalanceMath.RubyCap}" :
+                        capped && unlocked ? $"왕국군 Lv. {BalanceMath.AccountCap}" : $"{NumberNotation.Format(cost.Value)} 루비";
+                    _buy[i].Set(title, upgradeCost,
                         ready && unlocked && cost.HasValue && ruby>=cost.Value && !capped);
                 }
             }

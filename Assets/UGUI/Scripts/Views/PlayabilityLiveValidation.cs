@@ -252,6 +252,17 @@ namespace KingdomIdle.UGUI.Editor
             yield return new WaitForSecondsRealtime(.4f);
             var reincarnation = Object.FindFirstObjectByType<ReincarnationPopupView>();
             Require(reincarnation.confirmButton.interactable, "Ready reincarnation disabled");
+            var summary = reincarnation.infoLabel;
+            var snapshot = LocalProgression.State;
+            var offer = GameManager.Instance.Reincarnation.GetPreview();
+            Require(offer.CanReincarnate && summary.text.Contains($"(+{offer.LevelGain:N0})") &&
+                summary.text.Contains($"+{offer.NextState.Level}%") && summary.text.Contains("메인 1-1") &&
+                summary.text.Contains("현재 확정 골드 ") && summary.text.Contains("정산 후 초기화") &&
+                summary.text.Contains($"공격력 {snapshot.AttackLevel} → 0") && summary.text.Contains($"체력 {snapshot.HealthLevel} → 0") &&
+                summary.text.Contains($"왕국군 Lv. {snapshot.AccountLevel}"), "Preview must match the current reset and retention rules");
+            summary.ForceMeshUpdate();
+            Require(!summary.isTextTruncated && summary.preferredHeight <= summary.rectTransform.rect.height + .5f,
+                "Reincarnation summary exceeds the prefab info card");
             manager.BeginStage((eStage)0x20002000B);
             yield return new WaitForSecondsRealtime(.5f);
             Require(!reincarnation.confirmButton.interactable && reincarnation.infoLabel.text.Contains("일반 웨이브"), "Open popup did not follow boss entry");

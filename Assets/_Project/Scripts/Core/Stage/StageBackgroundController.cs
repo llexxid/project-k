@@ -18,20 +18,23 @@ public sealed class StageBackgroundController : MonoBehaviour
     public string CurrentPresetId { get; private set; }
     public string CurrentPoolId { get; private set; }
 
-    public async UniTask<bool> ApplyAsync(StageDefinition definition, StageDatabaseSO database)
+    public async UniTask<bool> ApplyAsync(StageDefinition definition, StageDatabaseSO database, Func<bool> isCurrentWave = null)
     {
         int request = ++_request;
         string pool = definition.Encounter.EnvironmentPoolId;
         var choices = new List<StageEnvironmentPreset>();
         foreach (var item in database.EnvironmentPresets) if (item.PoolId == pool && item.Weight > 0) choices.Add(item);
         if (choices.Count == 0) throw new InvalidOperationException("Empty stage environment pool: " + pool);
-        var selected = ChoosePreset(pool, choices);
+        string preset = definition.Encounter.FixedPresetId;
+        // 특수 지형을 벗어나면 이 장에서 사용하던 일반 배경을 복원한다.
+        if (isCurrentWave != null && string.IsNullOrEmpty(preset)) _previous.TryGetValue(pool, out preset);
+        var selected = ChoosePreset(pool, choices, preset);
         var pending = RemoteContentStartup.LoadStagePrefab(selected.PresetId);
         bool adopted = false;
         try
         {
             var prefab = await pending.Task;
-            if (this == null || request != _request) return false;
+            if (this == null || request != _request || (isCurrentWave != null && !isCurrentWave())) return false;
             if (prefab == null) throw new InvalidOperationException("Stage environment load failed: " + selected.PresetId);
             var next = Instantiate(prefab, transform, false);
             next.name = selected.PresetId;
@@ -46,8 +49,11 @@ public sealed class StageBackgroundController : MonoBehaviour
         finally { if (!adopted && pending.IsValid()) Addressables.Release(pending); }
     }
 
-    private StageEnvironmentPreset ChoosePreset(string pool, List<StageEnvironmentPreset> choices)
+    private StageEnvironmentPreset ChoosePreset(string pool, List<StageEnvironmentPreset> choices, string fixedId)
     {
+        if (!string.IsNullOrEmpty(fixedId))
+            foreach (var choice in choices)
+                if (choice.PresetId == fixedId) return choice;
         _previous.TryGetValue(pool, out var previous);
         if (choices.Count > 1) choices.RemoveAll(x => x.PresetId == previous);
         int total = 0; foreach (var item in choices) total = checked(total + item.Weight);

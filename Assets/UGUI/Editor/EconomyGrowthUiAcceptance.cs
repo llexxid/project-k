@@ -73,6 +73,56 @@ namespace KingdomIdle.UGUI.Editor
         public static IEnumerator RunRapidTaps(Action<object> completed = null) => RunTaps(false, completed);
         public static IEnumerator RunStorageRetry(Action<object> completed = null) => RunTaps(true, completed);
 
+        public static object RunProgressionPreview(string output)
+        {
+            using var fixture = new RapidTapFixture(false);
+            fixture.Pump();
+            fixture.Check(LocalProgression.Execute("qa-ruby-preview", state =>
+            {
+                state.MainStage = 0x200010003;
+                state.CycleFrontierStage = 0x200020006;
+                state.HighestMainClear = 0x20007000B;
+                state.ReincarnationLevel = 298;
+                state.ReincarnationCount = 23;
+                state.AccountLevel = 41;
+                state.ReincarnationDay = LocalProgression.KstDay;
+                state.ReincarnationsToday = 2;
+                state.Wallet[eCurrency.Ruby] = 1000;
+                state.RubyGoldLevel = 0;
+                state.RubyExpLevel = 1;
+                return true;
+            }), "Ruby enhancements are unlocked in the isolated account");
+            fixture.CheckProfileAndRebirth(output);
+            fixture.BuildPanel();
+            typeof(DevelopmentPanelController).GetField("_rubyTab", Static).SetValue(null, true);
+            typeof(DevelopmentPanelController).GetMethod("Refresh", Static).Invoke(null, null);
+            var root = fixture.Body.rubyCardsRoot;
+            var cards = root.GetComponentsInChildren<EnhanceCardView>();
+            var gold = cards.Single(card => card.nameLabel.text == "골드 획득");
+            var exp = cards.Single(card => card.nameLabel.text == "경험치 획득");
+            fixture.Capture(output, "ruby-preview");
+            fixture.Check(gold.bonusLabel.text == "+0% → +2%" &&
+                exp.bonusLabel.text == "+2% → +4%", "Each ruby card previews its own next bonus");
+            fixture.Check(LocalProgression.Execute("qa-ruby-limits", state =>
+            {
+                state.AccountLevel = BalanceMath.AccountCap;
+                state.RubyGoldLevel = BalanceMath.RubyCap;
+                return true;
+            }), "Separate ruby and army caps are set");
+            Invoke(root.GetComponent<RubyGrowthCards>(), "Refresh");
+            var goldButton = gold.ButtonRow.GetComponentInChildren<GachaPullButtonView>();
+            var expButton = exp.ButtonRow.GetComponentInChildren<GachaPullButtonView>();
+            fixture.Capture(output, "ruby-caps");
+            fixture.Check(!goldButton.Button.interactable && !expButton.Button.interactable &&
+                Get<TMP_Text>(goldButton, "titleLabel").text == "강화 완료" &&
+                Get<TMP_Text>(expButton, "titleLabel").text == "경험치 상한" &&
+                !gold.bonusLabel.text.Contains("→") && !exp.bonusLabel.text.Contains("→"),
+                "A capped enhancement and the army level cap disable purchases for distinct reasons");
+            fixture.Check(fixture.Transport.Calls == 0 && LocalProgression.Balance(eCurrency.Ruby) == 1000,
+                "Previewing limits never spends ruby or sends HTTP");
+            return fixture.Report(true);
+        }
+
         public static object RunIndependentGoldFailure()
         {
             using var fixture = new RapidTapFixture(false, mage: true);
@@ -579,6 +629,76 @@ namespace KingdomIdle.UGUI.Editor
                 Invoke(_mage, "Awake");
                 MageTowerDetailPopupController.Show(0);
                 return _canvas.GetComponentInChildren<MageTowerDetailPopupView>();
+            }
+
+            internal void Capture(string output, string name)
+            {
+                if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+                var camera = new GameObject("GrowthCapture", typeof(Camera)).GetComponent<Camera>();
+                var canvas = _canvas.GetComponent<Canvas>();
+                var scaler = _canvas.GetComponent<CanvasScaler>();
+                float scale = canvas.scaleFactor;
+                try
+                {
+                    camera.orthographic = true;
+                    camera.clearFlags = CameraClearFlags.SolidColor;
+                    camera.backgroundColor = new Color(.28f, .34f, .21f);
+                    camera.transform.position = new Vector3(0, 0, -10);
+                    scaler.enabled = false;
+                    canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                    canvas.worldCamera = camera;
+                    canvas.planeDistance = 1;
+                    canvas.scaleFactor = 1;
+                    Canvas.ForceUpdateCanvases();
+                    UguiPreviewCapture.Render(camera, Path.Combine(output, name + ".png"));
+                }
+                finally
+                {
+                    canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                    canvas.worldCamera = null;
+                    canvas.scaleFactor = scale;
+                    scaler.enabled = true;
+                    UnityEngine.Object.DestroyImmediate(camera.gameObject);
+                }
+            }
+
+            internal void CheckProfileAndRebirth(string output)
+            {
+                var profile = UnityEngine.Object.Instantiate(_catalog.popupProfile, _canvas.transform, false).GetComponent<ProfilePopupView>();
+                profile.gameObject.SetActive(true);
+                profile.Populate("기사단", 10000);
+                var grid = profile.panel.GetComponentInChildren<GridLayoutGroup>();
+                foreach (float width in new[] { 576f, 980f })
+                {
+                    profile.panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(profile.panel);
+                    Canvas.ForceUpdateCanvases();
+                    Check(grid.constraintCount == 3 && 3 * grid.cellSize.x + 2 * grid.spacing.x <= ((RectTransform)grid.transform).rect.width + .5f,
+                        $"All three profile columns fit a {width}px panel");
+                }
+                Capture(output, "profile");
+                Check(profile.levelLabel.text == "41" && profile.currentStageLabel.text == "1-3" &&
+                    profile.statValues[0].text == "7-11" && profile.statValues[1].text == "298" &&
+                    profile.statValues[2].text == "23회", "Profile distinguishes current position, best clear, army and rebirth");
+                profile.gameObject.SetActive(false);
+                var popup = UnityEngine.Object.Instantiate(_catalog.popupReincarnation, _canvas.transform, false).GetComponent<ReincarnationPopupView>();
+                popup.gameObject.SetActive(true);
+                var preview = new Reincarnation.ReincarnationPolicy().Evaluate(new Reincarnation.ReincarnationState(298, 23), true, 1);
+                ReincarnationPopupController.ShowOffer(popup, preview);
+                Capture(output, "rebirth-preview");
+                LayoutRebuilder.ForceRebuildLayoutImmediate(popup.panel);
+                Canvas.ForceUpdateCanvases();
+                Check(popup.infoLabel.text.Contains("300 (+2)") && popup.infoLabel.text.Contains("왕국군 Lv. 41") &&
+                    popup.infoLabel.text.Contains("현재 확정 골드 " + NumberNotation.Format(InitialGold)) &&
+                    popup.statusLabel.text.Contains("보스 1명") && popup.statusLabel.text.Contains("오늘 1회 남음"),
+                    "Rebirth caps the actual gain and uses this cycle's frontier after retreat");
+                foreach (var label in new[] { popup.statusLabel, popup.infoLabel })
+                {
+                    label.ForceMeshUpdate();
+                    Check(!label.isTextTruncated && label.preferredHeight <= label.rectTransform.rect.height + .5f,
+                        $"{label.name} height {label.preferredHeight:0.0} fits {label.rectTransform.rect.height:0.0}");
+                }
+                popup.gameObject.SetActive(false);
             }
 
             internal void BuildPanel()

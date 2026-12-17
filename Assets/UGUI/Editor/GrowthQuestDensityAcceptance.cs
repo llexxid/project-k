@@ -83,7 +83,7 @@ namespace KingdomIdle.UGUI.Editor
                 body.goldLabel.text = "보유 골드  9,223,372,036,854,775,807 G";
                 body.descLabel.text = "모든 왕국군에 적용 · 환생 시 골드 강화 초기화";
                 AddTab(catalog, body.navBar, "골드 강화", catalog.iconCoin, DevelopmentPanelController.GrowthTabHeight);
-                AddTab(catalog, body.navBar, "루비 영구 성장", catalog.iconGem, DevelopmentPanelController.GrowthTabHeight);
+                AddTab(catalog, body.navBar, "루비 강화", catalog.iconGem, DevelopmentPanelController.GrowthTabHeight);
                 foreach (string text in new[] { "1회", "10회", "최대" })
                     AddTab(catalog, body.purchaseCountBar, text, null, DevelopmentPanelController.PurchaseCountHeight);
                 var card = Object.Instantiate(catalog.itemEnhanceCard, body.cardsRoot, false).GetComponent<EnhanceCardView>();

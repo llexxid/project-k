@@ -1,5 +1,6 @@
 using Core.Stage;
 using Core.Stage.Action;
+using Cysharp.Threading.Tasks;
 using KingdomIdle.Balance;
 using Protocol.Message.Dto;
 using Scripts.Core.Utils;
@@ -117,22 +118,50 @@ namespace Scripts.Core.Manager
                 if (_mainBatchClearAccepted) StopMainSettlement("확정된 메인 위치를 열지 못했습니다. 재접속해 주세요.");
                 return;
             }
-            bool sameOrdinaryField = !StageParser.IsBossWave(definition.Id) && !StageParser.IsBossWave(next) &&
-                nextDefinition.ResourceGroupId == definition.ResourceGroupId &&
-                nextDefinition.Encounter.EnvironmentPoolId == definition.Encounter.EnvironmentPoolId;
-            if (!_mainBatchClearAccepted && (_mainBatchAction == ClearAction.Repeat || !sameOrdinaryField ||
+            bool chainOrdinary = CanChainMainWaves(definition, nextDefinition);
+            if (!_mainBatchClearAccepted && (_mainBatchAction == ClearAction.Repeat || !chainOrdinary ||
                 UnlocksMainContent(definition) || RubyProgression.WaitingForWave ||
                 EconomyBatchProgression.PendingMainCompletions >= MaxPendingMainCompletions))
                 return;
 
             _mainBatchAdvanceStarted = false;
-            if (sameOrdinaryField)
+            if (chainOrdinary)
             {
                 SetCurrentStage(next);
                 StartPreparedStage(nextDefinition, speculative: !_mainBatchClearAccepted);
+                if (definition.Encounter.EnvironmentPoolId != nextDefinition.Encounter.EnvironmentPoolId &&
+                    _currentSession?.Definition.Id == next)
+                    RefreshWaveField(nextDefinition);
             }
             else if (!TransitionStage(next, _mainBatchPresentAfter))
                 StopMainSettlement("확정된 메인 위치를 열지 못했습니다. 재접속해 주세요.");
+        }
+
+        internal static bool CanChainMainWaves(StageDefinition current, StageDefinition next)
+        {
+            if (current.Type != eStageType.Main || next.Type != eStageType.Main ||
+                StageParser.IsBossWave(current.Id) || StageParser.IsBossWave(next.Id) ||
+                current.ResourceGroupId != next.ResourceGroupId) return false;
+            return current.Encounter.EnvironmentPoolId == next.Encounter.EnvironmentPoolId ||
+                !string.IsNullOrEmpty(current.Encounter.FixedPresetId) || !string.IsNullOrEmpty(next.Encounter.FixedPresetId);
+        }
+
+        // 특수 배경만 교체할 때는 전투의 선행 진행과 정산 콜백을 끊지 않는다.
+        private void RefreshWaveField(StageDefinition target)
+        {
+            var background = FindFirstObjectByType<StageBackgroundController>();
+            if (background == null) return;
+            var token = _token;
+            // 로드가 늦더라도 다음 일반 웨이브가 같은 배경을 쓰면 복원을 마친다.
+            bool Current() => this != null && _token == token && !_mainBatchRollback &&
+                _currentSession?.UsesMainWaveBatch == true &&
+                _currentSession.Definition.ResourceGroupId == target.ResourceGroupId &&
+                _currentSession.Definition.Encounter.EnvironmentPoolId == target.Encounter.EnvironmentPoolId &&
+                _currentSession.Definition.Encounter.FixedPresetId == target.Encounter.FixedPresetId;
+            background.ApplyAsync(target, _stageDatabaseSO, Current).Forget(error =>
+            {
+                if (Current()) Debug.LogWarning($"[Stage] 이전 배경을 유지합니다. {error.Message}");
+            });
         }
 
         private static bool UnlocksMainContent(StageDefinition definition)

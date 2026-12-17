@@ -1,3 +1,4 @@
+using KingdomIdle.Balance;
 using Reincarnation;
 using Scripts.Core;
 using UnityEngine;
@@ -7,7 +8,8 @@ namespace KingdomIdle.UGUI
     /// <summary>기존 ReincarnationService를 프리팹 팝업에 연결한다.</summary>
     public static class ReincarnationPopupController
     {
-        private const string GainColor = "#5DE66C";
+        private static readonly string GainColor = "#" + ColorUtility.ToHtmlStringRGB(UguiTheme.SuccessGreenBright);
+        private static readonly string HeadingColor = "#" + ColorUtility.ToHtmlStringRGB(UguiTheme.ActionGold);
         private static ReincarnationPopupView view;
         private static float nextPreviewRefresh;
 
@@ -91,26 +93,38 @@ namespace KingdomIdle.UGUI
                     : null;
             if (service == null)
             {
-                SetUnavailable("환생 정보를 불러올 수 없습니다.");
+                SetUnavailable("환생 정보를 불러올 수 없습니다.", showSummary: false);
                 return;
             }
 
             ReincarnationPreview preview = service.GetPreview();
             if (!preview.CanReincarnate)
             {
-                SetUnavailable(GetFailureMessage(preview.FailureReason),
-                    preview.FailureReason == eReincarnationFailureReason.RequestDuplication ? "환생 요청 중" : "환생 불가");
+                if (preview.FailureReason == eReincarnationFailureReason.RequestDuplication && !service.IsBusy)
+                    SetUnavailable("루비 강화가 끝나면 다시 확인해 주세요.", "루비 강화 확인 중");
+                else
+                    SetUnavailable(GetFailureMessage(preview.FailureReason),
+                        preview.FailureReason == eReincarnationFailureReason.RequestDuplication ? "환생 요청 중" : "환생 불가");
                 return;
             }
 
-            ReincarnationState current = service.CurrentState;
-            SetText(view.statusLabel, "환생 가능");
-            view.statusLabel.color = UguiTheme.SuccessGreen;
-            SetText(view.infoLabel,
-                $"환생 레벨: {current.Level:N0} → " +
-                $"<color={GainColor}>{preview.NextState.Level:N0} " +
-                $"(+{preview.LevelGain:N0})</color>\n\n" + ResetSummary);
-            view.confirmButton.interactable = true;
+            ShowOffer(view, preview);
+        }
+
+        internal static void ShowOffer(ReincarnationPopupView target, ReincarnationPreview preview)
+        {
+            var state = LocalProgression.State;
+            int bosses = UserManager.CycleBossClears(System.Math.Max(state.MainStage, state.CycleFrontierStage));
+            int today = state.ReincarnationDay == LocalProgression.KstDay ? state.ReincarnationsToday : 0;
+            SetText(target.statusLabel, $"이번 회차 보스 {bosses:N0}명  ·  오늘 {3 - today}회 남음");
+            target.statusLabel.color = UguiTheme.SuccessGreenBright;
+            long level = preview.CurrentState.Level;
+            long next = preview.NextState.Level;
+            SetText(target.infoLabel,
+                $"환생 레벨  {level:N0} → <color={GainColor}>{next:N0} (+{preview.LevelGain:N0})</color>\n" +
+                $"환생으로 얻는 공격력·체력  +{level}% → <color={GainColor}>+{next}%</color>\n" +
+                ResetSummary());
+            target.confirmButton.interactable = true;
         }
 
         private static void Confirm()
@@ -129,7 +143,7 @@ namespace KingdomIdle.UGUI
                 // 서버 응답까지 버튼을 잠근다. 결과는 OnReincarnationCompleted로 온다.
                 service.OnReincarnationCompleted -= OnCompleted;
                 service.OnReincarnationCompleted += OnCompleted;
-                SetUnavailable("서버에 환생을 요청했습니다. 잠시만 기다려 주세요.", "환생 요청 중");
+                SetUnavailable("전투 정산과 환생 결과를 확인하고 있습니다.", "환생 요청 중");
                 return;
             }
 
@@ -156,13 +170,22 @@ namespace KingdomIdle.UGUI
             UIManager.Instance?.ShowToast(message);
         }
 
-        private const string ResetSummary = "메인 1-1에서 다시 시작합니다.\n초기화 · 골드, 골드로 강화한 공격력과 체력\n유지 · 계정 성장, 전직, 장비와 강화 단계, 마탑, 루비 성장, 골드 외 재화, 최초 클리어 기록";
+        private static string ResetSummary()
+        {
+            // 환생 요청 직전의 전투 정산으로 값이 바뀔 수 있어 현재 확정값만 안내한다.
+            var state = LocalProgression.State;
+            return $"<color={HeadingColor}>정산 후 초기화</color>  ·  메인 1-1로 복귀\n" +
+                $"현재 확정 골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))} → 0\n" +
+                $"골드 강화  공격력 {state.AttackLevel} → 0  ·  체력 {state.HealthLevel} → 0\n" +
+                $"<color={HeadingColor}>유지</color>  왕국군 Lv. {state.AccountLevel}과 경험치, 전직, 장비와 강화 단계\n" +
+                "마탑, 루비 강화, 골드 외 재화, 최초 클리어 기록";
+        }
 
-        private static void SetUnavailable(string reason, string status = "환생 불가")
+        private static void SetUnavailable(string reason, string status = "환생 불가", bool showSummary = true)
         {
             SetText(view.statusLabel, status);
             view.statusLabel.color = UguiTheme.Parchment;
-            SetText(view.infoLabel, reason + "\n\n" + ResetSummary);
+            SetText(view.infoLabel, showSummary ? reason + "\n" + ResetSummary() : reason);
             view.confirmButton.interactable = false;
         }
 
@@ -177,16 +200,16 @@ namespace KingdomIdle.UGUI
                 case eReincarnationFailureReason.NotMainStage:
                     return "메인 일반 웨이브에서 환생할 수 있습니다.\n보스전·던전 종료 후 다시 확인하세요.";
                 case eReincarnationFailureReason.StageRequirementNotMet:
-                    return "이번 도전에서 메인 보스를 한 번 처치하면 환생할 수 있습니다.";
+                    return "이번 회차에서 1장 보스를 처치하면\n일반 웨이브에서 환생할 수 있습니다.";
                 case eReincarnationFailureReason.StateIsNotRunning:
-                    return "현재 스테이지가 진행 중일 때만 환생할 수 있습니다.";
-                case eReincarnationFailureReason.MaximumLevel: return "환생 최대 레벨 300입니다.";
+                    return "메인 전투가 진행 중일 때 환생할 수 있습니다.";
+                case eReincarnationFailureReason.MaximumLevel: return $"환생 레벨이 최대치({BalanceMath.ReincarnationCap})에 도달했습니다.";
                 case eReincarnationFailureReason.Cooldown:
                     var s = KingdomIdle.Balance.LocalProgression.State;
                     long remaining = System.Math.Max(0,600 - (KingdomIdle.Balance.LocalProgression.UtcNow - s.LastReincarnationUtc));
                     return $"다음 환생까지 {remaining / 60}분 {remaining % 60:00}초";
-                case eReincarnationFailureReason.DailyLimit: return "오늘 환생 3회를 모두 사용했습니다. KST 자정에 초기화됩니다.";
-                case eReincarnationFailureReason.RequestDuplication: return "서버에 환생을 요청했습니다. 잠시만 기다려 주세요.";
+                case eReincarnationFailureReason.DailyLimit: return "오늘 환생 3회를 모두 사용했습니다.\n한국 시간 자정부터 다시 가능합니다.";
+                case eReincarnationFailureReason.RequestDuplication: return "전투 정산과 환생 결과를 확인하고 있습니다.";
                 case eReincarnationFailureReason.NumericOverflow:
                     return "환생 수치를 계산할 수 없습니다.";
                 default:

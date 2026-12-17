@@ -861,7 +861,7 @@ namespace KingdomIdle.UGUI.Editor
             return null;
         }
 
-        private static void Render(Camera cam, string path)
+        internal static void Render(Camera cam, string path)
         {
             var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
             cam.targetTexture = rt;

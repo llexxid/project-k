@@ -42,6 +42,8 @@ namespace KingdomIdle.UGUI.Editor
         [MenuItem("KingdomIdle/UGUI/격리 패치노트 및 공지 검사")]
         public static void RunNotices() => Start("notices");
 
+        public static void RunProgression() => Start("progression");
+
         [MenuItem("KingdomIdle/UGUI/청동 원정대/격리 획득 알림 검사")]
         public static void RunLootFeed() => Start("loot-feed");
 
@@ -92,6 +94,7 @@ namespace KingdomIdle.UGUI.Editor
             SessionState.SetString(ModeKey, mode);
             SessionState.SetString(Previous, JsonUtility.ToJson(new Scenes { items = EditorSceneManager.GetSceneManagerSetup() }));
             SessionState.SetBool(Failed, false);
+            if (mode == "progression") SaveSimulationReport("growth-density", GrowthQuestDensityAcceptance.Validate());
             if (mode == "ui-simulation")
             {
                 SaveSimulationReport("common-ui", BronzeUiAcceptance.Run());
@@ -124,6 +127,19 @@ namespace KingdomIdle.UGUI.Editor
                     {
                         if (LocalProgression.IsReady)
                             throw new InvalidOperationException("The empty test scene unexpectedly opened a profile.");
+                        if (SessionState.GetString(ModeKey, "") == "progression")
+                        {
+                            filePrefix = "progression";
+                            SaveSimulationReport("stage-variation", Scripts.Core.StageProgressionAcceptance.Run());
+                            SaveSimulationReport("rebirth", ServerReincarnationAcceptance.Run());
+                            SaveSimulationReport("ruby", new { checks = RubyServerAcceptance.Run(), passed = true });
+                            SaveSimulationReport("progression-ui", EconomyGrowthUiAcceptance.RunProgressionPreview(SessionState.GetString(OutputKey, "")));
+                            _lootLifetime = CheckMainFields();
+                            Routines.Push(_lootLifetime);
+                            EditorApplication.update += TickLootLifetime;
+                            awaitingLifetime = true;
+                            return;
+                        }
                         if (SessionState.GetString(ModeKey, "") == "notices")
                         {
                             filePrefix = "notices";
@@ -208,6 +224,58 @@ namespace KingdomIdle.UGUI.Editor
             }
         }
 
+        private static System.Collections.IEnumerator CheckMainFields()
+        {
+            yield return EconomyGrowthUiAcceptance.RunRecoveryLabels(report => SaveSimulationReport("growth-recovery", report));
+            var fields = new System.Collections.Generic.HashSet<string>();
+            var db = Scripts.Core.StageCatalogRules.Database;
+            var provider = new StageDefinitionProvider(db);
+            var owner = new GameObject("MainFieldAcceptance");
+            var controller = owner.AddComponent<StageBackgroundController>();
+            var camera = new GameObject("FieldCamera").AddComponent<Camera>();
+            camera.transform.SetParent(owner.transform, false);
+            camera.enabled = false;
+            EnvironmentPolishValidation.ReadCameraSpec().Apply(camera);
+            try
+            {
+                for (int chapter = 4; chapter <= 18; chapter++)
+                {
+                    string normal = null;
+                    foreach (int wave in new[] { 3, 4, 5, 8, 9 })
+                    {
+                        var id = Scripts.Core.Manager.StageParser.MakeStage(Scripts.Core.eStageType.Main, chapter, wave);
+                        if (!provider.TryGet(id, out var stage)) throw new InvalidOperationException($"Missing stage {chapter}-{wave}");
+                        double deadline = EditorApplication.timeSinceStartup + 30;
+                        if (wave == 4)
+                        {
+                            // Simulate a reply belonging to a cancelled transition.
+                            var stale = controller.ApplyAsync(stage, db, () => false).GetAwaiter();
+                            while (!stale.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
+                            if (!stale.IsCompleted) throw new TimeoutException("Stale field did not resolve");
+                            if (stale.GetResult() || controller.CurrentPresetId != normal)
+                                throw new InvalidOperationException("Stale field replaced the current arena");
+                        }
+                        var request = controller.ApplyAsync(stage, db, wave == 3 ? null : () => true).GetAwaiter();
+                        while (!request.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
+                        if (!request.IsCompleted) throw new TimeoutException($"Field timed out {chapter}-{wave}");
+                        if (!request.GetResult()) throw new InvalidOperationException($"Field did not load {chapter}-{wave}");
+                        if (wave == 3) normal = controller.CurrentPresetId;
+                        string preset = stage.Encounter.FixedPresetId;
+                        if (controller.CurrentPresetId != (preset ?? normal) || controller.CurrentPoolId != stage.Encounter.EnvironmentPoolId ||
+                            controller.GetComponentsInChildren<Renderer>().Length == 0 || controller.GetComponentInChildren<Collider2D>() != null)
+                            throw new InvalidOperationException($"Invalid field {chapter}-{wave}");
+                        if (preset == null || !fields.Add(preset)) continue;
+                        yield return null;
+                        if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                            UguiPreviewCapture.Render(camera, Path.Combine(SessionState.GetString(OutputKey, ""), $"field-{chapter}-{wave}.png"));
+                    }
+                }
+                if (fields.Count != 15) throw new InvalidOperationException("Incomplete special field rotation");
+                SaveSimulationReport("stage-prefabs", new { passed = true, fields });
+            }
+            finally { UnityEngine.Object.DestroyImmediate(owner); }
+        }
+
         private static void RunQuestEconomyChecks()
         {
             var cases = new (string Name, Func<object> Verify)[]
@@ -254,7 +322,8 @@ namespace KingdomIdle.UGUI.Editor
             catch (Exception error)
             {
                 SessionState.SetBool(Failed, true);
-                File.WriteAllText(Path.Combine(SessionState.GetString(OutputKey, ""), "loot-feed-lifetime-failure.txt"), error.ToString());
+                string failure = SessionState.GetString(ModeKey, "") == "progression" ? "progression-failure.txt" : "loot-feed-lifetime-failure.txt";
+                File.WriteAllText(Path.Combine(SessionState.GetString(OutputKey, ""), failure), error.ToString());
                 Debug.LogException(error);
             }
             EditorApplication.update -= TickLootLifetime;
@@ -287,8 +356,9 @@ namespace KingdomIdle.UGUI.Editor
                 JsonConvert.SerializeObject(report, Formatting.Indented));
             var json = Newtonsoft.Json.Linq.JObject.FromObject(report);
             int failures = (json["failures"] as Newtonsoft.Json.Linq.JArray)?.Count ?? 0;
-            if (failures > 0) SessionState.SetBool(Failed, true);
-            Debug.Log($"UI SIMULATION {name}: passed={json["passed"]}, failures={failures}");
+            var passed = json["passed"] ?? json["success"];
+            if (failures > 0 || (passed?.Type == Newtonsoft.Json.Linq.JTokenType.Boolean && !(bool)passed)) SessionState.SetBool(Failed, true);
+            Debug.Log($"UI SIMULATION {name}: passed={passed}, failures={failures}");
         }
 
         private static System.Collections.Generic.Dictionary<string, object> RunCommerceChecks()

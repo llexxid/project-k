@@ -47,14 +47,16 @@ namespace Scripts.Core
         [SerializeField] private long _clearRuby, _firstClearRuby;
         [SerializeField] private StageFirstClearReward _firstClear;
         public string EnvironmentPoolId => _environmentPoolId;
+        // 무한 진행에서 생성하는 전장만 고정한다. 원본 카탈로그의 가중치는 그대로 둔다.
+        [field: NonSerialized] public string FixedPresetId { get; }
         public float BatchDelaySec => _batchDelaySec;
         public bool ResetTimerPerEnemy => _resetTimerPerEnemy;
         public double EquipmentDropRate => _equipmentDropRate;
         public long ClearRuby => _clearRuby;
         public long FirstClearRuby => _firstClearRuby;
         public StageFirstClearReward FirstClear => _firstClear;
-        public StageEncounterData(string pool, float delay, bool resetTimer, double dropRate, long ruby, long firstRuby, StageFirstClearReward firstClear)
-        { _environmentPoolId = pool; _batchDelaySec = delay; _resetTimerPerEnemy = resetTimer; _equipmentDropRate = dropRate; _clearRuby = ruby; _firstClearRuby = firstRuby; _firstClear = firstClear; }
+        public StageEncounterData(string pool, float delay, bool resetTimer, double dropRate, long ruby, long firstRuby, StageFirstClearReward firstClear, string fixedPresetId = null)
+        { _environmentPoolId = pool; _batchDelaySec = delay; _resetTimerPerEnemy = resetTimer; _equipmentDropRate = dropRate; _clearRuby = ruby; _firstClearRuby = firstRuby; _firstClear = firstClear; FixedPresetId = fixedPresetId; }
     }
 
     [Serializable]

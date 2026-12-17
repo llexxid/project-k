@@ -135,20 +135,25 @@ namespace KingdomIdle.UGUI.Editor
             gl.cellSize = new Vector2(272f, 96f); gl.spacing = new Vector2(12f, 12f);
             gl.constraint = GridLayoutGroup.Constraint.FixedColumnCount; gl.constraintCount = 3;
             gl.childAlignment = TextAnchor.MiddleCenter;
+            var responsive = new UnityEditor.SerializedObject(grid.gameObject.AddComponent<ResponsiveGrid>());
+            responsive.FindProperty("minimumCellWidth").floatValue = 1;
+            responsive.FindProperty("cellHeight").floatValue = gl.cellSize.y;
+            responsive.FindProperty("maximumColumns").intValue = 3;
+            responsive.ApplyModifiedPropertiesWithoutUndo();
             F.Preferred(grid.gameObject.AddComponent<LayoutElement>(), height: 204f);
 
-            string[] labels = { "스테이지 클리어", "랭킹", "승리", "퍼펙트 승", "몬스터 처치", "최고 리그" };
-            string[] samples = { "1-1", "—", "0", "0", "0", "브론즈" };
+            string[] labels = { "최고 클리어", "환생 레벨", "환생 횟수", "골드 던전", "몬스터 처치", "루비 던전" };
+            string[] samples = { "1-1", "0", "0회", "0단계", "0", "0단계" };
             view.statValues = new TMP_Text[labels.Length];
             for (int i = 0; i < labels.Length; i++)
                 view.statValues[i] = MakeStatCell(grid.transform, labels[i], samples[i]);
 
-            // ── 게임 고유 요소 (왕국 레벨 / 보유 전직) ──
+            // ── 현재 메인 스테이지 / 보유 전직 ──
             F.DecoDivider(panel.transform);
             var uniqueRow = F.Container(panel.transform, "UniqueRow");
             F.HLayout(uniqueRow.gameObject, 14f, null, TextAnchor.MiddleCenter, expandWidth: true);
             F.Preferred(uniqueRow.gameObject.AddComponent<LayoutElement>(), height: 84f);
-            view.kingdomLevelLabel = MakeSummaryPill(uniqueRow, UguiGenAssets.IconStageMap, "왕국 레벨", "Lv. 1");
+            view.currentStageLabel = MakeSummaryPill(uniqueRow, UguiGenAssets.IconStageMap, "현재 메인 스테이지", "1-1");
             view.totalJobsLabel = MakeSummaryPill(uniqueRow, UguiGenAssets.IconHelmet, "보유 전직", "1 / 7");
 
             root.gameObject.SetActive(false);

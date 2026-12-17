@@ -46,8 +46,52 @@ namespace Scripts.Core
                 Check(StageCatalogRules.MainEnemy(chapter, 10).HP > StageCatalogRules.MainEnemy(chapter - 1, 10).HP, $"continuous growth {chapter}");
             foreach (string flow in new[] { "GoldClear", "RubyClear" })
                 Check(StageCatalogRules.Database.TryGetKillCountFlow(flow, out var record) && record.DefeatAction == eStageFlowAction.AwaitDefeatChoice, $"timed defeat result {flow}");
+            CheckEndlessFields(Check);
             CheckRepeatSession(Check);
             return new { passed = true, count = checks.Count, checks };
+        }
+
+        private static void CheckEndlessFields(Action<bool, string> check)
+        {
+            var provider = new StageDefinitionProvider(StageCatalogRules.Database);
+            var fields = new HashSet<string>();
+            int[] counts = { 3, 6, 8, 10, 12, 14, 16, 18, 20, 24 };
+            int[,] starts = { { 1, 4 }, { 2, 5 }, { 3, 4 } };
+            for (int chapter = 1; chapter <= 21; chapter++)
+            {
+                int theme = (chapter - 1) % 3;
+                StageDefinition previous = null;
+                for (int wave = 1; wave <= 11; wave++)
+                {
+                    var id = StageParser.MakeStage(eStageType.Main, chapter, wave);
+                    if (!provider.TryGet(id, out var stage) ||
+                        !provider.TryGet(StageParser.MakeStage(eStageType.Main, theme + 1, wave), out var template))
+                        throw new InvalidOperationException($"Missing stage {chapter}-{wave}");
+                    if (previous != null && StageManager.CanChainMainWaves(previous, stage) != (wave < 11))
+                        throw new InvalidOperationException($"Unexpected server wait boundary {chapter}-{wave}");
+                    previous = stage;
+                    var encounter = stage.Encounter;
+                    var pool = template.Encounter.EnvironmentPoolId;
+                    bool special = chapter > 3 && (wave == 4 || wave == 8);
+                    if (special)
+                    {
+                        int slot = 1 + (starts[theme, wave == 4 ? 0 : 1] - 1 + (chapter - 4) / 3) % 5;
+                        string expected = pool.Replace("/Main", $"_Special_{slot:00}");
+                        check(encounter.FixedPresetId == expected && encounter.EnvironmentPoolId == pool.Replace("/Main", "/Special"),
+                            $"special field {chapter}-{wave} {expected}");
+                        fields.Add(expected);
+                    }
+                    else if (!string.IsNullOrEmpty(encounter.FixedPresetId) || encounter.EnvironmentPoolId != pool)
+                        throw new InvalidOperationException($"Changed ordinary or boss field {chapter}-{wave}");
+                    if (wave < 11 && (stage.MonsterEntries.Sum(x => x.Count) != counts[wave - 1] ||
+                        !stage.MonsterEntries.Select(x => (x.MonsterType, x.Count)).SequenceEqual(template.MonsterEntries.Select(x => (x.MonsterType, x.Count)))))
+                        throw new InvalidOperationException($"Changed monster order or count {chapter}-{wave}");
+                    if (chapter > 3 && wave == 11)
+                        check(encounter.FirstClear.AncientCoins == 100 && encounter.FirstClear.ClassFragments == 40,
+                            $"preserve first boss rewards {chapter}");
+                }
+            }
+            check(fields.Count == 15, "all fifteen special fields rotate and wrap");
         }
 
         private static void CheckRepeatSession(Action<bool, string> check)
