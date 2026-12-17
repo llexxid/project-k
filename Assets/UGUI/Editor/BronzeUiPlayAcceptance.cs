@@ -39,6 +39,9 @@ namespace KingdomIdle.UGUI.Editor
         public static void RunAllRequestFailureRecovery() => Start("all-request-failure");
         public static void RunQuestEconomy() => Start("quest-economy");
 
+        [MenuItem("KingdomIdle/UGUI/격리 패치노트 및 공지 검사")]
+        public static void RunNotices() => Start("notices");
+
         [MenuItem("KingdomIdle/UGUI/청동 원정대/격리 획득 알림 검사")]
         public static void RunLootFeed() => Start("loot-feed");
 
@@ -121,6 +124,12 @@ namespace KingdomIdle.UGUI.Editor
                     {
                         if (LocalProgression.IsReady)
                             throw new InvalidOperationException("The empty test scene unexpectedly opened a profile.");
+                        if (SessionState.GetString(ModeKey, "") == "notices")
+                        {
+                            filePrefix = "notices";
+                            NoticePopupAcceptance.RunBatch();
+                            return;
+                        }
                         if (questEconomy)
                         {
                             RunQuestEconomyChecks();

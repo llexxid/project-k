@@ -53,23 +53,21 @@ Unity 메뉴 **KingdomIdle → Access → Skip Check in Editor**로 에디터에
 
 ### 공지·패치노트 발행
 
-PlayFab Game Manager의 **Content → Title News → New Title News**에서 글을 작성한다. 제목과 게시일은 PlayFab의 `Title`과 `Timestamp`를 사용한다. `Body`에는 아래와 같이 JSON 객체를 넣는다. 일반 공지는 `text`만, 패치노트는 대상 앱 버전인 `appVersion`도 넣는다.
+**패치노트**는 [앱에 포함한 원문](../_Project/Resources/PatchNotes)에서 읽는다. 파일명은 `PlayerSettings.bundleVersion`에 `.json`을 붙인 값이다. `appVersion`도 같은 버전으로 적고 `publishedUtc`에는 게시 시각과 시간대를 넣는다. 예시는 [0.32.2.json](../_Project/Resources/PatchNotes/0.32.2.json)이다. 본문은 줄바꿈(`\n`)을 유지하는 일반 텍스트다. [작성 기준](../../AGENTS.md#문서)에 따라 릴리스별 변경을 확인한다.
 
-```json
-{"text":"11월 정기 점검 일정을 안내합니다.\n자세한 일정은 추후 이 공지에 갱신합니다."}
-```
+| 공지에서 찾기 어려운 문구 | 실제 상황으로 쓴 예 |
+|---|---|
+| 퀘스트 수령 편의 개선 | 원하는 보상만 받으려면 해당 퀘스트 옆의 [보상받기]를 누르세요. |
+| UI 크기 조정 | 획득 알림의 가로와 세로를 각각 이전의 약 60%로 줄였습니다. |
+| 재접속 안정성 개선 | 3-11 오크 보스를 처음 쓰러뜨린 뒤 다시 로그인할 수 없던 문제를 고쳤습니다. |
 
-```json
-{"text":"햄버거 메뉴에 공지를 추가했습니다.\n공지에서 업데이트 내용을 다시 열 수 있습니다.","appVersion":"0.28.2"}
-```
+**일반 공지**는 [PlayFab Title News](https://learn.microsoft.com/en-us/xbox/playfab/live-service-management/game-configuration/title-communications/news/quickstart)의 제목과 게시 시각을 쓴다. 본문 예시는 `{"text":"11월 정기 점검 일정을 안내합니다.\n점검 중에는 게임에 접속할 수 없습니다."}`이다. 일반 공지에는 `appVersion`을 넣지 않는다.
 
-게시된 최근 20건을 조회한다. 앱은 본문을 줄바꿈이 유지되는 일반 텍스트로 표시하고, 비어 있거나 형식이 잘못된 글은 건너뛴다. 배포 전에 `PlayerSettings.bundleVersion`과 정확히 일치하는 실제 패치노트를 발행하고 게스트 로그인에서 확인한다. 로그인 성공 직후 타이틀에서 현재 버전의 최신 패치노트 한 건을 펼쳐 표시하고, 닫으면 메인에 진입한다. 타이틀에서는 조회를 최대 5초 기다린다. 해당 버전의 글이 없거나 이미 봤거나 조회가 실패하면 메인에 진입한다. 운영 환경에는 테스트 공지를 발행하지 않는다.
+- 타이틀은 로그인, 접속 정책 확인, 원격 자료 준비가 끝난 뒤 [현재 버전의 내장 글](Scripts/Views/ClientAccessGate.cs)을 기기마다 한 번 연다. 실제로 창을 연 뒤에만 버전을 저장한다. 같은 버전의 글을 수정해도 타이틀에서 다시 열리지 않는다.
+- 인게임에서는 메뉴의 [공지]로 연다. [최근 온라인 글 20건과 설치 버전 이하 내장 글](Scripts/Views/BundledPatchNotes.cs)을 합쳐 최신순으로 표시하며, 같은 버전의 온라인 글이 있으면 목록에는 그 글이 나온다. 제목이나 본문이 달라지면 빨간 점이 다시 켜진다. 목록을 열면 표시한 글을 한꺼번에 읽음 처리한다. 창을 닫은 뒤 도착한 글은 읽지 않은 상태로 남는다.
+- 두 창은 `LayerPopups` 아래에 있고 크기는 각 프리팹의 `Panel`에서 정한다. 제목과 닫기는 고정하고 본문과 목록만 스크롤한다.
 
-타이틀 패치노트 표시 여부는 팝업이 실제로 열린 뒤 앱 버전별로 기기의 `PlayerPrefs`에 저장한다. 타이틀과 인게임은 같은 공지 조회 결과를 사용한다. 인게임 공지창은 접속 보상과 안내가 끝난 뒤 로그인마다 한 번 자동으로 열린다. 게시된 공지가 없으면 `등록된 공지가 없습니다.`를 표시하고, 조회에 실패하면 공지창에서 다시 시도할 수 있다. 햄버거 메뉴에서 공지창을 다시 열고 패치노트도 확인할 수 있다.
-
-두 프리팹은 `LayerPopups` 아래에서 열리고 창 크기는 자식 `Panel`의 `RectTransform`에서 편집한다. 헤더와 닫기 버튼은 고정하며 본문·목록은 `ScrollRect` 안에서 늘어난다. [PlayFab Title News](https://learn.microsoft.com/en-us/xbox/playfab/live-service-management/game-configuration/title-communications/news/quickstart)
-
-Unity 메뉴 **GameTest → Notice Test → 타이틀 업데이트 안내 확인 기록 초기화**로 현재 버전의 표시 기록을 지운 뒤, 다시 로그인해 타이틀 자동 표시를 확인한다. 해당 버전과 정확히 일치하는 게시된 패치노트가 있어야 한다.
+**Unity 확인**은 `KingdomIdle → UGUI → 격리 패치노트 및 공지 검사`에서 실행한다. 버전·게시일·제목·본문·폰트 글자와 실제 두 프리팹의 표시, 스크롤, 닫기, 알림을 검사한다. 글자가 빠졌으면 `KingdomIdle → UGUI → Bake Authored Korean Glyphs`를 실행하고 다시 검사한다. 로그인 경로는 `GameTest → Notice Test → 타이틀 업데이트 안내 확인 기록 초기화`로 해당 기기의 현재 버전 표시 기록을 지운 뒤 별도로 확인할 수 있다.
 
 ### 광고 단독 테스트
 

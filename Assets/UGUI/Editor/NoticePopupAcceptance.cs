@@ -60,6 +60,17 @@ namespace KingdomIdle.UGUI.Editor
             Check(catalog != null && catalog.popupPatchNotes != catalog.popupNoticeBoard, "The catalog assigns separate popups");
             CheckPopup(catalog.popupPatchNotes);
             CheckPopup(catalog.popupNoticeBoard);
+            foreach (var asset in Resources.LoadAll<TextAsset>("PatchNotes"))
+            {
+                var note = BundledPatchNotes.Load(asset.name);
+                Check(note != null && note.Timestamp != DateTime.MinValue &&
+                    note.Title.StartsWith(asset.name + " · ", StringComparison.Ordinal) &&
+                    note.Title.Length > asset.name.Length + 3 && !string.IsNullOrWhiteSpace(note.Text),
+                    $"Check the version, date, headline and body in {asset.name}.json");
+                foreach (var c in (note.Title + note.Text).Distinct())
+                    Check(char.IsControl(c) || catalog.defaultFont.HasCharacter((int)c),
+                        $"Missing font character U+{(int)c:X4} in {asset.name}.json");
+            }
             var main = catalog.screenMain.GetComponent<MainScreenView>();
             var wave = main.waveHud;
             Check(main.btnMenuNotice != null && main.btnMenuNotice.gameObject.activeSelf &&
@@ -140,6 +151,13 @@ namespace KingdomIdle.UGUI.Editor
                 {
                     layer.sizeDelta = new Vector2(1080f, height);
                     Layout(board);
+                    foreach (var row in rows.Where(r => r.name.StartsWith("bundled-patch-", StringComparison.Ordinal)))
+                    {
+                        var source = expectedBoard.First(a => a.Id == row.name);
+                        Check(row.title.text == source.Title && row.body.text == source.Text &&
+                            row.title.preferredWidth <= row.title.rectTransform.rect.width,
+                            $"Bundled headline must fit the collapsed row and retain its article: {row.name}");
+                    }
                     var size = board.panel.rect.size;
                     var close = board.closeButton.transform.position;
                     first.toggle.onClick.Invoke();
@@ -205,9 +223,9 @@ namespace KingdomIdle.UGUI.Editor
                 uiInstance.SetValue(null, manager);
                 NetworkManager.Instance = null;
                 PlayerPrefs.DeleteKey(key);
-                var bundled = BundledPatchNotes.Load("0.30.0");
-                Check(bundled != null && bundled.Title == "0.30.0 패치노트" && bundled.AppVersion == "0.30.0",
-                    "The current release carries its versioned patch text before authentication");
+                var bundled = BundledPatchNotes.Load(version);
+                Check(bundled != null && bundled.AppVersion == version,
+                    "The current release carries its own patch notes");
                 Check(BundledPatchNotes.Parse("{", version) == null &&
                     BundledPatchNotes.Parse("{\"title\":\"T\",\"text\":\"B\",\"appVersion\":\"0.0.1\"}", version) == null &&
                     BundledPatchNotes.Load("0.0.0") == null && BundledPatchNotes.Load("../0.30.0") == null,
@@ -223,27 +241,26 @@ namespace KingdomIdle.UGUI.Editor
                 int requestBefore = (int)Get("_requestId");
                 Set("_failed", true);
                 titleController.Bind(title, manager);
-                if (BundledPatchNotes.Load(version) == null)
-                {
-                    Check(Get("_titleContinuation") == null && !PlayerPrefs.HasKey(key),
-                        "A build without matching bundled text continues without recording a display");
-                    return;
-                }
-                Check(Get("_titleContinuation") is Action && (int)Get("_requestId") == requestBefore,
-                    "Signed-out Title bind schedules bundled notes without a server request");
+                Check(Get("_titleContinuation") == null && !PlayerPrefs.HasKey(key),
+                    "Binding the title before login must not open or mark the patch");
                 title.btnLogin.onClick.Invoke();
-                Check(!title.popupLogin.activeSelf, "Login waits while the title note is pending");
-                NoticePopupController.Tick(manager);
-                Check(patch.gameObject.activeInHierarchy && patch.patchTitle.text == BundledPatchNotes.Load(version).Title &&
-                    PlayerPrefs.HasKey(key) && (int)Get("_requestId") == requestBefore,
-                    "Signed-out notes render and record the version despite a failed server feed");
-                Check(!board.gameObject.activeSelf, "The title note does not open the in-game board");
-                patch.closeButton.onClick.Invoke();
-                title.btnLogin.onClick.Invoke();
-                Check(title.popupLogin.activeSelf, "Closing the note restores the normal login UI");
+                Check(title.popupLogin.activeSelf, "Login is available before the patch");
                 titleController.HandleBack();
 
+                // ClientAccessGate calls this after access checks and resource preparation.
                 int continuations = 0;
+                NoticePopupController.ShowTitlePatchThen(manager, () => continuations++);
+                Check(Get("_titleContinuation") is Action && !PlayerPrefs.HasKey(key),
+                    "Scheduling the local patch does not mark it as displayed");
+                NoticePopupController.Tick(manager);
+                Check(patch.gameObject.activeInHierarchy && patch.patchTitle.text == bundled.Title && patch.patchBody.text == bundled.Text &&
+                    PlayerPrefs.HasKey(key) && (int)Get("_requestId") == requestBefore,
+                    "The bundled note renders and records its version independently of the online feed");
+                Check(!board.gameObject.activeSelf, "The title note does not open the in-game board");
+                patch.closeButton.onClick.Invoke();
+                Check(continuations == 1, "Closing releases game entry exactly once");
+
+                continuations = 0;
                 NoticePopupController.ShowTitlePatchThen(manager, () => continuations++);
                 Check(continuations == 1 && !patch.gameObject.activeSelf,
                     "The same version continues exactly once without repeating its note");
