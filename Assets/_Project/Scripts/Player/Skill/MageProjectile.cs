@@ -246,9 +246,6 @@ public class MageProjectile : MonoBehaviour
     {
         _alive = false;
 
-        // AoE 피해
-        var proxy = new ActiveSkill.DamageProxy((ulong)_damage, _owner);
-
         // Use the same body anchor as flight. Tall sprite colliders can miss a feet-level
         // overlap query even when the projectile visibly reaches its selected victim.
         int hits = 0;
@@ -271,7 +268,7 @@ public class MageProjectile : MonoBehaviour
                 !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
                 monster.AllocGen != _impactGenerations[i]) continue;
             CombatDiagnostics.Record("player-projectile-hit", this, monster);
-            monster.TakeDamage(proxy);
+            monster.TakeDamage(new ActiveSkill.DamageProxy((ulong)_damage, _owner, primary: monster == primary));
         }
 
         // 소멸 애니메이션 재생 → 끝나면 풀 반환

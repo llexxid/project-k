@@ -1,0 +1,509 @@
+using System;
+using System.Collections.Generic;
+using KingdomIdle.MageTower;
+using KingdomIdle.UGUI;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace KingdomIdle.Raid
+{
+    internal sealed partial class RaidStage
+    {
+        // All procedural marks share one point-filtered texture. A layer reuses the high-water
+        // number of graphics rather than allocating and destroying them during every attack.
+        private enum Stamp { Solid, Disc, Ring, Point, Spark, Cut, Ember, Cracks, Boulders, Crown, Count }
+        private readonly Sprite[] _shapes = new Sprite[(int)Stamp.Count];
+        private Texture2D _pixels;
+        private readonly Layer _ground, _front;
+        private readonly RectTransform _numbers;
+        private readonly List<TextMeshProUGUI> _floating = new(12);
+        private int _textCount;
+        private GameObject _missile, _pulse;
+        private readonly Dictionary<GameObject, SheetLayer[]> _prefabs = new();
+
+        private sealed class Layer
+        {
+            private readonly List<Image> _pool = new(60);
+            private readonly RectTransform _parent;
+            private int _cursor;
+            public Layer(RectTransform parent) { _parent = parent; }
+            public void Begin() => _cursor = 0;
+            public void End()
+            {
+                for (int i = _cursor; i < _pool.Count; i++) _pool[i].enabled = false;
+            }
+
+            public void Add(Sprite sprite, Vector2 centre, float w, float h, Color tint, float angle = 0)
+            {
+                if (!sprite || w < .01f || h < .01f || tint.a <= .002f) return;
+                if (_cursor == _pool.Count)
+                {
+                    var next = Panel(_parent, 0, 0, 0, 0, Color.white);
+                    next.rectTransform.pivot = Vector2.one * .5f;
+                    _pool.Add(next);
+                }
+                var image = _pool[_cursor++];
+                image.enabled = true;
+                image.sprite = sprite;
+                image.color = tint;
+                Place(image.rectTransform, Mathf.Round(centre.x), Mathf.Round(centre.y), w, h);
+                image.rectTransform.localRotation = Quaternion.Euler(0, 0, angle);
+            }
+        }
+
+        private Sprite Shape(Stamp stamp)
+        {
+            if (_pixels != null) return _shapes[(int)stamp];
+            const int side = 48;
+            int width = side * _shapes.Length;
+            _pixels = new Texture2D(width, side, TextureFormat.RGBA32, false)
+            {
+                name = "Raid ground marks",
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point
+            };
+            var buffer = new Color32[width * side];
+            for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                float u = (x - 23.5f) / 24, v = (y - 23.5f) / 24, r = u * u + v * v;
+                float abs = Mathf.Abs(u);
+                float a = Mathf.Atan2(v, u);
+                float jagged = Mathf.Sin(7 * a) * .13f + Mathf.Cos(13 * a) * .09f + Mathf.Sin(11 * u) * .06f;
+                float edge = r + r * jagged;
+                float seam = Mathf.Abs(Mathf.Sin(a * 3 + Mathf.Sin(r * 17 + a * 2) * .21f)) * r;
+                int offset = y * width + x;
+                buffer[offset] = Color.white;
+                if (r < 1) buffer[offset + side] = Color.white;
+                if (r <= 1 && r >= .814f) buffer[offset + side * 2] = Color.white;
+                if (abs <= (v + 1) * .5f) buffer[offset + side * 3] = Color.white;
+                if (abs * Mathf.Abs(v) < .047f && r < 1) buffer[offset + side * 4] = Color.white;
+                if (r < 1 && Mathf.Abs(v - (u * u - .5f)) < .34f * (1 - r))
+                    buffer[offset + side * 5] = Color.white;
+                if (abs < (1 - v) * .42f && v > -.3f || u * u + (v + .42f) * (v + .42f) < .27f)
+                    buffer[offset + side * 6] = Color.white;
+                if (edge <= 1 && (seam <= .057f || edge > .8f))
+                    buffer[offset + side * 7] = Color.white;
+                if (edge < .85f)
+                    buffer[offset + side * 8] = seam < .048f ? new Color32(255, 213, 107, 255) :
+                        edge > .61f ? new Color32(247, 79, 39, 255) : new Color32(85, 39, 45, 255);
+            }
+            // The small broken crown uses a fixed pixel grid so its uneven points survive downsampling.
+            string[] crown =
+            {
+                "................",
+                ".......I........",
+                ".......IS.......",
+                ".......IS...I...",
+                "..I...IIS..IS...",
+                "..IS..HIS..IS..I",
+                "I.IS..HIS.IS..IS",
+                "SISH.IHSB.IS.IHS",
+                ".SHSHHSBBSHSHHS.",
+                ".ISSSSBOBSSSSSB.",
+                ".ISHHBOROBHHSSB.",
+                "..SBSBBOBBBSBB..",
+                "..HHHHHHSSSSSS..",
+                "..SSSBBBBBBBBB..",
+                "................",
+                "................"
+            };
+            for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                buffer[y * width + (int)Stamp.Crown * side + x] = crown[15 - y / 3][x / 3] switch
+                {
+                    'I' => new Color32(232, 233, 216, 255),
+                    'H' => new Color32(158, 181, 183, 255),
+                    'S' => new Color32(105, 123, 142, 255),
+                    'B' => new Color32(55, 66, 82, 255),
+                    'O' => new Color32(232, 107, 55, 255),
+                    'R' => new Color32(255, 235, 130, 255),
+                    _ => new Color32(0, 0, 0, 0)
+                };
+            }
+            _pixels.SetPixels32(buffer);
+            _pixels.Apply(false, true);
+            for (int i = 0; i < _shapes.Length; i++)
+            {
+                _shapes[i] = Sprite.Create(_pixels, new Rect(i * side, 0, side, side), Vector2.one * .5f, 1, 0, SpriteMeshType.FullRect);
+                _shapes[i].hideFlags = HideFlags.HideAndDontSave;
+            }
+            return _shapes[(int)stamp];
+        }
+
+        private static Color Fade(Color tint, float opacity)
+        {
+            tint.a *= Mathf.Clamp01(opacity);
+            return tint;
+        }
+
+        private void Mark(Layer layer, Stamp stamp, Vector2 point, float w, float h, Color tint, float angle = 0)
+            => layer.Add(Shape(stamp), point, w, h, tint, angle);
+
+        private sealed class SheetLayer
+        {
+            public Sprite[] Frames;
+            public Vector3 Offset, Scale;
+            public float Length;
+        }
+
+        private void CacheEffects(RaidLineup setup)
+        {
+            _missile = setup.Missile;
+            _pulse = setup.Pulse;
+            Cache(_missile);
+            Cache(_pulse);
+            foreach (var spell in setup.Spells)
+            {
+                var data = spell.Data;
+                Cache(data.prefab);
+                Cache(data.secondaryPrefab);
+                Cache(data.castingPrefab);
+                if (!spell.Bloom) continue;
+                Cache(data.bloomPrefab);
+                Cache(data.bloomSecondaryPrefab);
+                Cache(data.bloomCastingPrefab);
+            }
+        }
+
+        private void Cache(GameObject prefab)
+        {
+            if (!prefab || _prefabs.ContainsKey(prefab)) return;
+            var layers = new List<SheetLayer>();
+            foreach (var animator in prefab.GetComponentsInChildren<Animator>(true))
+            {
+                var controller = animator.runtimeAnimatorController;
+                if (!controller) continue;
+                var clips = controller.animationClips;
+                if (clips.Length == 0 || !clips[0]) continue;
+                var clip = clips[0];
+                foreach (var candidate in clips)
+                    if (candidate && candidate.name == "MagicMissile") clip = candidate;
+                var t = animator.transform;
+                layers.Add(new SheetLayer
+                {
+                    Frames = Sample(clip),
+                    Offset = t == prefab.transform ? Vector3.zero : t.localPosition,
+                    Scale = t.localScale,
+                    Length = Mathf.Max(.01f, clip.length)
+                });
+            }
+            if (layers.Count > 0) _prefabs[prefab] = layers.ToArray();
+        }
+
+        private bool Animate(Layer layer, GameObject prefab, Vector2 at, float elapsed, float size,
+            float opacity = 1, bool loop = false, float angle = 0)
+        {
+            if (!prefab || !_prefabs.TryGetValue(prefab, out var sheets)) return false;
+            bool displayed = false;
+            foreach (var sheet in sheets)
+            {
+                float progress = elapsed / sheet.Length;
+                if (loop) progress = Mathf.Repeat(progress, 1);
+                int index = Mathf.Clamp((int)(progress * sheet.Frames.Length), 0, sheet.Frames.Length - 1);
+                Sprite sprite = sheet.Frames[index];
+                if (!sprite) continue;
+                Vector2 factor = new Vector2(sheet.Scale.x, sheet.Scale.y) * (RaidRun.Unit * size / sprite.pixelsPerUnit);
+                var wh = Vector2.Scale(sprite.rect.size, factor);
+                var d = Vector2.Scale(sprite.rect.size * .5f - sprite.pivot, factor);
+                d += new Vector2(sheet.Offset.x, sheet.Offset.y) * (RaidRun.Unit * size);
+                layer.Add(sprite, at + new Vector2(d.x, -d.y), wh.x, wh.y, Fade(Color.white, opacity), angle);
+                displayed = true;
+            }
+            return displayed;
+        }
+
+        private void DrawHazards(RaidRun run, float intro, float outro)
+        {
+            string status = null;
+            float t = run.Clock / 60f;
+            if (intro < 0) status = "왕성 폐허  ·  고룡 강림";
+            foreach (int start in RaidRun.Claws)
+            {
+                if (t < start - .6f || t > start + .37f) continue;
+                status = "발톱 강타  ·  한 명 공격";
+                if (run.Target < 0) continue;
+                Vector2 target = run.Party[run.Target].Position;
+                float ready = Mathf.Clamp01((start - t) / .6f);
+                Mark(_ground, Stamp.Disc, target, 43, 21, new Color32(191, 28, 26, 176));
+                Mark(_ground, Stamp.Ring, target, 43 + 25 * ready, 21 + 12 * ready, Gold);
+                Mark(_ground, Stamp.Ring, target, 43, 21, Blood);
+            }
+            foreach (int start in RaidRun.Breaths)
+            {
+                if (t < start - 1.5f || t > start + 2.2f) continue;
+                status = "화염 숨결  ·  전원 3회 공격";
+                if (t >= start) continue;
+                float p = 1f - (start - t) / 1.5f;
+                var area = new Vector2(79, 428);
+                Mark(_ground, Stamp.Disc, area, 235, 166, Fade(Blood, .18f + .28f * p));
+                Mark(_ground, Stamp.Ring, area, 235, 166, Fade(Gold, .6f));
+                Mark(_ground, Stamp.Ring, area, 235 * p, 166 * p, Blood);
+            }
+            float age = (run.Clock - run.LavaAt) / 60f + outro;
+            if (age < 1.15f && run.LavaAt > 0)
+            {
+                if (age < .45f) status = "용암 분출  ·  위험 지대 4곳";
+                for (int i = 0; i < run.Pools.Length; i++) Volcano(run.Pools[i], i, age);
+            }
+            if (run.Over) status = run.Result.Wiped ? "왕국군 전멸" : "측정 종료";
+            _alert.transform.parent.gameObject.SetActive(status != null);
+            if (status != null) _alert.text = status;
+        }
+
+        private void Volcano(Vector2 point, int index, float age)
+        {
+            const float span = RaidRun.LavaRadius * 2;
+            const float depth = span * RaidRun.Depth;
+            if (age < 0)
+            {
+                float full = 1 + age * RaidRun.Rate / RaidRun.LavaWarning;
+                float pulse = .5f + .5f * Mathf.Sin(full * 19);
+                Mark(_ground, Stamp.Disc, point, span, depth, new Color32(93, 14, 29, 192));
+                Mark(_ground, Stamp.Disc, point, span * full, depth * full, Fade(Blood, .32f + pulse * .29f));
+                Mark(_ground, Stamp.Ring, point, span, depth, Blood);
+                Mark(_ground, Stamp.Ring, point, span * full, depth * full, Gold);
+                Mark(_ground, Stamp.Cracks, point, span * .7f, depth * .7f, Fade(Gold, full));
+                float flight = 1 + age / (.54f + index * .06f);
+                if (flight < 0) return;
+                Vector2 rock = point + new Vector2(78, -209) * (1 - flight * flight);
+                if (!_low)
+                    for (int j = 1; j <= 3; j++)
+                        Mark(_front, Stamp.Disc, rock + new Vector2(5 * j, -11 * j), 15 - 3 * j, 19 - 3 * j,
+                            Fade(Blood, .72f - j * .16f));
+                Mark(_front, Stamp.Ember, rock + new Vector2(6, -16), 29, 60, new Color32(255, 116, 44, 249), -21);
+                Mark(_front, Stamp.Ember, rock + new Vector2(4, -10), 22, 40, Gold, -21);
+                if (!_low)
+                {
+                    Mark(_front, Stamp.Ember, rock + new Vector2(10, -15), 9, 34, Blood, -28);
+                    Mark(_front, Stamp.Ember, rock + new Vector2(-1, -13), 8, 23, Gold, -18);
+                    for (int k = 0; k < 5; k++)
+                    {
+                        float f = Mathf.Repeat(flight * 2 + k * .39f, 1);
+                        var spur = new Vector2(13 * f + (k % 2 == 0 ? 1 : -1) * (9 + k), -9 - f * 40);
+                        Mark(_front, Stamp.Solid, rock + spur, 2, 3 + k % 3, Fade(Gold, 1 - f), -20);
+                    }
+                }
+                Mark(_front, Stamp.Boulders, rock, 20, 20, Color.white, flight * 150 + index * 53);
+                return;
+            }
+
+            float p = Mathf.Clamp01(age / .48f);
+            float fade = Mathf.Clamp01((1.15f - age) * 1.8f);
+            Mark(_ground, Stamp.Disc, point, span, depth, Fade(Ink, .72f * fade));
+            Mark(_ground, Stamp.Cracks, point, span, depth, Fade(Blood, fade));
+            Mark(_ground, Stamp.Cracks, point, span * .87f, depth * .87f, Fade(Gold, fade * .65f));
+            if (p >= 1) return;
+            Mark(_front, Stamp.Ring, point, span * (.7f + .58f * p), depth * (.7f + .58f * p), Fade(Gold, 1 - p));
+            Mark(_front, Stamp.Spark, point - new Vector2(0, 9), 55, 72, Fade(Color.white, 1 - p * 3));
+            float height = 9 + 48 * Mathf.Sin(Mathf.Sqrt(p) * Mathf.PI);
+            for (int j = -1; j <= 1; j++)
+            {
+                float h = height * (1 - .39f * Mathf.Abs(j));
+                Vector2 pos = point + new Vector2(j * (9 + 9 * p), -h * .44f);
+                Mark(_front, Stamp.Ember, pos, 20, h, Fade(Blood, 1 - p), -j * 12);
+                Mark(_front, Stamp.Ember, pos + new Vector2(0, 5), 13, h * .68f, Fade(Gold, 1 - p), -j * 12);
+            }
+            Scatter(point, Gold, p, 38);
+        }
+
+        private void Scatter(Vector2 at, Color color, float p, float speed)
+        {
+            if (_low) return;
+            for (int i = 0; i < 5; i++)
+            {
+                float a = (i + 1) * .53f;
+                var pos = at + new Vector2(Mathf.Cos(a) * speed * p,
+                    -Mathf.Sin(a) * speed * 2.6f * p + speed * 1.88f * p * p);
+                Mark(_front, Stamp.Solid, pos, 2, i % 2 == 0 ? 5 : 3, Fade(color, 1 - p), 46 * i + 175 * p);
+            }
+        }
+
+        private static Vector2 Bolt(int i) => RaidRun.Chest + new Vector2((i % 3 - 1) * 11, -(i % 2) * 13);
+
+        private void DrawSpells(RaidRun run, float outro)
+        {
+            foreach (var cast in run.Tower)
+            {
+                if (cast.Total == 0) continue;
+                var spell = cast.Spell;
+                var data = spell.Data;
+                float age = (run.Clock - cast.Launch) / 60f + outro;
+                float windup = (cast.Next - run.Clock) / 60f - outro;
+                Vector2 ground = new Vector2(cast.Centre.x, 415);
+                var prefab = spell.Bloom && data.bloomPrefab ? data.bloomPrefab : data.prefab;
+                float duration = Mathf.Max(.05f, cast.Total * data.tickInterval);
+                switch (data.spellKind)
+                {
+                    case MageSpellKind.Lightning:
+                        if (spell.Bloom && age < 2.1f)
+                            Animate(_front, data.bloomCastingPrefab, RaidRun.Chest - new Vector2(0, 110),
+                                age, .7f, Mathf.Clamp01((2.1f - age) * 6), true);
+                        if (cast.Active && windup <= .1667f && windup > 0)
+                            Animate(_front, prefab, Bolt(cast.Strike), .1667f - windup, spell.Bloom ? .76f : .98f);
+                        break;
+                    case MageSpellKind.IceSpike:
+                    case MageSpellKind.StoneSeal:
+                        if (age < .4f && data.spellKind == MageSpellKind.StoneSeal)
+                            Animate(_ground, data.castingPrefab, ground, age, 1);
+                        if (cast.Active && windup <= .17f)
+                            Animate(_front, prefab, ground, .17f - windup, spell.Bloom ? 1.35f : 1);
+                        break;
+                    case MageSpellKind.Sanctuary:
+                        if (age < duration + .64f)
+                            Animate(_ground, data.prefab, cast.Centre, age, 1,
+                                Mathf.Clamp01((duration + .64f - age) / .32f), true);
+                        break;
+                    case MageSpellKind.ArcaneVolley:
+                        if (spell.Bloom && age >= 1.59f && age < 1.59f + data.bloomDuration)
+                        {
+                            float remaining = 1.59f + data.bloomDuration - age;
+                            Animate(_ground, data.bloomSecondaryPrefab, new Vector2(RaidRun.Chest.x, 417),
+                                age - 1.59f, 1, Mathf.Clamp01(remaining * 3), true);
+                        }
+                        break;
+                    default:
+                        if (age <= duration + .14f)
+                        {
+                            bool mist = data.spellKind == MageSpellKind.VenomMist;
+                            Animate(mist ? _ground : _front, prefab, ground, age, .96f,
+                                .85f * Mathf.Clamp01((duration + .14f - age) * 4), true);
+                        }
+                        break;
+                }
+            }
+        }
+
+        private void SpellImpact(RaidRun.Cast cast, Vector2 at, float age, float p, bool hit)
+        {
+            var spell = cast.Spell;
+            var data = spell.Data;
+            var prefab = spell.Bloom && data.bloomPrefab ? data.bloomPrefab : data.prefab;
+            Vector2 foot = new Vector2(RaidRun.Chest.x, 415);
+            switch (data.spellKind)
+            {
+                case MageSpellKind.Lightning:
+                    Animate(_front, prefab, at, age + .1667f, spell.Bloom ? .76f : .98f,
+                        Mathf.Clamp01((1 - p) * 2));
+                    break;
+                case MageSpellKind.IceSpike:
+                case MageSpellKind.StoneSeal:
+                    Animate(_front, prefab, foot, age + .17f, spell.Bloom ? 1.35f : 1, Mathf.Clamp01((1 - p) * 2));
+                    break;
+                case MageSpellKind.ArcaneVolley:
+                    if (!spell.Bloom) Animate(_front, data.secondaryPrefab, at, age, 1);
+                    break;
+                case MageSpellKind.VoidRift:
+                    if (!cast.Active) Animate(_front, data.secondaryPrefab, foot, age, 1);
+                    break;
+            }
+            if (!hit) return;
+            var color = data.spellKind switch
+            {
+                MageSpellKind.ArcaneVolley or MageSpellKind.FireTornado => Gold,
+                MageSpellKind.VenomMist => Life,
+                MageSpellKind.VoidRift => new Color32(219, 150, 255, 255),
+                _ => Blue
+            };
+            Mark(_front, Stamp.Spark, at, 21, 26, Fade(color, 1 - p * 1.8f), p * 45);
+            Scatter(at, color, p, 18);
+        }
+
+        private void DrawEffect(RaidRun run, RaidRun.Effect fx, float outro)
+        {
+            float age = (run.Clock - fx.Time) / 60f + outro;
+            float p = age * 60 / fx.Life;
+            if (p >= 1) return;
+            float fade = Mathf.Clamp01(2 - 2 * p);
+            Vector2 at = fx.At;
+            switch (fx.Cue)
+            {
+                case RaidCue.Warning: return;
+                case RaidCue.Shield:
+                    Mark(_front, Stamp.Ring, at, 28 + p * 53, 12 + p * 23, Fade(Blue, 1 - p));
+                    Mark(_front, Stamp.Spark, at + new Vector2(-11, -10 - p * 33), 10, 18, Fade(Color.white, fade));
+                    Mark(_front, Stamp.Spark, at + new Vector2(16, -18 - p * 27), 11, 14, Fade(Blue, fade));
+                    return;
+                case RaidCue.Pulse:
+                    Animate(_front, _pulse, at - new Vector2(0, 14), age, 1.1f, fade);
+                    Mark(_front, Stamp.Ring, at, 16 + p * 111, 8 + p * 58, Fade(Blue, 1 - p));
+                    at = RaidRun.Chest + new Vector2(5, 15);
+                    break;
+                case RaidCue.Star:
+                    var star = run.Tower[fx.Source].Spell;
+                    var falling = star.Bloom ? star.Data.bloomPrefab : star.Data.prefab;
+                    var offset = star.Bloom ? new Vector2(65, -225) : new Vector2(38, -118);
+                    var destination = star.Bloom ? new Vector2(RaidRun.Chest.x, 415) : at;
+                    Animate(_front, falling, destination + offset * (1 - p * p), age, star.Bloom ? .95f : .86f, 1, true);
+                    return;
+                case RaidCue.Launch:
+                    Vector2 target = RaidRun.Chest + new Vector2(0, fx.Source * 7);
+                    Vector2 diff = target - at;
+                    Vector2 pos = Vector2.Lerp(at, target, p) - new Vector2(0, 9 * Mathf.Sin(p * Mathf.PI));
+                    if (!Animate(_front, _missile, pos, age, 1, 1, true, -Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg))
+                    {
+                        Mark(_front, Stamp.Disc, pos, 11, 9, Blue);
+                        Mark(_front, Stamp.Spark, pos, 19, 13, Color.white);
+                    }
+                    return;
+                case RaidCue.Melee:
+                    int direction = (fx.Source & 1) == 0 ? 1 : -1;
+                    Mark(_front, Stamp.Cut, at + new Vector2(p * 8, -p * 8), 44, 29,
+                        Fade(Gold, 1 - p * 1.7f), direction * 59);
+                    Mark(_front, Stamp.Spark, at, 12, 20, Fade(Color.white, 1 - p * 2));
+                    Scatter(at, Gold, p, 19);
+                    break;
+                case RaidCue.Magic:
+                    Mark(_front, Stamp.Ring, at, 10 + p * 27, 10 + p * 27, Fade(Blue, 1 - p));
+                    Mark(_front, Stamp.Spark, at, 21, 29, Fade(Color.white, 1 - p * 1.7f));
+                    Scatter(at, Blue, p, 22);
+                    break;
+                case RaidCue.Spell:
+                    SpellImpact(run.Tower[fx.Source], at, age, p, fx.Amount > 0);
+                    if (fx.Amount <= 0) return;
+                    break;
+                case RaidCue.Eruption:
+                case RaidCue.Breath:
+                case RaidCue.Claw:
+                    at -= new Vector2(0, 19);
+                    if (fx.Cue == RaidCue.Claw)
+                        Mark(_front, Stamp.Cut, at, 54, 38, Fade(Blood, 1 - 1.6f * p), -51);
+                    Mark(_front, Stamp.Spark, at, 23, 31, Fade(Gold, 1 - 2 * p));
+                    Scatter(at, Blood, p, 24);
+                    Float(fx.Amount, at - new Vector2(16, 26), p, fx.Amount > 0 ? Blood : Blue, fx.Amount > 0 ? "-" : "방어");
+                    return;
+                case RaidCue.Heal:
+                    at = run.Party[fx.Source].Position;
+                    foreach (var cast in run.Tower)
+                        if (cast.Spell.Data.IsHealing) Animate(_front, cast.Spell.Data.secondaryPrefab, at, age, 1, fade);
+                    Mark(_ground, Stamp.Ring, at, 20 + p * 33, 12 + p * 15, Fade(Life, 1 - p));
+                    Float(fx.Amount, at - new Vector2(-7, 40), p, Life, "+");
+                    return;
+            }
+            var impact = new Vector2(170 + (fx.Source % 3) * 43, 275 + fx.Time % 3 * 14);
+            if (fx.Cue == RaidCue.Spell) impact += new Vector2(8, -34);
+            Float(fx.Amount, impact, p, fx.Cue == RaidCue.Spell ? Blue : Gold, "");
+        }
+
+        private void Float(long amount, Vector2 at, float p, Color color, string sign)
+        {
+            if (!_damageText || _textCount >= (_low ? 5 : 12)) return;
+            if (_textCount == _floating.Count)
+            {
+                var text = Label(_numbers, "", 0, 0, 198, 54, 37, color);
+                text.rectTransform.localScale = Vector3.one / 3;
+                text.rectTransform.pivot = Vector2.one * .5f;
+                text.fontSharedMaterial = _digits;
+                _floating.Add(text);
+            }
+            var label = _floating[_textCount++];
+            label.enabled = true;
+            label.rectTransform.anchoredPosition = new Vector2(Mathf.Clamp(at.x, 24, 336), -at.y + Mathf.Sqrt(p) * 25);
+            label.color = Fade(color, Mathf.Clamp01((1 - p) * 3));
+            label.text = amount == 0 ? sign : sign + NumberNotation.Format(amount);
+        }
+    }
+}

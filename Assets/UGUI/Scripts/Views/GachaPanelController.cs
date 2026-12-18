@@ -142,7 +142,7 @@ namespace KingdomIdle.UGUI
                 if (tab == null) continue;
 
                 var table = _tables[i];
-                tab.SetLabel(table != null ? table.nameKor : "?");
+                tab.SetLabel(table == null ? "?" : RealmProgression.Current != null && IsSkillTable(table) ? "마탑" : table.nameKor);
 
                 // 비용 통화로 뽑기 종류를 구분해 아이콘 지정
                 //   비전지식 = 마법탑 스킬 뽑기(지팡이), 그 외 = 장비 뽑기(보물상자)
@@ -157,6 +157,14 @@ namespace KingdomIdle.UGUI
 
                 tab.Button.onClick.AddListener(() => OnTabClicked(idx));
                 FeatureGuideAnchor.Bind(tab.Button, IsSkillTable(table) ? Direction.GameDirectTarget.SkillGachaTab : Direction.GameDirectTarget.EquipmentGachaTab);
+                _tabButtons.Add(tab);
+            }
+            if (KingdomIdle.Balance.RealmProgression.Current != null && KingdomIdle.Balance.LocalProgression.State.ReincarnationCount > 0)
+            {
+                var tab = Object.Instantiate(prefab, _view.tabBar, false).GetComponent<NavTabButtonView>();
+                tab.SetLabel("유물");
+                tab.SetIcon(Resources.Load<Sprite>("Realm/RebirthEssence"));
+                tab.Button.onClick.AddListener(RelicCollection.Show);
                 _tabButtons.Add(tab);
             }
 

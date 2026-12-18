@@ -156,7 +156,7 @@ namespace KingdomIdle.Balance
                         }
                         if (!valid) break;
                         wallet[eCurrency.Gold] = checked(wallet.GetValueOrDefault(eCurrency.Gold) +
-                            BalanceMath.WithRemainder(basis, epoch.GoldLevel, ref remainder));
+                            BalanceMath.WithRemainder(basis, epoch.GoldLevel, ref remainder, RealmProgression.HuntGold(state,stageId)));
                         continue;
                     }
                     if (command.Kind == EconomyCommandKind.QuestClaim)

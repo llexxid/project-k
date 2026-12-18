@@ -13,7 +13,11 @@ namespace KingdomIdle.Balance
         public long ServerEconomyRevision = -1;
         public EconomyLocalState Economy = new();
         public Dictionary<eCurrency, long> Wallet = new();
+        // Keep the serialized name for old saves. The live Level/Exp pair belongs to this army cycle.
         public int AccountLevel = 1;
+        [Newtonsoft.Json.JsonIgnore] public int ArmyLevel => AccountLevel;
+        public Protocol.Message.Dto.RealmStateDTO Realm;
+        public RealmIntent PendingRealm;
         public long Experience, Kills;
         public int AttackLevel, HealthLevel, RubyGoldLevel, RubyExpLevel;
         public long RubyGoldSpent, RubyExpSpent, GoldRemainder, ExpRemainder;
@@ -86,6 +90,8 @@ namespace KingdomIdle.Balance
         public ProgressionState DeepClone()
         {
             var copy = (ProgressionState)MemberwiseClone();
+            copy.Realm = Realm?.Copy();
+            copy.PendingRealm = PendingRealm?.Copy();
             copy.Economy = Economy?.Copy() ?? new EconomyLocalState();
             copy.Wallet = new(Wallet); copy.MainClears = new(MainClears); copy.Claims = new(Claims);
             copy.CheckIn = CheckIn.Copy();

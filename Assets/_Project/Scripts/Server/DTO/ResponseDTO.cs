@@ -368,8 +368,19 @@ public sealed class OnClaimQuestRewardResponseDTO : QuestActionResponseDTO
 }
 
 // 환생·오프라인·루비
+public sealed class OnRealmActionResponseDTO : ApiResponseDTO
+{
+    [JsonProperty(Required = Required.Always)] public string RequestId { get; set; }
+    [JsonProperty(Required = Required.Always)] public ReincarnationStateDTO Reincarnation { get; set; }
+    [JsonProperty(Required = Required.Always)] public CurrencyQueryDTO Currency { get; set; }
+    public EconomyBatchStateDTO EconomyBatchState { get; set; }
+}
 public sealed class OnReincarnationResponseDTO : ApiResponseDTO
 {
+    public string RequestId { get; set; }
+    public int Level { get; set; }
+    public long Exp { get; set; }
+    public EconomyBatchStateDTO EconomyBatchState { get; set; }
     public MainBattleStateDTO MainBattle { get; set; }
     [JsonProperty(Required = Required.Always)]
     public int GainedLevel { get; set; }

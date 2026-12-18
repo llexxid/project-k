@@ -50,11 +50,11 @@ namespace KingdomIdle.UGUI
         {
             var state = LocalProgression.State;
             Set(nameLabel, string.IsNullOrWhiteSpace(playerName) ? "모험가" : playerName);
-            Set(levelLabel, state.AccountLevel.ToString());
+            Set(levelLabel, state.ArmyLevel.ToString());
             Set(currentStageLabel, StageText(state.MainStage));
             Set(powerLabel, NumberNotation.Format(power));
-            var next = BalanceMath.NextExp(state.AccountLevel);
-            Set(xpLabel, next.HasValue ? $"{NumberNotation.Format(state.Experience)} / {NumberNotation.Format(next.Value)}" : "최대 레벨");
+            var next = BalanceMath.NextExp(state.ArmyLevel);
+            Set(xpLabel, (state.Realm != null ? "왕국군  " : "") + (next.HasValue ? $"{NumberNotation.Format(state.Experience)} / {NumberNotation.Format(next.Value)}" : "최대 레벨"));
             if (xpFill != null) xpFill.fillAmount = next.HasValue ? Mathf.Clamp01((float)((double)state.Experience / next.Value)) : 1;
             var jobs = new HashSet<string>();
             foreach (var unlocked in state.UnlockedJobs.Values)

@@ -23,6 +23,7 @@ namespace Protocol.Message.Dto
 	// 가입·로그인은 서버에서 세션을 발급받는 API라 SessionID가 없다. 발급한 세션은 응답으로 전달한다.
 	public abstract class EquipmentAuthRequestDTO : RequestDTO
 	{
+		public int RealmVersion { get; set; } = 1;
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		public int? EquipmentSchema { get; set; }
 		public int? EquipmentCapacity { get; set; }
@@ -271,7 +272,20 @@ namespace Protocol.Message.Dto
 
 	// 환생·오프라인·루비
 	// 환생 조건과 결과는 서버 저장값으로 판단한다. 그 외 입력은 없다.
-	public sealed class OnReincarnationRequestDTO : SessionRequestDTO { }
+	public abstract class RealmWriteRequestDTO : SessionRequestDTO
+	{
+		public string RequestId { get; set; }
+		public long Sequence { get; set; }
+		public long ExpectedCount { get; set; }
+	}
+	public sealed class OnReincarnationRequestDTO : RealmWriteRequestDTO { }
+	public sealed class OnRealmActionRequestDTO : RealmWriteRequestDTO
+	{
+		public int Kind { get; set; }
+		public int Target { get; set; }
+		public int Count { get; set; }
+		public int ExpectedLevel { get; set; }
+	}
 	public sealed class OnClaimOfflineRewardRequestDTO : SessionRequestDTO
 	{
 		// 오프라인 전 분당 처치 수. 서버가 30 이하로 제한하며 경과 시간과 보상량은 저장값으로 계산한다.

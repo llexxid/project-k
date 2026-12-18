@@ -154,7 +154,7 @@ namespace KingdomIdle.Balance
             economy.MainOfflineSamples.RemoveAll(sample =>
             {
                 bool confirmed = sample.Repeat ? sample.EndKillOrdinal <= accepted : completions.Contains(sample.Stage);
-                if (confirmed && sample.Stage >= state.OfflineStage)
+                if (confirmed && (state.Realm != null || sample.Stage >= state.OfflineStage))
                 {
                     var history = economy.OfflineSampleHistory;
                     if (sample.Stage != state.OfflineStage || history.Count != 0 && history[0].Stage != sample.Stage)

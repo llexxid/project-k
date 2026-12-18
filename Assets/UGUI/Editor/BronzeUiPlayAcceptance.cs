@@ -44,6 +44,22 @@ namespace KingdomIdle.UGUI.Editor
 
         public static void RunProgression() => Start("progression");
 
+        // Compile the non-editor Android branches without changing project settings or packaging a release.
+        public static void RunAndroidProgression()
+        {
+            string folder = Path.Combine(Environment.GetEnvironmentVariable("BRONZE_UI_QA_OUTPUT"), "android-scripts");
+            Directory.CreateDirectory(folder);
+            var settings = new UnityEditor.Build.Player.ScriptCompilationSettings
+            {
+                target = BuildTarget.Android, group = BuildTargetGroup.Android
+            };
+            var result = UnityEditor.Build.Player.PlayerBuildInterface.CompilePlayerScripts(settings,folder);
+            if (result.assemblies == null || !File.Exists(Path.Combine(folder,"Assembly-CSharp.dll")))
+                throw new InvalidOperationException("Android player assembly missing.");
+            Debug.Log("Android player scripts passed.");
+            RunProgression();
+        }
+
         [MenuItem("KingdomIdle/UGUI/청동 원정대/격리 획득 알림 검사")]
         public static void RunLootFeed() => Start("loot-feed");
 
@@ -131,6 +147,7 @@ namespace KingdomIdle.UGUI.Editor
                         {
                             filePrefix = "progression";
                             SaveSimulationReport("stage-variation", Scripts.Core.StageProgressionAcceptance.Run());
+                            SaveSimulationReport("raid", KingdomIdle.Raid.CrownRaidAcceptance.Run());
                             SaveSimulationReport("rebirth", ServerReincarnationAcceptance.Run());
                             SaveSimulationReport("ruby", new { checks = RubyServerAcceptance.Run(), passed = true });
                             SaveSimulationReport("progression-ui", EconomyGrowthUiAcceptance.RunProgressionPreview(SessionState.GetString(OutputKey, "")));

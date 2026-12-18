@@ -1081,6 +1081,7 @@ namespace KingdomIdle.Balance
             var old = state.Economy.Server;
             if (old != null && old.Generation != metadata.Generation)
             {
+                state.PendingRealm = null; // 선점한 기기의 확정 성장만 유지한다.
                 if (state.Economy.Hunts.Count != 0 || state.Economy.Cutoffs.Count != 0 || HasPendingMainCombat(state))
                     state.Modules["retired-economy-hunts"] = JsonConvert.SerializeObject(state.Economy);
                 state.Economy.Hunts.Clear(); state.Economy.MainCommands.Clear(); state.Economy.MainOfflineSamples.Clear();

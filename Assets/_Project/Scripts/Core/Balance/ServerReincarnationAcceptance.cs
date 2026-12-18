@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using Reincarnation;
+using Protocol.Message.Dto;
 using Scripts.Core.Manager;
 using Scripts.Core;
 
@@ -38,6 +39,47 @@ namespace KingdomIdle.Balance
             state.MainStage = 0x200020001; state.CycleFrontierStage = 0;
             Check(ReincarnationService.Eligibility(state) == eReincarnationFailureReason.None,
                 "legacy snapshots without a frontier retain current-stage eligibility");
+            state.Realm = new RealmStateDTO
+            {
+                Version = 1, BestArmyLevel = 41, Relics = new int[12], Jobs = new int[6], NextSequence = 1, Essence = 120
+            };
+            Check(RealmProgression.Preview(state) == (2,98L,300L,10L), "first boss awards 300 XP and a single draw");
+            state.CycleFrontierStage = 0x200040001;
+            Check(RealmProgression.Preview(state) == (8,44L,900L,32L), "three bosses give 900 XP and 32 essence after retreat");
+            state.ReincarnationLevel = 299;
+            state.Realm.RebirthExp = 697;
+            Check(RealmProgression.Preview(state) == (300,0L,1L,32L), "cap only credits one remaining XP");
+            state.ReincarnationLevel = 300;
+            state.Realm.RebirthExp = 0;
+            Check(RealmProgression.Preview(state) == (300,0L,0L,32L) &&
+                ReincarnationService.Eligibility(state) == eReincarnationFailureReason.None, "cap continues to award essence");
+            var r = state.Realm;
+            r.ReturnStage = 0x20002000B;
+            r.DrawnMask = 2047;
+            for (int id=0; id<11; id++) r.Relics[id] = 1;
+            long remainder = 0;
+            Check(BalanceMath.WithRemainder(10,0,ref remainder,RealmProgression.HuntGold(state,r.ReturnStage)) == 11 &&
+                RealmProgression.HuntGold(state,0x200030001) == .04m &&
+                RealmProgression.HuntGold(state,(long)eStage.GoldDungeon1_1) == 0, "return and main-only relic income match server");
+            state.PendingRealm = new RealmIntent { Id="qa", Sequence=1, Kind=RealmProgression.Draw, Count=10, Cycle=state.ReincarnationCount };
+            var response = new OnRealmActionResponseDTO
+            {
+                RequestId="qa", EconomyRevision=2, Currency=new CurrencyQueryDTO(0,0,0,0),
+                Reincarnation=new ReincarnationStateDTO { Level=300, Count=state.ReincarnationCount, Realm=r.Copy() }
+            };
+            var next = response.Reincarnation.Realm;
+            next.NextSequence = 2;
+            next.LastRequestId = "qa";
+            next.Essence -= 100;
+            next.LastDraw = new[] {11,11,0,1,2,3,4,5,6,7};
+            foreach (int id in next.LastDraw) next.Relics[id]++;
+            next.DrawnMask = 2048+255;
+            var draft = state.DeepClone();
+            Check(RealmProgression.ApplyAction(draft,response) && draft.PendingRealm == null && draft.Realm.Essence == 20 &&
+                draft.Realm.Relics[11]==2 && !RealmProgression.ApplyAction(draft,response), "draw may repeat across bags and never applies twice");
+            next.LastDraw[0] = 1;
+            Check(!RealmProgression.ApplyAction(state,response) && state.PendingRealm != null && state.Realm.Essence == 120,
+                "duplicate inside bag rejected without touching committed data");
             return new { passed = true, count = checks.Count, checks };
         }
     }

@@ -120,6 +120,7 @@ namespace KingdomIdle.UGUI.Editor
                 "A capped enhancement and the army level cap disable purchases for distinct reasons");
             fixture.Check(fixture.Transport.Calls == 0 && LocalProgression.Balance(eCurrency.Ruby) == 1000,
                 "Previewing limits never spends ruby or sends HTTP");
+            fixture.CheckRealm(output);
             return fixture.Report(true);
         }
 
@@ -699,6 +700,205 @@ namespace KingdomIdle.UGUI.Editor
                         $"{label.name} height {label.preferredHeight:0.0} fits {label.rectTransform.rect.height:0.0}");
                 }
                 popup.gameObject.SetActive(false);
+            }
+
+            private void CaptureRaid(string output, KingdomIdle.Raid.CrownRaidBattle battle)
+            {
+                if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+                var camera = new GameObject("RaidCapture", typeof(Camera)).GetComponent<Camera>();
+                var canvas = _canvas.GetComponent<Canvas>();
+                var scaler = _canvas.GetComponent<CanvasScaler>();
+                float scale = canvas.scaleFactor;
+                try
+                {
+                    camera.orthographic = true;
+                    camera.transform.position = new Vector3(0,0,-10);
+                    scaler.enabled = false;
+                    canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                    canvas.worldCamera = camera;
+                    canvas.planeDistance = 1;
+                    void Render(int w, int h, bool film)
+                    {
+                        var rt = new RenderTexture(w,h,24,RenderTextureFormat.ARGB32);
+                        var pixels = new Texture2D(w,h,TextureFormat.RGB24,false);
+                        var prior = RenderTexture.active;
+                        try
+                        {
+                            camera.targetTexture = rt;
+                            canvas.scaleFactor = Mathf.Sqrt(w*h/(1080f*1920));
+                            Canvas.ForceUpdateCanvases();
+                            camera.Render();
+                            int frames = film ? 1008 : h==1920 ? 6 : 1;
+                            float[] times = {0,5.8f,9.7f,10.1f,24.3f,48.4f};
+                            for (int i=0; i<frames; i++)
+                            {
+                                float t = film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
+                                battle.PreviewAt(t);
+                                Canvas.ForceUpdateCanvases();
+                                camera.Render();
+                                RenderTexture.active = rt;
+                                pixels.ReadPixels(new Rect(0,0,w,h),0,0,false);
+                                string name = film ? $"motion-{i:000}" : frames==1 ? $"aspect-{h}" : "raid-"+Mathf.RoundToInt(t*10);
+                                File.WriteAllBytes(Path.Combine(output,name+".png"),pixels.EncodeToPNG());
+                            }
+                        }
+                        finally
+                        {
+                            RenderTexture.active = prior;
+                            camera.targetTexture = null;
+                            UnityEngine.Object.DestroyImmediate(pixels);
+                            rt.Release();
+                            UnityEngine.Object.DestroyImmediate(rt);
+                        }
+                    }
+                    Render(1080,1920,false);
+                    Render(720,1600,false);
+                    Render(768,1024,false);
+                    if (Environment.GetEnvironmentVariable("CROWN_RAID_FILM")=="1") Render(468,832,true);
+                }
+                finally
+                {
+                    canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                    canvas.worldCamera = null;
+                    canvas.scaleFactor = scale;
+                    scaler.enabled = true;
+                    UnityEngine.Object.DestroyImmediate(camera.gameObject);
+                }
+            }
+
+            private void CheckRealmProtocol()
+            {
+                var samples = Environment.GetEnvironmentVariable("REALM_HTTP_SAMPLES");
+                if (string.IsNullOrEmpty(samples)) return;
+                T Response<T>(string name) where T:ApiResponseDTO
+                {
+                    var actual = JObject.Parse(File.ReadAllText(Path.Combine(samples,name+".json")));
+                    var parsed = actual["Response"].ToObject<T>();
+                    typeof(NetworkManager).GetMethod("ValidateResponse",Static).Invoke(null,new object[] {parsed});
+                    return parsed;
+                }
+                var rebirth = Response<OnReincarnationResponseDTO>("Realm.Reincarnation");
+                var draw = Response<OnRealmActionResponseDTO>("Realm.Draw");
+                Check(rebirth.Level == 1 && rebirth.Exp == 0 && rebirth.Reincarnation.Realm.Essence == 10 &&
+                    rebirth.Reincarnation.Realm.RebirthExp == 98 && draw.Reincarnation.Realm.Essence == 0 &&
+                    draw.Reincarnation.Realm.Relics.Sum()==1 && draw.Reincarnation.Realm.NextSequence == rebirth.Reincarnation.Realm.NextSequence+1,
+                    "Server HTTP responses deserialize and pass production validation");
+            }
+
+            internal void CheckRealm(string output)
+            {
+                CheckRealmProtocol();
+                var pauseHost = new GameObject("Pause ownership");
+                pauseHost.SetActive(false);
+                var stage = pauseHost.AddComponent<StageManager>();
+                float old = Time.timeScale;
+                try
+                {
+                    foreach (bool raidFirst in new[]{true,false})
+                    {
+                        Time.timeScale=1.5f;
+                        stage.PauseForRaid(true);
+                        stage.PauseMainBattleForOfflineClaim(true);
+                        if (raidFirst) stage.PauseForRaid(false); else stage.PauseMainBattleForOfflineClaim(false);
+                        Check(Time.timeScale==0,"Overlapping offline claim and raid keep main battle paused");
+                        stage.PauseMainBattleForOfflineClaim(false);
+                        stage.PauseForRaid(false);
+                        Check(Time.timeScale==1.5f,"Final pause owner restores prior battle rate");
+                    }
+                }
+                finally
+                {
+                    Time.timeScale=old;
+                    UnityEngine.Object.DestroyImmediate(pauseHost);
+                }
+                Check(LocalProgression.Execute("qa-realm-preview", s =>
+                {
+                    s.AccountLevel = 41;
+                    s.ReincarnationLevel = 16;
+                    s.Realm = new RealmStateDTO
+                    {
+                        Version=1, BestArmyLevel=41, Essence=124, RebirthExp=32, NextSequence=9,
+                        Relics=new[] {2,2,2,1,1,1,1,1,1,1,1,1}, DrawnMask=7, Jobs=new[] {1,2,3,4,1,5},
+                        LastDraw=new[] {5,6,7,8,9,10,11,1,2,0}
+                    };
+                    s.Jobs[0]="Spearman"; s.Jobs[1]="Knight"; s.Jobs[2]="Elite_Mage";
+                    return true;
+                }),"Isolated current-cycle and permanent growth");
+                var cards = Body.rubyCardsRoot.GetComponent<RubyGrowthCards>();
+                typeof(RubyGrowthCards).GetMethod("Choose", Instance).Invoke(cards,new object[]{2});
+                Capture(output,"ruby-training");
+                Check(Body.rubyCardsRoot.GetComponentsInChildren<EnhanceCardView>().Any(x=>x.bonusLabel.text.Contains("1명 적용")),
+                    "Elite mage inherits mage training");
+                Check(RealmProgression.Strike(100,"Elite_Mage",true,primary:true)==108 &&
+                    RealmProgression.Strike(100,"Elite_Mage",true,primary:false)==125 &&
+                    RealmProgression.Defend(100,"Elite_Knight",true)==93,"Primary, secondary and incoming damage use distinct branches");
+                var popup = UnityEngine.Object.Instantiate(_catalog.popupReincarnation,_canvas.transform,false).GetComponent<ReincarnationPopupView>();
+                popup.gameObject.SetActive(true);
+                var reward = RealmProgression.Preview(LocalProgression.State);
+                ReincarnationPopupController.ShowOffer(popup,new Reincarnation.ReincarnationPreview(true,
+                    currentState:new Reincarnation.ReincarnationState(16,23),
+                    nextState:new Reincarnation.ReincarnationState(reward.Level,24),levelGain:reward.Level-16));
+                Capture(output,"rebirth-realm");
+                Check(popup.infoLabel.text.Contains("정수") && popup.infoLabel.text.Contains("41 → 1"),"Rebirth explicitly separates both levels");
+                popup.gameObject.SetActive(false);
+                var gacha = _owner.AddComponent<GachaManager>();
+                Invoke(gacha,"Awake");
+                Set(gacha,"gachaTables", new List<GachaTableSO>
+                {
+                    AssetDatabase.LoadAssetAtPath<GachaTableSO>("Assets/Gacha/SO/GachaTable_Equipment.asset"),
+                    AssetDatabase.LoadAssetAtPath<GachaTableSO>("Assets/Gacha/SO/GachaTable_MageTowerSkill.asset")
+                });
+                var menu = UnityEngine.Object.Instantiate(_catalog.panelGacha,_canvas.transform,false).GetComponent<GachaPanelView>();
+                menu.gameObject.SetActive(true);
+                menu.SetTitle("뽑기");
+                GachaPanelController.Populate(menu);
+                var tabs = menu.tabBar.GetComponentsInChildren<NavTabButtonView>();
+                Check(Resources.Load<Sprite>("Realm/RebirthEssence")!=null,"Essence tab icon is importable");
+                Check(tabs.Length==3, "Equipment, tower and relic tabs");
+                Capture(output,"relic-tab");
+                tabs[2].Button.onClick.Invoke();
+                Capture(output,"relics");
+                Check(_canvas.GetComponentsInChildren<RawImage>().Count(x=>x.texture!=null && x.texture.name=="KingdomRelics")==12,
+                    "All relic images resolved");
+                var results = RelicCollection.Result(RealmProgression.Current,null);
+                Capture(output,"relic-result");
+                results.GetComponent<RealmPanel>().Close();
+                _canvas.GetComponentInChildren<RelicCollection>().GetComponent<RealmPanel>().Close();
+                menu.OnClosed?.Invoke();
+                Invoke(gacha,"OnDestroy");
+                menu.gameObject.SetActive(false);
+                var dungeon = UnityEngine.Object.Instantiate(_catalog.panelDungeon,_canvas.transform,false).GetComponent<DungeonPanelView>();
+                dungeon.gameObject.SetActive(true);
+                dungeon.SetTitle("던전");
+                Capture(output,"raid-tab");
+                var button = dungeon.GetComponentsInChildren<Button>().Single(b=>b.name=="CrownRaid");
+                button.onClick.Invoke();
+                Capture(output,"raid-entry");
+                _canvas.GetComponentInChildren<RealmPanel>().Close();
+                bool exited = false, recorded = false;
+                var battle=KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,
+                    _=>recorded=true,()=>exited=true);
+                CaptureRaid(output,battle);
+                battle.PreviewAt(5.8f);
+                battle.RequestExit();
+                battle.GetComponentsInChildren<Button>().Single(b=>b.name=="계속 전투").onClick.Invoke();
+                Check(!exited && !recorded && battle.gameObject.activeSelf,"Cancel exit keeps fight active");
+                battle.RequestExit();
+                battle.GetComponentsInChildren<Button>().Single(b=>b.name=="나가기").onClick.Invoke();
+                Check(exited && !recorded && !battle.gameObject.activeSelf,"Interruption closes without recording");
+                battle = KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,_=>recorded=true);
+                battle.PreviewAt(62);
+                battle.PlayPreview();
+                Invoke(battle,"AdvanceFrame");
+                Check(recorded && !battle.gameObject.activeSelf,"Full timer exit publishes final result");
+                CrownRaidPanel.Summary(new KingdomIdle.Raid.CrownRaidResult
+                {
+                    Damage=132000,Dps=2200,TowerDamage=22000,MemberDamage=new long[]{33000,27000,50000},DownAt=new[]{-1f,57.2f,-1f},
+                    Healing=140, Shielding=240,Elapsed=60
+                },new[]{"창병","정예 기사","정예 마법사"},120000,true);
+                Capture(output,"raid-result");
+                _canvas.GetComponentInChildren<RealmPanel>().Close();
+                Check(Transport.Calls==0 && LocalProgression.Balance(eCurrency.Ruby)==1000,"Screens and practice never credit or spend currency");
             }
 
             internal void BuildPanel()

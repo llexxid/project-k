@@ -1,0 +1,16 @@
+{
+  "name": "ashen-crown-realm-art",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.100",
+    "pngjs": "7.0.0"
+  },
+  "scripts": {
+    "build": "node source/build.cjs",
+    "film": "node source/build.cjs --gif"
+  }
+}

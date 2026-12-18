@@ -121,7 +121,7 @@ namespace KingdomIdle.Balance
             s.CycleFrontierStage = Math.Max(s.CycleFrontierStage, (long)next);
             if (d.WaveNumber == 11) s.CycleBossStage = Math.Max(s.CycleBossStage, d.StageNumber);
             s.MainClears.Add(id);
-            if (d.WaveNumber <= 10 && id >= s.OfflineStage)
+            if (d.WaveNumber <= 10 && (s.Realm != null || id >= s.OfflineStage))
             { s.OfflineStage = id; s.OfflineKpm = kpm; s.OfflineRubyGold = s.RubyGoldLevel; s.OfflineRubyExp = s.RubyExpLevel; }
             return true;
         }

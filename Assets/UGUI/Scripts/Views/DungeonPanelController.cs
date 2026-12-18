@@ -27,11 +27,25 @@ namespace KingdomIdle.UGUI
             foreach (var card in cards) if (card != null && card.DungeonType == type) { OpenDifficultyPopup(card); return; }
         }
 
+        private RectTransform _raid;
+        private bool _unlocked;
+        private void RefreshRaid()
+        {
+            if (cards == null || cards.Length == 0 || cards[0] == null) return;
+            bool unlocked = CrownRaidPanel.Unlocked;
+            if (_raid != null && unlocked == _unlocked) return;
+            if (_raid != null) { _raid.gameObject.SetActive(false); Destroy(_raid.gameObject); }
+            _unlocked = unlocked;
+            _raid = CrownRaidPanel.Entry(cards[0].transform.parent);
+        }
+
         private void OnEnable()
         {
             if (cards == null)
                 return;
 
+            KingdomIdle.Balance.LocalProgression.Changed += RefreshRaid;
+            RefreshRaid();
             foreach (DungeonCardView card in cards)
             {
                 if (card != null)
@@ -41,6 +55,7 @@ namespace KingdomIdle.UGUI
 
         private void OnDisable()
         {
+            KingdomIdle.Balance.LocalProgression.Changed -= RefreshRaid;
             if (cards == null)
                 return;
 

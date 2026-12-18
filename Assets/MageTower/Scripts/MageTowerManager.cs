@@ -185,7 +185,8 @@ namespace KingdomIdle.MageTower
             if (so == null) return 0;
             int eLv = GetEnhanceLevel(skillId);
             int aLv = GetAwakeningLevel(skillId);
-            return BalanceMath.MageDamage((long)so.BaseDamage, eLv, aLv, PartyAttack);
+            long power = BalanceMath.MageDamage((long)so.BaseDamage, eLv, aLv, PartyAttack);
+            return BalanceMath.Round(power * (1m + RealmProgression.Relic(so.IsHealing ? 5 : 4)));
         }
 
         // Include every equipped party member, even while down: a death must not shrink

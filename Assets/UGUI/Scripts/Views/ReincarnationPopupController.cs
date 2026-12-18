@@ -101,7 +101,12 @@ namespace KingdomIdle.UGUI
             if (!preview.CanReincarnate)
             {
                 if (preview.FailureReason == eReincarnationFailureReason.RequestDuplication && !service.IsBusy)
-                    SetUnavailable("루비 강화가 끝나면 다시 확인해 주세요.", "루비 강화 확인 중");
+                    SetUnavailable(LocalProgression.State.PendingRealm?.Kind switch
+                    {
+                        RealmProgression.Draw => "뽑기에서 유물 뽑기 결과를 확인해 주세요.",
+                        RealmProgression.Train => "육성에서 직업 강화 결과를 확인해 주세요.",
+                        _ => "강화가 끝나면 다시 확인해 주세요."
+                    }, "이전 요청 확인 중");
                 else
                     SetUnavailable(GetFailureMessage(preview.FailureReason),
                         preview.FailureReason == eReincarnationFailureReason.RequestDuplication ? "환생 요청 중" : "환생 불가");
@@ -120,6 +125,19 @@ namespace KingdomIdle.UGUI
             target.statusLabel.color = UguiTheme.SuccessGreenBright;
             long level = preview.CurrentState.Level;
             long next = preview.NextState.Level;
+            if (state.Realm != null)
+            {
+                var reward = RealmProgression.Preview(state);
+                string exp = next == BalanceMath.ReincarnationCap ? "최대 레벨" :
+                    $"경험치 +{reward.Gain:N0}  ·  {reward.Remainder:N0}/{RealmProgression.NextExp((int)next):N0}";
+                SetText(target.infoLabel,
+                    $"영구 환생 레벨  {level} → <color={GainColor}>{next}</color>   {exp}\n" +
+                    $"공격력·체력 +{next}%   ·   정수 <color={GainColor}>+{reward.Essence:N0}개</color>  (10개당 유물 1회)\n" +
+                    ResetSummary());
+                target.confirmButton.interactable = state.PendingRealm == null || state.PendingRealm.Kind == RealmProgression.Rebirth;
+                if (!target.confirmButton.interactable) SetText(target.statusLabel, "유물 뽑기 또는 직업 강화 결과를 먼저 확인해 주세요.");
+                return;
+            }
             SetText(target.infoLabel,
                 $"환생 레벨  {level:N0} → <color={GainColor}>{next:N0} (+{preview.LevelGain:N0})</color>\n" +
                 $"환생으로 얻는 공격력·체력  +{level}% → <color={GainColor}>+{next}%</color>\n" +
@@ -164,7 +182,18 @@ namespace KingdomIdle.UGUI
             if (service != null)
                 service.OnReincarnationCompleted -= OnCompleted;
             if (ok)
+            {
                 Hide();
+                if (RealmProgression.Current is { } r && UIManager.Instance != null)
+                {
+                    var done = RealmPanel.Open("환생 완료",.49f);
+                    RealmPanel.Label(done.Body,$"환생 Lv. {LocalProgression.State.ReincarnationLevel}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1로 메인 1-1에서 시작합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
+                    RelicCollection.Icon(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear),Resources.Load<Texture2D>("Realm/RebirthEssence"),0,0,1,1);
+                    RealmPanel.Label(done.Body,$"환생 정수 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
+                    RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
+                    return;
+                }
+            }
             else if (IsOpen)
                 RefreshPreview();
             UIManager.Instance?.ShowToast(message);
@@ -174,6 +203,11 @@ namespace KingdomIdle.UGUI
         {
             // 환생 요청 직전의 전투 정산으로 값이 바뀔 수 있어 현재 확정값만 안내한다.
             var state = LocalProgression.State;
+            if (state.Realm != null)
+                return $"<color={HeadingColor}>초기화</color>  왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 → 0  ·  메인 1-1\n" +
+                    $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))} → 0  ·  공격력·체력 골드 강화 → 0\n" +
+                    $"<color={HeadingColor}>유지</color>  환생 레벨·경험치, 유물, 루비 강화, 골드 외 재화\n" +
+                    "전직, 장비와 강화 단계, 마탑, 최초 클리어 기록";
             return $"<color={HeadingColor}>정산 후 초기화</color>  ·  메인 1-1로 복귀\n" +
                 $"현재 확정 골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))} → 0\n" +
                 $"골드 강화  공격력 {state.AttackLevel} → 0  ·  체력 {state.HealthLevel} → 0\n" +

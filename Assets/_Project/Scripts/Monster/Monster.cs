@@ -264,7 +264,7 @@ namespace Scripts.Monster
 				return false;
 			}
 
-			ulong dmg = attacker.damage;
+			ulong dmg = attacker is global::ActiveSkill.DamageProxy hit ? hit.Against(IsBalanceBoss) : attacker.damage;
 			// Stable body anchor excludes transparent sheet margins and animated weapons.
 			DamageTextBridge.ShowWorld(HeadPosition, dmg);
 

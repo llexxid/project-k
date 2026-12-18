@@ -80,10 +80,10 @@ namespace KingdomIdle.Balance
             while (level < AccountCap && exp >= NextExp(level).Value) { exp -= NextExp(level).Value; level++; }
             if (level == AccountCap) exp = 0;
         }
-        public static long WithRemainder(long amount, int rubyLevel, ref long remainderMicros)
+        public static long WithRemainder(long amount, int rubyLevel, ref long remainderMicros, decimal extra = 0)
         {
             if (amount < 0 || remainderMicros < 0 || remainderMicros >= 1000000) throw new ArgumentOutOfRangeException();
-            decimal value = amount * RubyMultiplier(rubyLevel) + remainderMicros / 1000000m;
+            decimal value = amount * (RubyMultiplier(rubyLevel) + extra) + remainderMicros / 1000000m;
             long whole = Floor(value);
             remainderMicros = checked((long)((value - whole) * 1000000m));
             return whole;

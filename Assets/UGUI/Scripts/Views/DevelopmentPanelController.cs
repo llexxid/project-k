@@ -150,7 +150,7 @@ namespace KingdomIdle.UGUI
             string description = recovering ? "저장된 서버 결과를 확인해야 육성을 계속할 수 있습니다." :
                 waiting ? $"서버 확인 중 · 대기 {EconomyBatchProgression.PendingSpendingCount}건" :
                 held ? "보류된 육성 입력이 있습니다 · 버튼을 눌러 재개 확인" :
-                _rubyTab ? "환생해도 획득량 보너스가 유지됩니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
+                _rubyTab ? "환생해도 루비 강화 단계가 유지됩니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
             if (body.descLabel != null && body.descLabel.text != description) body.descLabel.text = description;
 
             var mgr = StatEnhanceManager.Instance;

@@ -579,6 +579,7 @@ namespace Scripts.Core
 				Debug.LogWarning($"[PlayerData] 서버 환생 레벨 {level}이 범위 밖이라 0..300으로 자른다.");
 				level = Math.Min(300, Math.Max(0, level));
 			}
+			RealmProgression.ReadSnapshot(s, state);
 			s.ReincarnationLevel = level;
 			s.ReincarnationCount = (int)Math.Min((long)int.MaxValue, Math.Max(0L, state.Count));
 			s.ReincarnationsToday = Math.Max(0, state.TodayCount);

@@ -17,6 +17,7 @@ namespace KingdomIdle.Combat
         private float _elapsed, _duration, _arc, _angleOffset, _spinSpeed;
         private bool _flying;
         public ulong damage { get; private set; }
+        public bool FromBoss => _owner != null && _owner.IsBalanceBoss;
         public Vector3 attackerPos => transform.position;
         public GameObject gameobj => gameObject;
         public bool Attack(IDamageable target) => target != null && target.TakeDamage(this);

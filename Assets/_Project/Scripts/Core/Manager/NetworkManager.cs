@@ -9,6 +9,7 @@ using MainWaveProgression = KingdomIdle.Balance.MainWaveProgression;
 using EconomyBatchProtocol = KingdomIdle.Balance.EconomyBatchProtocol;
 using EconomyBatchProgression = KingdomIdle.Balance.EconomyBatchProgression;
 using EconomyResponseApply = KingdomIdle.Balance.EconomyResponseApply;
+using RealmProgression = KingdomIdle.Balance.RealmProgression;
 using LocalProgression = KingdomIdle.Balance.LocalProgression;
 using IdleKingdomFunction.Common;
 using Protocol.Message.Dto;
@@ -144,6 +145,7 @@ namespace Scripts.Core.Manager
                 [typeof(OnClearQuestRequestDTO)] = ("OnClearQuest", typeof(OnClearQuestResponseDTO)),
                 [typeof(OnClearAchievementRequestDTO)] = ("OnClearAchievement", typeof(OnClearAchievementResponseDTO)),
                 [typeof(OnClaimQuestRewardRequestDTO)] = ("OnClaimQuestReward", typeof(OnClaimQuestRewardResponseDTO)),
+                [typeof(OnRealmActionRequestDTO)] = ("OnRealmAction", typeof(OnRealmActionResponseDTO)),
                 [typeof(OnReincarnationRequestDTO)] = ("OnReincarnation", typeof(OnReincarnationResponseDTO)),
                 [typeof(OnClaimOfflineRewardRequestDTO)] = ("OnClaimOfflineReward", typeof(OnClaimOfflineRewardResponseDTO)),
                 [typeof(OnAddRubyRequestDTO)] = ("OnAddRuby", typeof(OnAddRubyResponseDTO)),
@@ -601,7 +603,7 @@ namespace Scripts.Core.Manager
             catch (Exception ex) { fail(CreateError("InvalidResponse", "서버 응답의 무결성을 확인하지 못했습니다.", function, ex)); }
         }
 
-        private static bool IsUncertainEconomicFailure(PlayFabError error)
+        internal static bool IsUncertainEconomicFailure(PlayFabError error)
         {
             if (TryGetBusinessError(error, out var business))
                 return business.ErrorCode == Protocol.Message.Data.eErrorCode.StorageFailure || business.ErrorCode == Protocol.Message.Data.eErrorCode.InvalidStoredData;
@@ -727,6 +729,8 @@ namespace Scripts.Core.Manager
             }
             if (response is UserInitResponseDTO user)
             {
+                if (user.Reincarnation?.Realm != null && !RealmProgression.Valid(user.Reincarnation))
+                    throw new JsonSerializationException("Invalid persistent growth snapshot.");
                 if (user.EconomyBatchState != null)
                 {
                     EconomyBatchProtocol.ValidateMetadata(user.EconomyBatchState, user.EconomyRevision);
@@ -849,6 +853,14 @@ namespace Scripts.Core.Manager
             if (response is OnGetJobResponseDTO unlock && (unlock.SpentClassFragment < 0 || unlock.CurrentClassFragment < 0))
                 throw new JsonSerializationException("Invalid job unlock result.");
             // 환생·오프라인·실습 보상 응답: 음수·null이면 플레이어 상태에 쓰지 않는다.
+            if (response is OnRealmActionResponseDTO action)
+            {
+                if (action.Reincarnation?.Realm == null || !RealmProgression.Valid(action.Reincarnation) ||
+                    action.RequestId != action.Reincarnation.Realm.LastRequestId || action.Currency == null ||
+                    action.Currency.Ruby < 0 || action.Currency.Gold < 0)
+                    throw new JsonSerializationException("Invalid realm action result.");
+                if (action.EconomyBatchState != null) EconomyBatchProtocol.ValidateMetadata(action.EconomyBatchState, action.EconomyRevision);
+            }
             if (response is OnReincarnationResponseDTO reincarnation)
             {
                 if (reincarnation.MainBattle != null) ValidateMainBattle(reincarnation.MainBattle);
@@ -856,6 +868,9 @@ namespace Scripts.Core.Manager
                     (reincarnation.MainBattle != null && reincarnation.MainBattle.Stage != reincarnation.StageState?.CurrentStage))
                     throw new JsonSerializationException("Reincarnation main battle mismatch.");
                 var r = reincarnation.Reincarnation;
+                if (r?.Realm != null && (!RealmProgression.Valid(r) || reincarnation.RequestId != r.Realm.LastRequestId ||
+                    reincarnation.Level != 1 || reincarnation.Exp != 0 || (long)reincarnation.StageState?.CurrentStage != 0x200010001L))
+                    throw new JsonSerializationException("Invalid army reset.");
                 if (r == null || r.Day == null || r.Level < 0 || r.Count < 0 || r.TodayCount < 0 || r.LastUtc < 0 || reincarnation.GainedLevel < 0 ||
                     reincarnation.EnchantHPCount < 0 || reincarnation.EnchantATKCount < 0 || reincarnation.StageState == null || (long)reincarnation.StageState.CurrentStage <= 0 || reincarnation.Currency == null)
                     throw new JsonSerializationException("Invalid reincarnation result.");

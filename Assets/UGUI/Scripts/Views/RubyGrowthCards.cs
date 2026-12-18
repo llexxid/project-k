@@ -1,4 +1,6 @@
+using System.Linq;
 using KingdomIdle.Balance;
+using UnityEngine.UI;
 using UnityEngine;
 namespace KingdomIdle.UGUI
 {
@@ -6,6 +8,16 @@ namespace KingdomIdle.UGUI
     {
         private readonly EnhanceCardView[] _cards = new EnhanceCardView[2];
         private readonly GachaPullButtonView[] _buy = new GachaPullButtonView[2];
+        private int _family = -1;
+        private RectTransform _choices;
+        private readonly Button[] _filters = new Button[4];
+
+        private void Choose(int family)
+        {
+            _family = family;
+            Refresh();
+        }
+
         private void OnEnable() { LocalProgression.Changed += Refresh; LocalProgression.AccountChanged += Refresh; NumberNotation.Changed += Refresh; RubyProgression.Changed += Refresh; RubyProgression.Completed += OnCompleted; EconomyBatchProgression.Changed += Refresh; Refresh(); }
         private void OnDisable() { LocalProgression.Changed -= Refresh; LocalProgression.AccountChanged -= Refresh; NumberNotation.Changed -= Refresh; RubyProgression.Changed -= Refresh; RubyProgression.Completed -= OnCompleted; EconomyBatchProgression.Changed -= Refresh; }
         private void OnCompleted(bool success, string message)
@@ -17,6 +29,15 @@ namespace KingdomIdle.UGUI
             if (_cards[0] != null) return;
             var catalog = UIManager.Instance != null ? UIManager.Instance.Catalog : null;
             if (catalog == null || catalog.itemEnhanceCard == null || catalog.itemGachaPullButton == null) return;
+            _choices = RealmPanel.Box(parent,"RubyFamily",0,0,1,1,Color.clear);
+            _choices.gameObject.AddComponent<LayoutElement>().preferredHeight = 86;
+            string[] names = { "사냥", "창병", "기사", "마법사" };
+            for (int i=0; i<4; i++)
+            {
+                int family = i-1;
+                _filters[i] = RealmPanel.ButtonAt(_choices, names[i], i*.251f,0,.246f,1, () => Choose(family));
+            }
+            if (LocalProgression.State.PendingRealm is { Kind: RealmProgression.Train } p) _family = p.Target / 2;
             for (int i=0;i<2;i++)
             {
                 int index=i;
@@ -24,6 +45,11 @@ namespace KingdomIdle.UGUI
                 _buy[i] = Instantiate(catalog.itemGachaPullButton,_cards[i].ButtonRow,false).GetComponent<GachaPullButtonView>();
                 _buy[i].Button.onClick.AddListener(()=> {
                     if (!RubyProgression.HasPendingRequest && DevelopmentPanelController.TryHandlePendingGrowth()) return;
+                    if (_family >= 0 && RealmProgression.Current != null)
+                    {
+                        RelicCollection.Buy(RealmProgression.Train, 2*_family+index,1);
+                        return;
+                    }
                     // 과거 미확정 요청은 지우지 않는다. 초기화 요청은 상태 조회만 하며 새 초기화를 시작하지 않는다.
                     bool ok = RubyProgression.HasPendingRequest
                         ? LocalProgression.State.PendingRubyRequestIsReset ? RubyProgression.RefreshPending() : RubyProgression.RetryPending()
@@ -38,6 +64,13 @@ namespace KingdomIdle.UGUI
         private void Refresh()
         {
             var state=LocalProgression.State;
+            if (_choices != null)
+            {
+                _choices.gameObject.SetActive(state.Realm != null);
+                if (state.Realm == null) _family = -1;
+                for (int i=0; i<_filters.Length; i++)
+                    _filters[i].targetGraphic.color = i == _family+1 ? UguiTheme.RoyalBlue : UguiTheme.RusticSurface;
+            }
             bool batch = EconomyBatchProgression.Available;
             var projection = batch ? EconomyBatchProgression.GetProjection() : default;
             bool recovering = batch && (!EconomyBatchProgression.RecoveryComplete ||
@@ -46,6 +79,23 @@ namespace KingdomIdle.UGUI
             for(int i=0;i<2;i++)
             {
                 if(_cards[i]==null) continue;
+                if (_family >= 0 && state.Realm != null)
+                {
+                    int id = _family*2+i, rank = state.Realm.Jobs[id];
+                    int price = RealmProgression.TrainingCost(rank);
+                    int members = state.Jobs.Values.Count(job => RealmProgression.Family(job) == _family);
+                    string effect = $"{RealmProgression.TrainingEffects[id]}  {RealmProgression.TrainingBonus(id,rank)}%";
+                    if (rank < 5) effect += $" → {RealmProgression.TrainingBonus(id,rank+1)}%";
+                    _cards[i].Set(RealmProgression.Training[id], $"Lv. {rank}/5", $"{effect}\n현재 편성에 {members}명 적용",UguiTheme.RoyalBlue);
+                    bool retry = state.PendingRealm?.Kind == RealmProgression.Train && state.PendingRealm.Target == id;
+                    bool afford = (projection.Valid ? projection.Ruby : LocalProgression.Balance(eCurrency.Ruby)) >= price;
+                    bool open = RubyProgression.Unlocked;
+                    string button = retry ? "결과 확인" : state.PendingRealm != null ? "이전 요청 확인" : !open ? "잠김" :
+                        rank == 5 ? "강화 완료" : !afford ? "루비 부족" : "1회 강화";
+                    _buy[i].Set(button, !open ? "메인 2-5 완료" : rank == 5 ? "최대 Lv. 5" : $"{price} 루비",
+                        retry || open && afford && rank < 5 && state.PendingRealm == null && !recovering && !held);
+                    continue;
+                }
                 int confirmedLevel=i==1?state.RubyExpLevel:state.RubyGoldLevel;
                 int level=projection.Valid ? i==1 ? projection.RubyExpLevel : projection.RubyGoldLevel : confirmedLevel;
                 long? cost=BalanceMath.RubyCost(level);

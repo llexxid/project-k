@@ -20,7 +20,7 @@ namespace Scripts.Core.Manager
         private bool _mainBatchClearAccepted, _mainBatchAdvanceStarted, _mainBatchShowResult, _mainBatchRollback;
         private float _mainBatchPresentAfter;
         private bool _repeatSetEnded, _repeatFadeActive;
-        private bool _pauseForRepeat, _pauseForOffline;
+        private bool _pauseForRepeat, _pauseForOffline, _pauseForRaid, _pauseForRealm;
         private float _beforeMainPause;
         private eStage? _bossAfterRepeat;
         internal bool IsMainWaveBatchActive => _currentSession?.UsesMainWaveBatch == true;
@@ -70,11 +70,19 @@ namespace Scripts.Core.Manager
             Time.timeScale = 0f;
         }
 
+        internal bool CanPauseForRealm => CurrentDefinition?.Type == eStageType.Main && CurrentRunState == eStageRunState.Running &&
+            !_mainStageRequestPending && !_dungeonRequestPending && !_repeatFadeActive && !_repeatSetEnded &&
+            !_mainBatchRollback && !_mainBatchAdvanceStarted && !_pauseForRealm && !_pauseForRaid && !_pauseForOffline && !_pauseForRepeat && Time.timeScale > 0 &&
+            GameManager.Instance?.OfflineReward?.IsBusy != true;
+
+        internal void PauseForRaid(bool paused) => PauseMainBattle(ref _pauseForRaid, paused);
+        internal void PauseForRealm(bool paused) => PauseMainBattle(ref _pauseForRealm, paused);
+
         private void PumpMainWaveBatch()
         {
             var session = _currentSession;
             if (session?.UsesMainWaveBatch != true || _onHuntsSettled != null || _mainStageRequestPending ||
-                _dungeonRequestPending || RubyProgression.IsBusy || GameManager.Instance?.Reincarnation?.IsBusy == true ||
+                _dungeonRequestPending || _pauseForRaid || RealmProgression.IsBusy || RubyProgression.IsBusy || GameManager.Instance?.Reincarnation?.IsBusy == true ||
                 GameManager.Instance?.OfflineReward?.IsBusy == true)
                 return;
 
@@ -226,9 +234,9 @@ namespace Scripts.Core.Manager
         private void PauseMainBattle(ref bool owner, bool paused)
         {
             if (owner == paused) return;
-            bool wasPaused = _pauseForRepeat || _pauseForOffline;
+            bool wasPaused = _pauseForRepeat || _pauseForOffline || _pauseForRaid || _pauseForRealm;
             owner = paused;
-            bool isPaused = _pauseForRepeat || _pauseForOffline;
+            bool isPaused = _pauseForRepeat || _pauseForOffline || _pauseForRaid || _pauseForRealm;
             if (!wasPaused && isPaused)
             {
                 _beforeMainPause = Time.timeScale;

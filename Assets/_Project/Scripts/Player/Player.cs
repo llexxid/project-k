@@ -363,6 +363,10 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     {
         if (_isDead || attacker == null) return false;
         ulong dmg = attacker.damage;
+        if (attacker is Monster monster)
+            dmg = KingdomIdle.Balance.RealmProgression.Defend(dmg, playerStatus.JobName, monster.IsBalanceBoss);
+        else if (attacker is MonsterProjectile projectile)
+            dmg = KingdomIdle.Balance.RealmProgression.Defend(dmg, playerStatus.JobName, projectile.FromBoss);
 
         DamageTextBridge.ShowOnTransform(transform, dmg, Color.white);
 
@@ -511,7 +515,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             }
             KingdomIdle.Combat.CombatDiagnostics.Record("player-melee-hit",this,mono,skillSystem?.GetSlotCooldown(0) ?? 0);
             if (!sounded) { KingdomIdle.Combat.CombatAudio.PlayerImpact(this); sounded = true; }
-            bool isAlive = target.TakeDamage(new ActiveSkill.DamageProxy(_pendingSkillDamage, this));
+            bool isAlive = target.TakeDamage(new ActiveSkill.DamageProxy(_pendingSkillDamage, this, basic: true));
             if (!isAlive)
             {
                 SetAnimation(ePlayerAction.Idle);

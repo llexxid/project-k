@@ -7,6 +7,8 @@ public class PlayerStatus
     private float _baseMovSpeed = 3f;
     private int _equipAtk, _equipMaxHP, _passiveAtk, _passiveMaxHP;
     private decimal _auraAttack, _auraHealth;
+    private decimal AttackBuff => _auraAttack + RealmProgression.Relic(0);
+    private decimal HealthBuff => _auraHealth + RealmProgression.Relic(1);
     private int _attackLevel, _healthLevel, _accountLevel = 1, _reincarnationLevel;
     public long HP { get; set; } = 200;
     public long MaxHP => MaxHPBreakdown().Final;
@@ -40,17 +42,17 @@ public class PlayerStatus
     public void ApplyBuffMultiplier(float attack, float health) => SetAura(_auraAttack + (decimal)attack - 1m, _auraHealth + (decimal)health - 1m);
     public void SetEnhanceBonus(float attack, float health)
     {
-        var s = LocalProgression.State; SetProgression(s.AttackLevel, s.HealthLevel, s.AccountLevel, s.ReincarnationLevel);
+        var s = LocalProgression.State; SetProgression(s.AttackLevel, s.HealthLevel, s.ArmyLevel, s.ReincarnationLevel);
     }
     public int BaseAtk => _baseAtk;
     public int EquipAtk => _equipAtk;
     public int PassiveAtk => _passiveAtk;
-    public float BuffAtkMultiplier => (float)Group(_auraAttack);
+    public float BuffAtkMultiplier => (float)Group(AttackBuff);
     public float EnhanceAtkRate => (float)(BalanceMath.GoldMultiplier(_attackLevel) - 1m);
     public int BaseMaxHP => _baseMaxHP;
     public int EquipMaxHP => _equipMaxHP;
     public int PassiveMaxHP => _passiveMaxHP;
-    public float BuffMaxHPMultiplier => (float)Group(_auraHealth);
+    public float BuffMaxHPMultiplier => (float)Group(HealthBuff);
     public float EnhanceMaxHPRate => (float)(BalanceMath.GoldMultiplier(_healthLevel) - 1m);
     public float BaseMovSpeed => _baseMovSpeed;
     private decimal Group(decimal aura) => 1m + aura + .002m * (_accountLevel - 1) + .01m * _reincarnationLevel;
@@ -72,9 +74,9 @@ public class PlayerStatus
         EnhanceRate = (float)(BalanceMath.GoldMultiplier(level) - 1m),
         Final = BalanceMath.Stat(basis, equip, passive, level, aura, _accountLevel, _reincarnationLevel)
     };
-    public StatBreakdown AtkBreakdown() => Breakdown(_baseAtk, _equipAtk, _passiveAtk, _attackLevel, _auraAttack);
-    public StatBreakdown MaxHPBreakdown() => Breakdown(_baseMaxHP, _equipMaxHP, _passiveMaxHP, _healthLevel, _auraHealth);
+    public StatBreakdown AtkBreakdown() => Breakdown(_baseAtk, _equipAtk, _passiveAtk, _attackLevel, AttackBuff);
+    public StatBreakdown MaxHPBreakdown() => Breakdown(_baseMaxHP, _equipMaxHP, _passiveMaxHP, _healthLevel, HealthBuff);
     public (long Attack, long MaxHp) PreviewEquipmentBonus(int attack, int health) =>
-        (BalanceMath.Stat(_baseAtk, attack, _passiveAtk, _attackLevel, _auraAttack, _accountLevel, _reincarnationLevel),
-         BalanceMath.Stat(_baseMaxHP, health, _passiveMaxHP, _healthLevel, _auraHealth, _accountLevel, _reincarnationLevel));
+        (BalanceMath.Stat(_baseAtk, attack, _passiveAtk, _attackLevel, AttackBuff, _accountLevel, _reincarnationLevel),
+         BalanceMath.Stat(_baseMaxHP, health, _passiveMaxHP, _healthLevel, HealthBuff, _accountLevel, _reincarnationLevel));
 }

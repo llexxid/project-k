@@ -239,6 +239,7 @@ namespace Scripts.Core.Manager
         {
             PumpHuntRetry();
             RetryDungeonRequest();
+            if (_pauseForRaid || _pauseForRealm) return;
             if (_bossTimerActive)
             {
 				_bossTimer = _currentSession?.RemainingTime ?? 0;
@@ -493,6 +494,7 @@ namespace Scripts.Core.Manager
 			_huntSyncFailed = false;
 			_mainStageRequestPending = false;
             _onHuntsSettled = null;
+            _pauseForRealm = _pauseForRaid = false;
             _dungeonRequestPending = false;
             _retryDungeon = null;
             _nextHuntSendAt = 0f;

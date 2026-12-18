@@ -656,8 +656,36 @@ namespace Protocol.Message.Dto
 		[JsonProperty(Required = Required.Always)]
 		public bool IsFinished { get; set; }
 	}
+	public sealed class RealmStateDTO
+	{
+		[JsonProperty(Required = Required.Always)] public int Version { get; set; }
+		[JsonProperty(Required = Required.Always)] public int BestArmyLevel { get; set; }
+		[JsonProperty(Required = Required.Always)] public long RebirthExp { get; set; }
+		[JsonProperty(Required = Required.Always)] public long Essence { get; set; }
+		[JsonProperty(Required = Required.Always)] public long ReturnStage { get; set; }
+		[JsonProperty(Required = Required.Always)] public int[] Relics { get; set; }
+		[JsonProperty(Required = Required.Always)] public int[] Jobs { get; set; }
+		[JsonProperty(Required = Required.Always)] public int DrawnMask { get; set; }
+		[JsonProperty(Required = Required.Always)] public long NextSequence { get; set; }
+		public string LastRequestId { get; set; }
+		public int[] LastDraw { get; set; }
+		public int LastGainedLevel { get; set; }
+		public long LastGainedExp { get; set; }
+		public long LastGainedEssence { get; set; }
+
+		public RealmStateDTO Copy()
+		{
+			var copy = (RealmStateDTO)MemberwiseClone();
+			copy.Relics = (int[])Relics?.Clone();
+			copy.Jobs = (int[])Jobs?.Clone();
+			copy.LastDraw = (int[])LastDraw?.Clone();
+			return copy;
+		}
+	}
+
 	public sealed class ReincarnationStateDTO
 	{
+		public RealmStateDTO Realm { get; set; }
 		[JsonProperty(Required = Required.Always)]
 		public int Level { get; set; }
 		[JsonProperty(Required = Required.Always)]

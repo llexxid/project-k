@@ -57,9 +57,16 @@ public abstract class ActiveSkill
         public bool Attack(IDamageable target) => false;
         public void GiveReward(int gold, int ancientCoin) => _owner?.GiveReward(gold, ancientCoin);
 
-        public DamageProxy(ulong damage, Player owner)
+        private readonly bool _basic;
+        private readonly bool? _primary;
+        internal ulong Against(bool boss) => KingdomIdle.Balance.RealmProgression.Strike(
+            damage, _owner != null ? _owner.playerStatus?.JobName : null, boss, _basic, _primary);
+
+        public DamageProxy(ulong damage, Player owner, bool basic = false, bool? primary = null)
         {
             this.damage = damage;
+            _basic = basic;
+            _primary = primary;
             this.gameobj = owner != null ? owner.gameObject : null;
             _owner = owner;
         }
