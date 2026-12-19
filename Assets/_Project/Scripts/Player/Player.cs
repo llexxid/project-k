@@ -362,17 +362,21 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public bool TakeDamage(IAttackable attacker)
     {
         if (_isDead || attacker == null) return false;
-        ulong dmg = attacker.damage;
-        if (attacker is Monster monster)
-            dmg = KingdomIdle.Balance.RealmProgression.Defend(dmg, playerStatus.JobName, monster.IsBalanceBoss);
-        else if (attacker is MonsterProjectile projectile)
-            dmg = KingdomIdle.Balance.RealmProgression.Defend(dmg, playerStatus.JobName, projectile.FromBoss);
+        if (attacker is Monster monster) return TakeMonsterDamage(attacker.damage, monster.IsBalanceBoss);
+        if (attacker is MonsterProjectile projectile) return TakeMonsterDamage(attacker.damage, projectile.FromBoss);
+        return ApplyHit(attacker.damage);
+    }
 
+    internal bool TakeMonsterDamage(ulong damage, bool boss)
+    {
+        if (_isDead) return false;
+        return ApplyHit(KingdomIdle.Balance.RealmProgression.Defend(damage, playerStatus.JobName, boss));
+    }
+
+    private bool ApplyHit(ulong dmg)
+    {
         DamageTextBridge.ShowOnTransform(transform, dmg, Color.white);
-
-        bool IsAlive = setHp(dmg);
-        if (!IsAlive) return false;
-        return true;
+        return setHp(dmg);
     }
     
     private bool setHp(ulong damage)

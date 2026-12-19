@@ -15,6 +15,12 @@ namespace KingdomIdle.UGUI
             eStage.GoldDungeon5_1,
         };
 
+        private static readonly eStage[] RubyDungeonStages =
+        {
+            eStage.RubyDungeon1_1, eStage.RubyDungeon2_1, eStage.RubyDungeon3_1,
+            eStage.RubyDungeon4_1, eStage.RubyDungeon5_1
+        };
+
         [SerializeField] private DungeonCardView[] cards;
         [SerializeField] private DungeonDifficultyPopupView difficultyPopup;
 
@@ -28,10 +34,18 @@ namespace KingdomIdle.UGUI
         }
 
         private RectTransform _raid;
-        private bool _unlocked;
+        private bool _unlocked, _rubyReady;
         private void RefreshRaid()
         {
             if (cards == null || cards.Length == 0 || cards[0] == null) return;
+            bool rubyReady = StageManager.DungeonUnlocked(eStage.RubyDungeon1_1);
+            if (rubyReady != _rubyReady)
+            {
+                _rubyReady = rubyReady;
+                if (difficultyPopup != null && difficultyPopup.isActiveAndEnabled && difficultyPopup.GuideType == eStageType.RubyDungeon)
+                    foreach (var card in cards)
+                        if (card != null && card.DungeonType == eStageType.RubyDungeon) { OpenDifficultyPopup(card); break; }
+            }
             bool unlocked = CrownRaidPanel.Unlocked;
             if (_raid != null && unlocked == _unlocked) return;
             if (_raid != null) { _raid.gameObject.SetActive(false); Destroy(_raid.gameObject); }
@@ -68,17 +82,19 @@ namespace KingdomIdle.UGUI
 
         private void OpenDifficultyPopup(DungeonCardView card)
         {
-            if (difficultyPopup == null || card == null || card.DungeonType != eStageType.GoldDungeon)
-                return;
-
-            var difficulties = new DungeonDifficultyDisplayData[GoldDungeonStages.Length];
-            StageManager stageManager = StageManager.Instance;
-
-            for (int i = 0; i < GoldDungeonStages.Length; i++)
+            if (difficultyPopup == null || card == null) return;
+            var stages = card.DungeonType switch
             {
-                eStage stage = GoldDungeonStages[i];
-                bool isUnlocked = stageManager != null &&
-                                  stageManager.IsDungeonStageUnlocked(stage);
+                eStageType.GoldDungeon => GoldDungeonStages,
+                eStageType.RubyDungeon => RubyDungeonStages,
+                _ => null
+            };
+            if (stages == null) return;
+            var difficulties = new DungeonDifficultyDisplayData[stages.Length];
+            for (int i = 0; i < stages.Length; i++)
+            {
+                eStage stage = stages[i];
+                bool isUnlocked = StageManager.DungeonUnlocked(stage);
                 difficulties[i] = new DungeonDifficultyDisplayData(
                     stage,
                     isUnlocked,

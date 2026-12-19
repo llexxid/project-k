@@ -74,6 +74,26 @@ namespace KingdomIdle.Balance
             next.LastDraw = new[] {11,11,0,1,2,3,4,5,6,7};
             foreach (int id in next.LastDraw) next.Relics[id]++;
             next.DrawnMask = 2048+255;
+            next.BestArmyLevel = 1;
+            Check(!RealmProgression.ApplyAction(state,response) && state.Realm.BestArmyLevel==41, "draw cannot erase army history");
+            next.BestArmyLevel = 41;
+            response.Reincarnation.Level = 299;
+            Check(!RealmProgression.ApplyAction(state,response) && state.ReincarnationLevel==300, "draw cannot lower permanent level");
+            response.Reincarnation.Level = 300;
+            response.Currency.AncientCoin = -1;
+            Check(!RealmProgression.ApplyAction(state,response) && state.PendingRealm != null, "invalid wallet keeps original intent");
+            response.Currency.AncientCoin = 0;
+            var reset = state.DeepClone();
+            reset.PendingRealm.Kind = RealmProgression.Rebirth;
+            var reborn = new ReincarnationStateDTO { Level=300, Count=state.ReincarnationCount+1, Realm=r.Copy() };
+            reborn.Realm.NextSequence++;
+            reborn.Realm.LastRequestId="qa";
+            reborn.Realm.Essence += 32;
+            reborn.Realm.LastGainedEssence=32;
+            Check(RealmProgression.Matches(reset,"qa",reborn), "cap rebirth retains permanent collection");
+            reborn.Realm.DrawnMask=0;
+            reborn.Realm.Relics=new int[12];
+            Check(!RealmProgression.Matches(reset,"qa",reborn), "a valid but emptied collection is rejected");
             var draft = state.DeepClone();
             Check(RealmProgression.ApplyAction(draft,response) && draft.PendingRealm == null && draft.Realm.Essence == 20 &&
                 draft.Realm.Relics[11]==2 && !RealmProgression.ApplyAction(draft,response), "draw may repeat across bags and never applies twice");

@@ -223,7 +223,7 @@ namespace Scripts.Core.SO
             {
                 double role = 1;
                 foreach (var monster in _catalogMonsters)
-                    if (monster.Id == entry.MonsterType) { role = monster.AttackMultiplier; break; }
+                    if (monster.Id == entry.MonsterType) { role = (double)(decimal)monster.AttackMultiplier; break; }
                 entries.Add(entry.WithCombat(_endless.Enemy(chapter, wave, role, entry.Combat)));
             }
             record = new StageDatabaseRecord(id, source.FlowType, source.EnvironmentId, source.MonsterStatMultiplier,

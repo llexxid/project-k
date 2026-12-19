@@ -105,9 +105,12 @@ function makeStage(rig,background,createCanvas,ImageData,actors,fx,scenery,hud=R
     WeightFX.draw(e,'rake',(a.t-13)/16,131,425,1.06);
    }
    if(a.effect==='roar')fx.roar(e,x,y,a.age);
-   WeightFX.draw(e,'stomp',t-12.5/16,236,424,1.17);
-   WeightFX.draw(e,'stomp',t-13.6/16,317,420,.59);
-   WeightFX.draw(e,'stomp',t-10.875,246,424,.86);
+   // The landing dust must not replay when the independent idle clip loops.
+   if(a.id==='land'){
+    WeightFX.draw(e,'stomp',a.age,236,424,1.17);
+    WeightFX.draw(e,'stomp',(a.t-13.6)/16,317,420,.59);
+   }
+   if(a.id==='exit')WeightFX.draw(e,'stomp',a.age,246,424,.86);
    if(cfg.soldiers!==false&&cfg.hud===true)counter(r);
   }
   if(cfg.soldiers!==false)actors.draw(c,t,a.impact);

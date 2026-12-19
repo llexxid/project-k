@@ -651,7 +651,19 @@ namespace KingdomIdle.UGUI.Editor
                     canvas.planeDistance = 1;
                     canvas.scaleFactor = 1;
                     Canvas.ForceUpdateCanvases();
-                    UguiPreviewCapture.Render(camera, Path.Combine(output, name + ".png"));
+                    UguiPreviewCapture.Render(camera, Path.Combine(output, name + ".png"), () =>
+                    {
+                        // The capture camera changes resolution after the last normal LateUpdate.
+                        Canvas.ForceUpdateCanvases();
+                        foreach (var fit in _canvas.GetComponentsInChildren<DungeonDifficultySizeFitter>())
+                        {
+                            fit.RefreshNow();
+                            var size = ((RectTransform)fit.transform).rect.size;
+                            Check(size.x >= 900 && size.x <= 1080 && size.y > 700 && size.y <= 1920, "Dungeon detail fits portrait viewport");
+                            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)fit.transform);
+                        }
+                        Canvas.ForceUpdateCanvases();
+                    });
                 }
                 finally
                 {
@@ -702,7 +714,7 @@ namespace KingdomIdle.UGUI.Editor
                 popup.gameObject.SetActive(false);
             }
 
-            private void CaptureRaid(string output, KingdomIdle.Raid.CrownRaidBattle battle)
+            private void CaptureRaid(string output, KingdomIdle.Raid.CrownRaidBattle battle, bool bloom = false, string reel = "bloom")
             {
                 if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
                 var camera = new GameObject("RaidCapture", typeof(Camera)).GetComponent<Camera>();
@@ -728,17 +740,27 @@ namespace KingdomIdle.UGUI.Editor
                             canvas.scaleFactor = Mathf.Sqrt(w*h/(1080f*1920));
                             Canvas.ForceUpdateCanvases();
                             camera.Render();
-                            int frames = film ? 1008 : h==1920 ? 6 : 1;
+                            int frames = bloom ? (reel == "bloom" ? 96 : 144) : film ? 1008 : h==1920 ? 6 : 1;
                             float[] times = {0,5.8f,9.7f,10.1f,24.3f,48.4f};
                             for (int i=0; i<frames; i++)
                             {
-                                float t = film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
+                                float t = bloom ? i/16f + (reel.StartsWith("Sanctuary") ? 13 : 0) : film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
                                 battle.PreviewAt(t);
+                                if (bloom && ((reel == "Sanctuary-on" && i == 22) ||
+                                    (reel == "FireTornado-on" && i == 112) || (reel == "VoidRift-on" && i == 77)))
+                                {
+                                    var sprites = battle.GetComponentsInChildren<Image>().Where(item =>
+                                        item.enabled && item.sprite && item.color.a > 0 && item.rectTransform.rect.width > 12);
+                                    bool visible = reel == "Sanctuary-on"
+                                        ? sprites.Count(item => item.sprite.name.StartsWith("HealingFeet_")) == 2
+                                        : sprites.Any(item => item.sprite.name.StartsWith(reel == "FireTornado-on" ? "FireExplosion1_" : "VoidExplosion2_"));
+                                    Check(visible, reel + " active animated impact sprites at contact");
+                                }
                                 Canvas.ForceUpdateCanvases();
                                 camera.Render();
                                 RenderTexture.active = rt;
                                 pixels.ReadPixels(new Rect(0,0,w,h),0,0,false);
-                                string name = film ? $"motion-{i:000}" : frames==1 ? $"aspect-{h}" : "raid-"+Mathf.RoundToInt(t*10);
+                                string name = bloom ? $"{reel}-{i:000}" : film ? $"motion-{i:000}" : frames==1 ? $"aspect-{h}" : "raid-"+Mathf.RoundToInt(t*10);
                                 File.WriteAllBytes(Path.Combine(output,name+".png"),pixels.EncodeToPNG());
                             }
                         }
@@ -751,6 +773,7 @@ namespace KingdomIdle.UGUI.Editor
                             UnityEngine.Object.DestroyImmediate(rt);
                         }
                     }
+                    if (bloom) { Render(468,832,true); return; }
                     Render(1080,1920,false);
                     Render(720,1600,false);
                     Render(768,1024,false);
@@ -766,7 +789,7 @@ namespace KingdomIdle.UGUI.Editor
                 }
             }
 
-            private void CheckRealmProtocol()
+            private void CheckRealmProtocol(string output)
             {
                 var samples = Environment.GetEnvironmentVariable("REALM_HTTP_SAMPLES");
                 if (string.IsNullOrEmpty(samples)) return;
@@ -783,11 +806,50 @@ namespace KingdomIdle.UGUI.Editor
                     rebirth.Reincarnation.Realm.RebirthExp == 98 && draw.Reincarnation.Realm.Essence == 0 &&
                     draw.Reincarnation.Realm.Relics.Sum()==1 && draw.Reincarnation.Realm.NextSequence == rebirth.Reincarnation.Realm.NextSequence+1,
                     "Server HTTP responses deserialize and pass production validation");
+                var savedState=LocalProgression.State;
+                Check(LocalProgression.Execute("qa-first-cycle",s=>
+                {
+                    s.Realm=new RealmStateDTO{Version=1, BestArmyLevel=10, Relics=new int[12], Jobs=new int[6], NextSequence=1};
+                    s.AccountLevel=10;
+                    s.ReincarnationLevel=s.ReincarnationCount=s.ReincarnationsToday=0;
+                    s.CycleFrontierStage=s.MainStage=0x200020001;
+                    return true;
+                }),"First boss preview state");
+                var offer = UnityEngine.Object.Instantiate(_catalog.popupReincarnation,_canvas.transform,false).GetComponent<ReincarnationPopupView>();
+                offer.gameObject.SetActive(true);
+                ReincarnationPopupController.ShowOffer(offer,new Reincarnation.ReincarnationPreview(true,
+                    currentState:new Reincarnation.ReincarnationState(0,0), nextState:new Reincarnation.ReincarnationState(2,1),levelGain:2));
+                Capture(output,"rebirth-first");
+                offer.gameObject.SetActive(false);
+                Check(LocalProgression.Execute("qa-restore-preview",s=>
+                {
+                    s.Realm=savedState.Realm;
+                    s.AccountLevel=savedState.AccountLevel;
+                    s.ReincarnationLevel=savedState.ReincarnationLevel;
+                    s.ReincarnationCount=savedState.ReincarnationCount;
+                    s.ReincarnationsToday=savedState.ReincarnationsToday;
+                    s.CycleFrontierStage=savedState.CycleFrontierStage;
+                    s.MainStage=savedState.MainStage;
+                    return true;
+                }),"Restore advanced progression fixture");
+                var completion = ReincarnationPopupController.ShowCompletion(rebirth.Reincarnation.Realm,rebirth.Reincarnation.Level);
+                Capture(output,"rebirth-complete");
+                completion.Close();
+                var single = RelicCollection.Result(draw.Reincarnation.Realm,null);
+                Capture(output,"relic-single");
+                single.GetComponent<RealmPanel>().Close();
             }
 
             internal void CheckRealm(string output)
             {
-                CheckRealmProtocol();
+                CheckRealmProtocol(output);
+                var returnState = new ProgressionState
+                {
+                    Realm = new RealmStateDTO { ReturnStage=0x200010003, Relics=Enumerable.Repeat(18,12).ToArray() }
+                };
+                long remainder = 0;
+                Check(BalanceMath.WithRemainder(22,0,ref remainder,RealmProgression.HuntGold(returnState,0x200010003))==31 && remainder==0,
+                    "Two 1-3 return kills project the same 31 gold and zero remainder as the server");
                 var pauseHost = new GameObject("Pause ownership");
                 pauseHost.SetActive(false);
                 var stage = pauseHost.AddComponent<StageManager>();
@@ -821,17 +883,53 @@ namespace KingdomIdle.UGUI.Editor
                         Relics=new[] {2,2,2,1,1,1,1,1,1,1,1,1}, DrawnMask=7, Jobs=new[] {1,2,3,4,1,5},
                         LastDraw=new[] {5,6,7,8,9,10,11,1,2,0}
                     };
-                    s.Jobs[0]="Spearman"; s.Jobs[1]="Knight"; s.Jobs[2]="Elite_Mage";
+                    s.Jobs[0]="Spearman"; s.Jobs[1]="Elite_Knight"; s.Jobs[2]="Elite_Mage";
                     return true;
                 }),"Isolated current-cycle and permanent growth");
                 var cards = Body.rubyCardsRoot.GetComponent<RubyGrowthCards>();
-                typeof(RubyGrowthCards).GetMethod("Choose", Instance).Invoke(cards,new object[]{2});
-                Capture(output,"ruby-training");
+                string[] filters = { "사냥", "창병", "기사", "마법사" };
+                string[] captures = { "ruby-hunt", "ruby-spear", "ruby-knight", "ruby-training" };
+                for (int i=0; i<filters.Length; i++)
+                {
+                    var tab = cards.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name==filters[i]);
+                    tab.onClick.Invoke();
+                    Capture(output,captures[i]);
+                    if (i>0) Check(Body.rubyCardsRoot.GetComponentsInChildren<EnhanceCardView>().All(c=>
+                        c.bonusLabel.text.Contains("1명 적용") && !c.bonusLabel.isTextTruncated &&
+                        c.bonusLabel.preferredHeight <= c.bonusLabel.rectTransform.rect.height+1),
+                        filters[i]+" upgrades count the deployed family");
+                }
                 Check(Body.rubyCardsRoot.GetComponentsInChildren<EnhanceCardView>().Any(x=>x.bonusLabel.text.Contains("1명 적용")),
                     "Elite mage inherits mage training");
                 Check(RealmProgression.Strike(100,"Elite_Mage",true,primary:true)==108 &&
                     RealmProgression.Strike(100,"Elite_Mage",true,primary:false)==125 &&
                     RealmProgression.Defend(100,"Elite_Knight",true)==93,"Primary, secondary and incoming damage use distinct branches");
+                var soldier = new GameObject("Totem target",typeof(SpriteRenderer),typeof(Animator));
+                try
+                {
+                    var target = soldier.AddComponent<Player>();
+                    var shaman = _owner.AddComponent<Scripts.Monster.Monster>();
+                    var totem = _owner.AddComponent<KingdomIdle.Combat.ShamanTotemStrike>();
+                    Set(totem,"_owner",shaman);
+                    Set(totem,"_ownerGeneration",shaman.AllocGen);
+                    Set(totem,"_target",target);
+                    Set(totem,"_targetGeneration",target.LifeGeneration);
+                    Set(totem,"_point",(Vector2)target.VfxFootPosition);
+                    Set(totem,"_damage",100UL);
+                    Set(totem,"_elapsed",.25f);
+                    foreach (var name in new[]{"emerge","idle","crumble"}) Set(totem,name,Array.Empty<Sprite>());
+                    long hp = target.playerStatus.HP;
+                    Invoke(totem,"Update");
+                    Check(hp-target.playerStatus.HP==95,"Shaman totem accounts for horn and spearman defense at impact");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(soldier); }
+                foreach (var id in new[]{"Lightning","Sanctuary"})
+                {
+                    var so = AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>($"Assets/MageTower/SO/{id}/MageTowerSkill_{id}.asset");
+                    long raw = BalanceMath.MageDamage((long)so.BaseDamage,2,1,300);
+                    Check(MageTowerManager.EffectivePower(so,2,1,300)==BalanceMath.Round(raw*(id=="Sanctuary"?1.03m:1.02m)),
+                        id+" includes the correct relic in the next awakening");
+                }
                 var popup = UnityEngine.Object.Instantiate(_catalog.popupReincarnation,_canvas.transform,false).GetComponent<ReincarnationPopupView>();
                 popup.gameObject.SetActive(true);
                 var reward = RealmProgression.Preview(LocalProgression.State);
@@ -858,6 +956,14 @@ namespace KingdomIdle.UGUI.Editor
                 Capture(output,"relic-tab");
                 tabs[2].Button.onClick.Invoke();
                 Capture(output,"relics");
+                var collection = _canvas.GetComponentInChildren<RelicCollection>();
+                for (int i=0;i<8;i++)
+                {
+                    collection.SetFrame(i);
+                    Capture(output,"collection-"+i);
+                }
+                collection.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name=="귀환 나침반").onClick.Invoke();
+                Capture(output,"relic-return");
                 Check(_canvas.GetComponentsInChildren<RawImage>().Count(x=>x.texture!=null && x.texture.name=="KingdomRelics")==12,
                     "All relic images resolved");
                 var results = RelicCollection.Result(RealmProgression.Current,null);
@@ -867,10 +973,55 @@ namespace KingdomIdle.UGUI.Editor
                 menu.OnClosed?.Invoke();
                 Invoke(gacha,"OnDestroy");
                 menu.gameObject.SetActive(false);
+                _mage = _owner.AddComponent<MageTowerManager>();
+                Set(_mage,"skillRegistry",AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset"));
+                Invoke(_mage,"Awake");
+                foreach (var skill in _mage.GetAllSkills())
+                {
+                    int id=skill.id;
+                    Check(MageSkillRules.IsAvailable(id) && skill.icon!=null && skill.bloomIcon!=null,"Catalog art "+id);
+                    foreach (bool active in new[]{false,true})
+                    {
+                        Check(LocalProgression.Execute("qa-bloom-preview",s=>
+                        {
+                            s.MageSkills[id]=new MageSave{Awaken=10, BloomEnabled=active};
+                            return true;
+                        }) && _mage.IsBloomEnabled(id)==active,"Ten awakenings can switch bloom "+id);
+                        MageTowerDetailPopupController.Show(id);
+                        Capture(output,"skill-"+id+(active?"-on":"-off"));
+                        MageTowerDetailPopupController.Hide();
+                    }
+                }
+                Check(LocalProgression.Execute("qa-equipped-preview",s=>
+                {
+                    int[] ids={0,3,7};
+                    for (int i=0;i<3;i++) { s.MageSlots[i]=ids[i]; s.MageSkills[ids[i]]=new MageSave(); }
+                    return true;
+                }),"Equipped tower preview");
                 var dungeon = UnityEngine.Object.Instantiate(_catalog.panelDungeon,_canvas.transform,false).GetComponent<DungeonPanelView>();
                 dungeon.gameObject.SetActive(true);
                 dungeon.SetTitle("던전");
                 Capture(output,"raid-tab");
+                var rubyCard=dungeon.GetComponentsInChildren<DungeonCardView>().Single(c=>c.DungeonType==eStageType.RubyDungeon);
+                var rubyOpen=rubyCard.GetComponentInChildren<Button>();
+                var priorClear = LocalProgression.State.HighestMainClear;
+                Check(LocalProgression.Execute("qa-ruby-gate",s=>{s.HighestMainClear=0x200020004; s.DungeonTicketResetUtc=LocalProgression.UtcNow+3600; return true;}),"Before 2-5");
+                rubyOpen.onClick.Invoke();
+                Capture(output,"ruby-locked");
+                Check(!StageManager.DungeonUnlocked(eStage.RubyDungeon1_1),"2-4 must not grant access");
+                Check(LocalProgression.Execute("qa-ruby-unlocked",s=>{s.HighestMainClear=0x200020005;return true;}),"Server confirms 2-5 with detail open");
+                Check(rubyOpen!=null && rubyOpen.interactable && StageManager.DungeonUnlocked(eStage.RubyDungeon1_1) &&
+                    !StageManager.DungeonUnlocked(eStage.RubyDungeon2_1),"Ruby dungeon opens without bypassing the next difficulty gate");
+                var detail = dungeon.GetComponentInChildren<DungeonDifficultyPopupView>();
+                Check(detail!=null && detail.GuideType==eStageType.RubyDungeon && detail.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("20 루비")),"Dungeon card opens the ruby detail");
+                Capture(output,"ruby-dungeon");
+                detail.Hide();
+                Check(LocalProgression.Execute("qa-dungeon-history", s=>{s.HighestMainClear=priorClear; s.RubyDungeonClear=5; s.RubyTickets=0; return true;}),
+                    "Cleared ruby dungeons with spent tickets");
+                rubyOpen.onClick.Invoke();
+                typeof(DungeonDifficultyPopupView).GetMethod("SelectDifficulty",Instance).Invoke(detail,new object[]{5});
+                Capture(output,"ruby-dungeon-5");
+                detail.Hide();
                 var button = dungeon.GetComponentsInChildren<Button>().Single(b=>b.name=="CrownRaid");
                 button.onClick.Invoke();
                 Capture(output,"raid-entry");
@@ -886,19 +1037,44 @@ namespace KingdomIdle.UGUI.Editor
                 battle.RequestExit();
                 battle.GetComponentsInChildren<Button>().Single(b=>b.name=="나가기").onClick.Invoke();
                 Check(exited && !recorded && !battle.gameObject.activeSelf,"Interruption closes without recording");
-                battle = KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,_=>recorded=true);
+                KingdomIdle.Raid.CrownRaidResult final = null;
+                battle = KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,r=>{ final=r; recorded=true; });
                 battle.PreviewAt(62);
                 battle.PlayPreview();
                 Invoke(battle,"AdvanceFrame");
                 Check(recorded && !battle.gameObject.activeSelf,"Full timer exit publishes final result");
-                CrownRaidPanel.Summary(new KingdomIdle.Raid.CrownRaidResult
-                {
-                    Damage=132000,Dps=2200,TowerDamage=22000,MemberDamage=new long[]{33000,27000,50000},DownAt=new[]{-1f,57.2f,-1f},
-                    Healing=140, Shielding=240,Elapsed=60
-                },new[]{"창병","정예 기사","정예 마법사"},120000,true);
+                Check(final.Damage == final.TowerDamage+final.MemberDamage.Sum(), "Raid summary uses the final combat totals");
+                var record = CrownRaidPanel.Summary(final,new[]{"창병","정예 기사","정예 마법사"},null,true);
                 Capture(output,"raid-result");
-                _canvas.GetComponentInChildren<RealmPanel>().Close();
-                Check(Transport.Calls==0 && LocalProgression.Balance(eCurrency.Ruby)==1000,"Screens and practice never credit or spend currency");
+                record.Close();
+                var wipe = KingdomIdle.Raid.CrownRaidAcceptance.PreviewWipe();
+                record = CrownRaidPanel.Summary(wipe,new[]{"창병","창병","창병"},final.Damage,true);
+                Capture(output,"raid-wipe");
+                record.Close();
+                if (Environment.GetEnvironmentVariable("CROWN_RAID_FILM")=="1")
+                {
+                    var bloom=KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,bloom:true);
+                    CaptureRaid(output,bloom,true);
+                    UnityEngine.Object.DestroyImmediate(bloom.gameObject);
+                    foreach (var skill in new[]{"FireTornado","Sanctuary","VoidRift"})
+                    foreach (var active in new[]{false,true})
+                    {
+                        var demo = KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,bloom:active,spellId:skill);
+                        CaptureRaid(output,demo,true,skill+(active?"-on":"-off"));
+                        UnityEngine.Object.DestroyImmediate(demo.gameObject);
+                    }
+                }
+                Set(_ui,"layerPopups",_canvas.transform);
+                foreach (string version in new[]{"0.30.0", Application.version})
+                {
+                    var note = BundledPatchNotes.Load(version);
+                    Check(note!=null && (bool)typeof(NoticePopupController).GetMethod("ShowPatch",Static).Invoke(null,new object[]{_ui,note}),
+                        version+" bundled patch opens in the production popup");
+                    _canvas.GetComponentInChildren<NoticePopupView>().panel.localScale=Vector3.one;
+                    Capture(output,"patch-"+version);
+                    _canvas.GetComponentInChildren<NoticePopupView>().gameObject.SetActive(false);
+                }
+                Check(Transport.Calls==0 && LocalProgression.Balance(eCurrency.Ruby)==1000,$"Screens and practice never credit or spend currency (calls={Transport.Calls},reads={Transport.UserStateReads},quest={Transport.QuestReads},ruby={LocalProgression.Balance(eCurrency.Ruby)})");
             }
 
             internal void BuildPanel()

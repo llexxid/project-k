@@ -1290,7 +1290,7 @@ namespace KingdomIdle.UGUI
             if(table==null || player==null) return;
             ClearChildren(table);
             var current=player.playerStatus;var state=LocalProgression.State;
-            decimal attackAura=0,healthAura=0;
+            decimal attackAura=RealmProgression.Relic(0),healthAura=RealmProgression.Relic(1);
             foreach(var member in UserManager.Instance.GetPlayers().Take(3))
             {
                 string name=member==player?job.jobName:state.Jobs.TryGetValue(member.PlayerIndex,out var selected)?selected:member.playerStatus.JobName;

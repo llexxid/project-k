@@ -64,4 +64,4 @@ GIF까지 다시 만들 때는 `npm run build` 대신 `npm run film`을 실행�
 - 왕관의 형태와 색은 `source/crown.js`와 `assets/steel.json`에서 조정한다. 머리 부착점은 (33, 49)다. 관절 이동은 `source/motions.js`, 날개와 관성은 `source/kinetics.js`, 부품 결합은 `source/rig.js`에서 확인한다.
 - 폐허 원본은 `assets/courtyard.png`다. `source/scenery.js`의 소품을 합친 화면을 대기 시작 시점에 배경 한 장으로 굽는다.
 - 유물은 `source/relics.cjs`의 행별 도형과 8개 시점의 값을 편집한다. 바깥 한 픽셀을 비우고 투명색 외 15색 이하를 유지한다.
-- 빌드 검사에서는 드래곤 192칸과 효과 88칸의 원본 대비 색상·투명도, 여백, 겹침, 범위 및 클립 연속성을 확인한다. 유물은 프레임 중복과 색 수, 경계·투명도를 확인한다. `review/relic-edges.json`의 빈 공간과 분리된 픽셀 목록에는 고리와 저울 끈 사이, 의도한 반짝임도 포함한다. `review/manifest.json`은 게임용 파일의 SHA-256, 크기와 검사 수를 기록한다.
+- 빌드 검사에서는 드래곤 192칸과 효과 85칸의 원본 대비 색상·투명도, 여백, 겹침, 범위 및 클립 연속성을 확인한다. 착지 먼지가 대기 반복에 섞이지 않는지도 검사한다. 유물은 프레임 중복과 색 수, 경계·투명도를 확인한다. `review/relic-edges.json`의 빈 공간과 분리된 픽셀 목록에는 고리와 저울 끈 사이, 의도한 반짝임도 포함한다. `review/manifest.json`은 게임용 파일의 SHA-256, 크기와 검사 수를 기록한다.

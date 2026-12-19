@@ -36,6 +36,13 @@ namespace KingdomIdle.UGUI
                 return $"충돌 피해: {primary}\n장판 1틱: {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
             if (skill.spellKind==MageSpellKind.IceSpike)
                 return $"단일 적 피해: {primary}\n다수 적 1회: {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+            if (skill.spellKind==MageSpellKind.Sanctuary)
+                return $"주 대상 회복 {primary}\n추가 회복 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+            if (skill.spellKind is MageSpellKind.FireTornado or MageSpellKind.VoidRift)
+            {
+                decimal final=skill.spellKind==MageSpellKind.VoidRift ? MageSkillRules.CollapseMultiplier(skill,true) : (decimal)skill.bloomAreaPowerMultiplier;
+                return $"지속 피해 {primary}\n마무리 피해 {NumberNotation.Format(BalanceMath.Damage(power,final))}";
+            }
             return $"최종 1회 {unit}: {primary}";
         }
 
@@ -57,16 +64,18 @@ namespace KingdomIdle.UGUI
             if (awakening >= skill.maxAwakeningLevel) return "최대 각성입니다.";
             int next = awakening + 1;
             long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PartyAttack : 0;
-            long before = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack);
-            long after = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, next, partyAttack);
+            long before = MageTowerManager.EffectivePower(skill, enhance, awakening, partyAttack);
+            long after = MageTowerManager.EffectivePower(skill, enhance, next, partyAttack);
+            bool activates = next == MageSkillRules.BloomAwakening;
             float factor = bloom ? skill.bloomCooldownMultiplier : 1;
+            if (activates) after = BalanceMath.Damage(after, (decimal)skill.bloomPowerMultiplier);
             float beforeCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening) * factor;
-            float afterCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, next) * factor;
+            float afterCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, next) * (activates ? skill.bloomCooldownMultiplier : factor);
             string extra = "";
-            if (skill.spellKind != MageSpellKind.Meteor && MageSkillRules.HitCount(skill, next) != MageSkillRules.HitCount(skill, awakening))
+            if (!activates && skill.spellKind != MageSpellKind.Meteor && MageSkillRules.HitCount(skill, next) != MageSkillRules.HitCount(skill, awakening))
                 extra = $"\n횟수 {MageSkillRules.HitCount(skill, awakening)} → {MageSkillRules.HitCount(skill, next)}회";
-            if (next == MageSkillRules.BloomAwakening) extra += "\n개화 켜기/끄기 해금";
-            return $"다음 {next}각성\n강화 1회 {(skill.IsHealing ? "회복" : "피해")} {NumberNotation.Format(before)} → {NumberNotation.Format(after)}\n쿨타임 {beforeCd:0.0} → {afterCd:0.0}초{extra}";
+            if (activates) extra = "\n10각성 시 개화가 자동으로 켜집니다.";
+            return $"다음 {next}각성\n{(skill.IsHealing ? "주 대상 회복" : activates && skill.spellKind == MageSpellKind.IceSpike ? "단일 적 피해" : activates && skill.spellKind == MageSpellKind.ArcaneVolley ? "충돌 피해" : "1회 피해")} {NumberNotation.Format(before)} → {NumberNotation.Format(after)}\n쿨타임 {beforeCd:0.0} → {afterCd:0.0}초{extra}";
         }
 
         public static readonly Color Accent = new Color(.56f, .67f, .75f);

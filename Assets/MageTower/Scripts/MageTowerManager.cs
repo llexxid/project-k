@@ -185,7 +185,12 @@ namespace KingdomIdle.MageTower
             if (so == null) return 0;
             int eLv = GetEnhanceLevel(skillId);
             int aLv = GetAwakeningLevel(skillId);
-            long power = BalanceMath.MageDamage((long)so.BaseDamage, eLv, aLv, PartyAttack);
+            return EffectivePower(so, eLv, aLv, PartyAttack);
+        }
+
+        public static long EffectivePower(MageTowerSkillSO so, int enhance, int awaken, long partyAttack)
+        {
+            long power = BalanceMath.MageDamage((long)so.BaseDamage, enhance, awaken, partyAttack);
             return BalanceMath.Round(power * (1m + RealmProgression.Relic(so.IsHealing ? 5 : 4)));
         }
 

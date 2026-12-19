@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 using KingdomIdle.UGUI;
 using TMPro;
@@ -18,7 +19,7 @@ namespace KingdomIdle.Raid
         private readonly Layer _ground, _front;
         private readonly RectTransform _numbers;
         private readonly List<TextMeshProUGUI> _floating = new(12);
-        private int _textCount;
+        private int _textCount, _reservedHits;
         private GameObject _missile, _pulse;
         private readonly Dictionary<GameObject, SheetLayer[]> _prefabs = new();
 
@@ -56,7 +57,9 @@ namespace KingdomIdle.Raid
         {
             if (_pixels != null) return _shapes[(int)stamp];
             const int side = 48;
-            int width = side * _shapes.Length;
+            // One transparent column keeps a half-pixel edge from sampling the adjacent stamp.
+            const int stride = side + 1;
+            int width = stride * _shapes.Length;
             _pixels = new Texture2D(width, side, TextureFormat.RGBA32, false)
             {
                 name = "Raid ground marks",
@@ -76,18 +79,18 @@ namespace KingdomIdle.Raid
                 float seam = Mathf.Abs(Mathf.Sin(a * 3 + Mathf.Sin(r * 17 + a * 2) * .21f)) * r;
                 int offset = y * width + x;
                 buffer[offset] = Color.white;
-                if (r < 1) buffer[offset + side] = Color.white;
-                if (r <= 1 && r >= .814f) buffer[offset + side * 2] = Color.white;
-                if (abs <= (v + 1) * .5f) buffer[offset + side * 3] = Color.white;
-                if (abs * Mathf.Abs(v) < .047f && r < 1) buffer[offset + side * 4] = Color.white;
+                if (r < 1) buffer[offset + stride] = Color.white;
+                if (r <= 1 && r >= .814f) buffer[offset + stride * 2] = Color.white;
+                if (abs <= (v + 1) * .5f) buffer[offset + stride * 3] = Color.white;
+                if (abs * Mathf.Abs(v) < .047f && r < 1) buffer[offset + stride * 4] = Color.white;
                 if (r < 1 && Mathf.Abs(v - (u * u - .5f)) < .34f * (1 - r))
-                    buffer[offset + side * 5] = Color.white;
+                    buffer[offset + stride * 5] = Color.white;
                 if (abs < (1 - v) * .42f && v > -.3f || u * u + (v + .42f) * (v + .42f) < .27f)
-                    buffer[offset + side * 6] = Color.white;
+                    buffer[offset + stride * 6] = Color.white;
                 if (edge <= 1 && (seam <= .057f || edge > .8f))
-                    buffer[offset + side * 7] = Color.white;
+                    buffer[offset + stride * 7] = Color.white;
                 if (edge < .85f)
-                    buffer[offset + side * 8] = seam < .048f ? new Color32(255, 213, 107, 255) :
+                    buffer[offset + stride * 8] = seam < .048f ? new Color32(255, 213, 107, 255) :
                         edge > .61f ? new Color32(247, 79, 39, 255) : new Color32(85, 39, 45, 255);
             }
             // The small broken crown uses a fixed pixel grid so its uneven points survive downsampling.
@@ -113,7 +116,7 @@ namespace KingdomIdle.Raid
             for (int y = 0; y < side; y++)
             for (int x = 0; x < side; x++)
             {
-                buffer[y * width + (int)Stamp.Crown * side + x] = crown[15 - y / 3][x / 3] switch
+                buffer[y * width + (int)Stamp.Crown * stride + x] = crown[15 - y / 3][x / 3] switch
                 {
                     'I' => new Color32(232, 233, 216, 255),
                     'H' => new Color32(158, 181, 183, 255),
@@ -128,7 +131,7 @@ namespace KingdomIdle.Raid
             _pixels.Apply(false, true);
             for (int i = 0; i < _shapes.Length; i++)
             {
-                _shapes[i] = Sprite.Create(_pixels, new Rect(i * side, 0, side, side), Vector2.one * .5f, 1, 0, SpriteMeshType.FullRect);
+                _shapes[i] = Sprite.Create(_pixels, new Rect(i * stride, 0, side, side), Vector2.one * .5f, 1, 0, SpriteMeshType.FullRect);
                 _shapes[i].hideFlags = HideFlags.HideAndDontSave;
             }
             return _shapes[(int)stamp];
@@ -145,9 +148,12 @@ namespace KingdomIdle.Raid
 
         private sealed class SheetLayer
         {
+            public Layer Target;
             public Sprite[] Frames;
+            public Color Tint;
             public Vector3 Offset, Scale;
             public float Length;
+            public bool Loop, Crest;
         }
 
         private void CacheEffects(RaidLineup setup)
@@ -173,36 +179,44 @@ namespace KingdomIdle.Raid
         {
             if (!prefab || _prefabs.ContainsKey(prefab)) return;
             var layers = new List<SheetLayer>();
-            foreach (var animator in prefab.GetComponentsInChildren<Animator>(true))
+            var sanctuary = prefab.GetComponent<SanctuarySustainVfx>();
+            foreach (var renderer in prefab.GetComponentsInChildren<SpriteRenderer>(true))
             {
-                var controller = animator.runtimeAnimatorController;
-                if (!controller) continue;
-                var clips = controller.animationClips;
-                if (clips.Length == 0 || !clips[0]) continue;
-                var clip = clips[0];
-                foreach (var candidate in clips)
-                    if (candidate && candidate.name == "MagicMissile") clip = candidate;
-                var t = animator.transform;
+                if (!renderer.enabled || !renderer.gameObject.activeSelf) continue;
+                var animator = renderer.GetComponent<Animator>();
+                var controller = animator ? animator.runtimeAnimatorController : null;
+                AnimationClip clip = null;
+                if (controller)
+                    foreach (var candidate in controller.animationClips)
+                        if (candidate && (!clip || candidate.name == "MagicMissile")) clip = candidate;
+                if (!clip && !renderer.sprite) continue;
+                var t = renderer.transform;
+                // Static decals and animated impacts can share a prefab but draw on opposite sides of the actors.
                 layers.Add(new SheetLayer
                 {
-                    Frames = Sample(clip),
+                    Target = CombatVfxOrder.IsGround(prefab.name, t.GetSiblingIndex()) ? _ground : _front,
+                    Frames = clip ? Sample(clip) : new[] { renderer.sprite },
+                    Tint = renderer.color,
                     Offset = t == prefab.transform ? Vector3.zero : t.localPosition,
                     Scale = t.localScale,
-                    Length = Mathf.Max(.01f, clip.length)
+                    Length = clip ? Mathf.Max(.01f, clip.length) : 0,
+                    Loop = clip && clip.isLooping,
+                    Crest = sanctuary && sanctuary.crest == t
                 });
             }
             if (layers.Count > 0) _prefabs[prefab] = layers.ToArray();
         }
 
-        private bool Animate(Layer layer, GameObject prefab, Vector2 at, float elapsed, float size,
-            float opacity = 1, bool loop = false, float angle = 0)
+        private bool Animate(GameObject prefab, Vector2 at, float elapsed, float size,
+            float opacity = 1, float angle = 0)
         {
             if (!prefab || !_prefabs.TryGetValue(prefab, out var sheets)) return false;
             bool displayed = false;
             foreach (var sheet in sheets)
             {
-                float progress = elapsed / sheet.Length;
-                if (loop) progress = Mathf.Repeat(progress, 1);
+                float progress = sheet.Length > 0 ? elapsed / sheet.Length : 0;
+                if (sheet.Loop) progress = Mathf.Repeat(progress, 1);
+                else if (progress >= 1) continue;
                 int index = Mathf.Clamp((int)(progress * sheet.Frames.Length), 0, sheet.Frames.Length - 1);
                 Sprite sprite = sheet.Frames[index];
                 if (!sprite) continue;
@@ -210,7 +224,8 @@ namespace KingdomIdle.Raid
                 var wh = Vector2.Scale(sprite.rect.size, factor);
                 var d = Vector2.Scale(sprite.rect.size * .5f - sprite.pivot, factor);
                 d += new Vector2(sheet.Offset.x, sheet.Offset.y) * (RaidRun.Unit * size);
-                layer.Add(sprite, at + new Vector2(d.x, -d.y), wh.x, wh.y, Fade(Color.white, opacity), angle);
+                if (sheet.Crest) d.y -= .45f * (1 - Mathf.SmoothStep(0, 1, opacity)) * RaidRun.Unit * size;
+                sheet.Target.Add(sprite, at + new Vector2(d.x, -d.y), wh.x, wh.y, Fade(sheet.Tint, opacity), angle);
                 displayed = true;
             }
             return displayed;
@@ -236,12 +251,18 @@ namespace KingdomIdle.Raid
             {
                 if (t < start - 1.5f || t > start + 2.2f) continue;
                 status = "화염 숨결  ·  전원 3회 공격";
-                if (t >= start) continue;
-                float p = 1f - (start - t) / 1.5f;
-                var area = new Vector2(79, 428);
-                Mark(_ground, Stamp.Disc, area, 235, 166, Fade(Blood, .18f + .28f * p));
-                Mark(_ground, Stamp.Ring, area, 235, 166, Fade(Gold, .6f));
-                Mark(_ground, Stamp.Ring, area, 235 * p, 166 * p, Blood);
+                // Breath affects every living soldier. A closed ring would imply a safe edge.
+                float windup = Mathf.Clamp01(1f - (start - t) / 1.5f);
+                float elapsed = t - start;
+                float pulse = elapsed < 0 ? 0 : 1 - Mathf.Clamp01((elapsed % 1f) * 2.1f);
+                foreach (var soldier in run.Party)
+                {
+                    if (!soldier.Alive) continue;
+                    var foot = soldier.Position;
+                    Mark(_ground, Stamp.Disc, foot, 43, 23, Fade(Blood, .17f + .42f * windup + .17f * pulse));
+                    Mark(_ground, Stamp.Ring, foot, 43, 23, Fade(Gold, .45f + .45f * pulse));
+                    Mark(_ground, Stamp.Ring, foot, 43 * windup, 23 * windup, Blood);
+                }
             }
             float age = (run.Clock - run.LavaAt) / 60f + outro;
             if (age < 1.15f && run.LavaAt > 0)
@@ -340,38 +361,36 @@ namespace KingdomIdle.Raid
                 {
                     case MageSpellKind.Lightning:
                         if (spell.Bloom && age < 2.1f)
-                            Animate(_front, data.bloomCastingPrefab, RaidRun.Chest - new Vector2(0, 110),
-                                age, .7f, Mathf.Clamp01((2.1f - age) * 6), true);
+                            Animate(data.bloomCastingPrefab, RaidRun.Chest - new Vector2(0, 110),
+                                age, .7f, Mathf.Clamp01((2.1f - age) * 6));
                         if (cast.Active && windup <= .1667f && windup > 0)
-                            Animate(_front, prefab, Bolt(cast.Strike), .1667f - windup, spell.Bloom ? .76f : .98f);
+                            Animate(prefab, Bolt(cast.Strike), .1667f - windup, spell.Bloom ? .76f : .98f);
                         break;
                     case MageSpellKind.IceSpike:
                     case MageSpellKind.StoneSeal:
                         if (age < .4f && data.spellKind == MageSpellKind.StoneSeal)
-                            Animate(_ground, data.castingPrefab, ground, age, 1);
+                            Animate(data.castingPrefab, ground, age, 1);
+                        if (age < .45f && data.spellKind == MageSpellKind.IceSpike && spell.Bloom)
+                            Animate(data.bloomCastingPrefab, ground, age, 1);
                         if (cast.Active && windup <= .17f)
-                            Animate(_front, prefab, ground, .17f - windup, spell.Bloom ? 1.35f : 1);
+                            Animate(prefab, ground, .17f - windup, spell.Bloom ? 1.35f : 1);
                         break;
                     case MageSpellKind.Sanctuary:
                         if (age < duration + .64f)
-                            Animate(_ground, data.prefab, cast.Centre, age, 1,
-                                Mathf.Clamp01((duration + .64f - age) / .32f), true);
+                            Animate(prefab, cast.Centre, age, 1,
+                                Mathf.Clamp01(Mathf.Min(age, duration + .64f - age) / .32f));
                         break;
                     case MageSpellKind.ArcaneVolley:
-                        if (spell.Bloom && age >= 1.59f && age < 1.59f + data.bloomDuration)
+                        if (spell.Bloom && age >= 1.5f && age < 1.5f + data.bloomDuration)
                         {
-                            float remaining = 1.59f + data.bloomDuration - age;
-                            Animate(_ground, data.bloomSecondaryPrefab, new Vector2(RaidRun.Chest.x, 417),
-                                age - 1.59f, 1, Mathf.Clamp01(remaining * 3), true);
+                            float remaining = 1.5f + data.bloomDuration - age;
+                            Animate(data.bloomSecondaryPrefab, new Vector2(RaidRun.Chest.x, 417),
+                                age - 1.5f, 1, Mathf.Clamp01(remaining * 3));
                         }
                         break;
                     default:
                         if (age <= duration + .14f)
-                        {
-                            bool mist = data.spellKind == MageSpellKind.VenomMist;
-                            Animate(mist ? _ground : _front, prefab, ground, age, .96f,
-                                .85f * Mathf.Clamp01((duration + .14f - age) * 4), true);
-                        }
+                            Animate(prefab, ground, age, .96f, .85f * Mathf.Clamp01((duration + .14f - age) * 4));
                         break;
                 }
             }
@@ -386,18 +405,24 @@ namespace KingdomIdle.Raid
             switch (data.spellKind)
             {
                 case MageSpellKind.Lightning:
-                    Animate(_front, prefab, at, age + .1667f, spell.Bloom ? .76f : .98f,
+                    Animate(prefab, at, age + .1667f, spell.Bloom ? .76f : .98f,
                         Mathf.Clamp01((1 - p) * 2));
                     break;
                 case MageSpellKind.IceSpike:
                 case MageSpellKind.StoneSeal:
-                    Animate(_front, prefab, foot, age + .17f, spell.Bloom ? 1.35f : 1, Mathf.Clamp01((1 - p) * 2));
+                    Animate(prefab, foot, age + .17f, spell.Bloom ? 1.35f : 1, Mathf.Clamp01((1 - p) * 2));
                     break;
                 case MageSpellKind.ArcaneVolley:
-                    if (!spell.Bloom) Animate(_front, data.secondaryPrefab, at, age, 1);
+                    if (!spell.Bloom) Animate(data.secondaryPrefab, at, age, 1);
+                    break;
+                case MageSpellKind.FireTornado:
+                    if (spell.Bloom && !cast.Active)
+                        Animate(data.bloomSecondaryPrefab, foot, age, data.bloomRadius, Mathf.Clamp01((.45f - age) / .15f));
                     break;
                 case MageSpellKind.VoidRift:
-                    if (!cast.Active) Animate(_front, data.secondaryPrefab, foot, age, 1);
+                    if (!cast.Active)
+                        Animate(spell.Bloom && data.bloomSecondaryPrefab ? data.bloomSecondaryPrefab : data.secondaryPrefab,
+                            foot, age, spell.Bloom ? data.bloomRadius / data.radius : 1);
                     break;
             }
             if (!hit) return;
@@ -428,7 +453,7 @@ namespace KingdomIdle.Raid
                     Mark(_front, Stamp.Spark, at + new Vector2(16, -18 - p * 27), 11, 14, Fade(Blue, fade));
                     return;
                 case RaidCue.Pulse:
-                    Animate(_front, _pulse, at - new Vector2(0, 14), age, 1.1f, fade);
+                    Animate(_pulse, at - new Vector2(0, 14), age, 1.1f, fade);
                     Mark(_front, Stamp.Ring, at, 16 + p * 111, 8 + p * 58, Fade(Blue, 1 - p));
                     at = RaidRun.Chest + new Vector2(5, 15);
                     break;
@@ -437,13 +462,13 @@ namespace KingdomIdle.Raid
                     var falling = star.Bloom ? star.Data.bloomPrefab : star.Data.prefab;
                     var offset = star.Bloom ? new Vector2(65, -225) : new Vector2(38, -118);
                     var destination = star.Bloom ? new Vector2(RaidRun.Chest.x, 415) : at;
-                    Animate(_front, falling, destination + offset * (1 - p * p), age, star.Bloom ? .95f : .86f, 1, true);
+                    Animate(falling, destination + offset * (1 - p * p), age, star.Bloom ? .95f : .86f);
                     return;
                 case RaidCue.Launch:
                     Vector2 target = RaidRun.Chest + new Vector2(0, fx.Source * 7);
                     Vector2 diff = target - at;
                     Vector2 pos = Vector2.Lerp(at, target, p) - new Vector2(0, 9 * Mathf.Sin(p * Mathf.PI));
-                    if (!Animate(_front, _missile, pos, age, 1, 1, true, -Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg))
+                    if (!Animate(_missile, pos, age, 1, 1, -Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg))
                     {
                         Mark(_front, Stamp.Disc, pos, 11, 9, Blue);
                         Mark(_front, Stamp.Spark, pos, 19, 13, Color.white);
@@ -468,18 +493,33 @@ namespace KingdomIdle.Raid
                 case RaidCue.Eruption:
                 case RaidCue.Breath:
                 case RaidCue.Claw:
+                    if (fx.Cue == RaidCue.Breath)
+                    {
+                        Mark(_ground, Stamp.Disc, at, 48 + 24 * p, 25 + 12 * p, Fade(Blood, .75f * (1-p)));
+                        Mark(_ground, Stamp.Ring, at, 40 + 32 * p, 21 + 17 * p, Fade(Gold, 1-p));
+                        for (int side=-1; side<=1; side+=2)
+                        {
+                            var sideFire = at + new Vector2(side*(13+5*p), -10-17*p);
+                            Mark(_front, Stamp.Ember, sideFire, 10, 25, Fade(Blood,1-p), side * 14);
+                            Mark(_front, Stamp.Ember, sideFire, 6, 18, Fade(Gold,1-p), side * 14);
+                        }
+                    }
                     at -= new Vector2(0, 19);
                     if (fx.Cue == RaidCue.Claw)
                         Mark(_front, Stamp.Cut, at, 54, 38, Fade(Blood, 1 - 1.6f * p), -51);
                     Mark(_front, Stamp.Spark, at, 23, 31, Fade(Gold, 1 - 2 * p));
                     Scatter(at, Blood, p, 24);
-                    Float(fx.Amount, at - new Vector2(16, 26), p, fx.Amount > 0 ? Blood : Blue, fx.Amount > 0 ? "-" : "방어");
+                    var caption = new Vector2(at.x > 84 ? at.x - 36 : at.x + 33, at.y - 6);
+                    if (_reservedHits > 0) _reservedHits--;
+                    Float(fx.Amount, caption, p, fx.Amount > 0 ? Blood : Blue, fx.Amount > 0 ? "-" : "방어");
                     return;
                 case RaidCue.Heal:
+                case RaidCue.HealSecondary:
                     at = run.Party[fx.Source].Position;
+                    float wave = fx.Cue == RaidCue.HealSecondary ? .72f : 1f;
                     foreach (var cast in run.Tower)
-                        if (cast.Spell.Data.IsHealing) Animate(_front, cast.Spell.Data.secondaryPrefab, at, age, 1, fade);
-                    Mark(_ground, Stamp.Ring, at, 20 + p * 33, 12 + p * 15, Fade(Life, 1 - p));
+                        if (cast.Spell.Data.IsHealing) Animate(cast.Spell.Data.secondaryPrefab, at, age, wave, fade);
+                    Mark(_ground, Stamp.Ring, at, (20 + p * 33) * wave, (12 + p * 15) * wave, Fade(Life, 1 - p));
                     Float(fx.Amount, at - new Vector2(-7, 40), p, Life, "+");
                     return;
             }
@@ -490,7 +530,7 @@ namespace KingdomIdle.Raid
 
         private void Float(long amount, Vector2 at, float p, Color color, string sign)
         {
-            if (!_damageText || _textCount >= (_low ? 5 : 12)) return;
+            if (!_damageText || _textCount >= (_low ? 5 - _reservedHits : 12)) return;
             if (_textCount == _floating.Count)
             {
                 var text = Label(_numbers, "", 0, 0, 198, 54, 37, color);

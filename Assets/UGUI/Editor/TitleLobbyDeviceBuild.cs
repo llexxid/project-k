@@ -35,8 +35,12 @@ namespace KingdomIdle.UGUI.Editor
             public bool diagnostics, naturalProfile, isolatedSimulation;
         }
 
-        static void BuildPlayer(bool diagnostics, bool naturalProfile = false, bool isolatedSimulation = false, bool adTest = false)
+        internal static void BuildRealmReview(string scene) => BuildPlayer(true, realmScene:scene);
+
+        static void BuildPlayer(bool diagnostics, bool naturalProfile = false, bool isolatedSimulation = false, bool adTest = false, string realmScene = null)
         {
+            bool realmReview = !string.IsNullOrEmpty(realmScene);
+            int previousCode = PlayerSettings.Android.bundleVersionCode;
             if (adTest && !File.Exists(AdMobTestSceneBuilder.ScenePath))
                 throw new InvalidOperationException("광고 테스트 씬을 먼저 생성해 주세요.");
             string output = adTest ? Path.Combine(Path.GetDirectoryName(Output), "AdMobTest", "Android") : Output;
@@ -52,7 +56,7 @@ namespace KingdomIdle.UGUI.Editor
             int versionCode = checked(PlayerSettings.Android.bundleVersionCode + 1);
             var manifest = new DeviceBuildManifest
             {
-                package = identifier + (isolatedSimulation ? ".environmentqa" : ".lobbyqa"),
+                package = identifier + (realmReview ? ".realmqa" : isolatedSimulation ? ".environmentqa" : ".lobbyqa"),
                 label = $"{purpose} {PlayerSettings.bundleVersion} (b{versionCode})",
                 version = PlayerSettings.bundleVersion,
                 versionCode = versionCode,
@@ -76,7 +80,7 @@ namespace KingdomIdle.UGUI.Editor
             const string resolveOnBuildKey = "GooglePlayServices.AutoResolveOnBuild";
             bool resolveOnBuild = resolverSettings.GetBool(resolveOnBuildKey, true, resolverLocation);
             bool resolverPolicyChanged = false;
-            var addressables = adTest ? AddressableAssetSettingsDefaultObject.Settings : null;
+            var addressables = adTest || realmReview ? AddressableAssetSettingsDefaultObject.Settings : null;
             var addressablesBuild = addressables?.BuildAddressablesWithPlayerBuild;
             try
             {
@@ -128,12 +132,12 @@ namespace KingdomIdle.UGUI.Editor
                 }
                 var options = new BuildPlayerOptions
                 {
-                    scenes = adTest ? new[] { AdMobTestSceneBuilder.ScenePath } :
+                    scenes = realmReview ? new[] { realmScene } : adTest ? new[] { AdMobTestSceneBuilder.ScenePath } :
                         EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray(),
                     locationPathName = manifest.apk,
                     target = BuildTarget.Android,
                     options = BuildOptions.Development | BuildOptions.DetailedBuildReport,
-                    extraScriptingDefines = isolatedSimulation ? new[] { "LOBBY_DEVICE_QA", "ENVIRONMENT_SIMULATION_QA" } :
+                    extraScriptingDefines = realmReview ? new[] { "REALM_DEVICE_QA" } : isolatedSimulation ? new[] { "LOBBY_DEVICE_QA", "ENVIRONMENT_SIMULATION_QA" } :
                         naturalProfile ? new[] { "LOBBY_DEVICE_QA", "NATURAL_PLAYER_QA" } :
                         diagnostics ? new[] { "LOBBY_DEVICE_QA" } : Array.Empty<string>()
                 };
@@ -156,6 +160,7 @@ namespace KingdomIdle.UGUI.Editor
             {
                 if (addressables != null)
                     addressables.BuildAddressablesWithPlayerBuild = addressablesBuild.Value;
+                if (realmReview) PlayerSettings.Android.bundleVersionCode = previousCode;
                 PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, identifier);
                 PlayerSettings.productName = product;
                 PlayerSettings.Android.useCustomKeystore = keystore;

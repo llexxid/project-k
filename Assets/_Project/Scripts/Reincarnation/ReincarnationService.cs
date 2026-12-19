@@ -125,7 +125,7 @@ namespace Reincarnation
                 if (s.Realm != null || r.Reincarnation?.Realm != null)
                 {
                     if (s.PendingRealm?.Kind != RealmProgression.Rebirth || !RealmProgression.Matches(s, r.RequestId, r.Reincarnation) ||
-                        r.Level != 1 || r.Exp != 0 || !r.EconomyRevision.HasValue ||
+                        r.Level != 1 || r.Exp != 0 || !r.EconomyRevision.HasValue || !RealmProgression.ValidCurrency(r.Currency) ||
                         s.Economy?.Server != null && r.EconomyBatchState == null ||
                         !EconomyBatchProgression.ApplyBatchMetadata(s, r.EconomyBatchState, r.EconomyRevision.Value)) return false;
                     s.AccountLevel = r.Level;

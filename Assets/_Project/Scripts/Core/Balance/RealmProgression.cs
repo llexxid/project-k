@@ -36,7 +36,7 @@ namespace KingdomIdle.Balance
         private static readonly int[] Caps = { 10, 10, 15, 15, 10, 15, 20, 20, 30, 30, 5, 5 };
         private static readonly int[] JobPoints = { 3, 2, 2, 3, 3, 4 };
         public static RealmStateDTO Current => LocalProgression.TryGetCommittedState(out var s) ? s.Realm : null;
-        public static decimal Bonus(int id, int count) => Caps[id] * (decimal)count / (count + 4m) / 100m;
+        public static decimal Bonus(int id, int count) => Caps[id] / 100m * count / (count + 4m);
         public static decimal HuntGold(ProgressionState state, long stage)
         {
             var realm = state.Realm;
@@ -153,9 +153,18 @@ namespace KingdomIdle.Balance
         internal static bool Matches(ProgressionState state, string id, ReincarnationStateDTO next)
         {
             var pending = state.PendingRealm;
-            return pending != null && pending.Id == id && Valid(next) && next.Realm.LastRequestId == id &&
-                pending.Sequence == state.Realm?.NextSequence && next.Realm.NextSequence == pending.Sequence + 1 &&
-                next.Count == pending.Cycle + (pending.Kind == Rebirth ? 1 : 0);
+            if (pending == null || pending.Id != id || !Valid(next) || next.Realm.LastRequestId != id ||
+                pending.Sequence != state.Realm?.NextSequence || next.Realm.NextSequence != pending.Sequence + 1 ||
+                next.Count != pending.Cycle + (pending.Kind == Rebirth ? 1 : 0)) return false;
+            var before = state.Realm;
+            var after = next.Realm;
+            if (after.BestArmyLevel < before.BestArmyLevel) return false;
+            if (pending.Kind != Rebirth)
+                return next.Level == state.ReincarnationLevel && after.RebirthExp == before.RebirthExp;
+            return next.Level >= state.ReincarnationLevel &&
+                (next.Level > state.ReincarnationLevel || after.RebirthExp >= before.RebirthExp) &&
+                after.Essence >= before.Essence && after.Essence - before.Essence == after.LastGainedEssence &&
+                after.Jobs.SequenceEqual(before.Jobs) && after.Relics.SequenceEqual(before.Relics);
         }
 
         internal static void Reject(string id)
@@ -169,10 +178,15 @@ namespace KingdomIdle.Balance
             });
         }
 
+        internal static bool ValidCurrency(CurrencyQueryDTO wallet) => wallet != null && wallet.Gold >= 0 &&
+            wallet.Ruby >= 0 && wallet.AncientCoin >= 0 && wallet.ArcaneKnowledge >= 0 && wallet.ClassFragment >= 0 &&
+            wallet.KingdomSupply >= 0 && wallet.TrainingTome >= 0 && wallet.EquipmentStone >= 0 &&
+            wallet.EquipmentTicket >= 0 && wallet.MageTicket >= 0;
+
         internal static bool ApplyAction(ProgressionState state, OnRealmActionResponseDTO result)
         {
-            if (!Matches(state, result.RequestId, result.Reincarnation) || result.Currency == null ||
-                result.Currency.Ruby < 0 || result.Currency.Gold < 0 || result.EconomyRevision == null ||
+            if (!Matches(state, result.RequestId, result.Reincarnation) || !ValidCurrency(result.Currency) ||
+                result.EconomyRevision == null ||
                 state.Economy?.Server != null && result.EconomyBatchState == null) return false;
             var p = state.PendingRealm;
             var next = result.Reincarnation.Realm;

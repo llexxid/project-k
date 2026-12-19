@@ -70,7 +70,7 @@ namespace KingdomIdle.Combat
                     _target != null && _target.isActiveAndEnabled && !_target.IsDead && _target.LifeGeneration == _targetGeneration;
                 if (valid && Vector2.Distance(_target.VfxFootPosition, _point) <= .55f)
                 {
-                    _target.TakeDamage(new ActiveSkill.DamageProxy(_damage, null));
+                    _target.TakeMonsterDamage(_damage, _owner.IsBalanceBoss);
                     CombatDiagnostics.Record("totem-hit", _owner, _target);
                 }
                 else if (_owner != null) CombatDiagnostics.Record("totem-miss", _owner, _target);

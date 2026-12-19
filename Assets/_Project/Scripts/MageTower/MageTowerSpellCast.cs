@@ -124,7 +124,7 @@ namespace KingdomIdle.MageTower
         {
             point = default;
             var players = UserManager.Instance?.GetPlayers(); if (players == null) return false;
-            Player lowest = null; double ratio = .9;
+            Player lowest = null; double ratio = MageSkillRules.AutoHealThreshold;
             foreach (var player in players)
             {
                 if (player == null || player.playerStatus == null || player.playerStatus.HP <= 0) continue;
@@ -202,6 +202,7 @@ namespace KingdomIdle.MageTower
             });
         }
 
+        private GameObject FieldPrefab => _bloom && _skill.bloomPrefab ? _skill.bloomPrefab : _skill.prefab;
         private decimal NormalMultiplier => _bloom ? (decimal)_skill.bloomPowerMultiplier : 1m;
         private int Hits => MageSkillRules.HitCount(_skill, _awakening);
 
@@ -389,7 +390,7 @@ namespace KingdomIdle.MageTower
         {
             bool moving = _skill.spellKind == MageSpellKind.FireTornado;
             Vector3 center = _initial;
-            var visual = Visual(_skill.prefab, center, Hits * _skill.tickInterval + .2f);
+            var visual = Visual(FieldPrefab, center, Hits * _skill.tickInterval + .2f);
             yield return Delay(.12f);
             float tick = 0; int emitted = 0;
             while (Valid && emitted < Hits)
@@ -399,6 +400,11 @@ namespace KingdomIdle.MageTower
                 if (tick <= 0)
                 {
                     Area(center, _skill.radius, NormalMultiplier, slow: moving ? 0 : _skill.slowFraction);
+                    if (_bloom && moving && emitted + 1 == Hits)
+                    {
+                        Visual(_skill.bloomSecondaryPrefab, center, .45f, _skill.bloomRadius);
+                        Area(center, _skill.bloomRadius, (decimal)_skill.bloomAreaPowerMultiplier);
+                    }
                     emitted++; tick += _skill.tickInterval;
                 }
                 yield return null; tick -= Time.deltaTime;
@@ -472,14 +478,23 @@ namespace KingdomIdle.MageTower
 
         private IEnumerator Sanctuary()
         {
-            Visual(_skill.prefab, _initial, Hits * _skill.tickInterval + .64f);
+            Visual(FieldPrefab, _initial, Hits * _skill.tickInterval + .64f);
             yield return Delay(.32f);
             for (int i = 0; i < Hits && Valid; i++)
             {
+                var primary = HealLowest(null);
+                if (_bloom && primary != null) HealLowest(primary);
+                yield return Delay(_skill.tickInterval);
+            }
+            yield return Delay(.32f);
+
+            Player HealLowest(Player exclude)
+            {
+                bool secondary = exclude != null;
                 Player lowest = null; double ratio = 1;
                 foreach (var player in UserManager.Instance.GetPlayers())
                 {
-                    if (player == null || player.playerStatus == null || player.playerStatus.HP <= 0 ||
+                    if (player == null || player == exclude || player.playerStatus == null || player.playerStatus.HP <= 0 ||
                         (player.VfxFootPosition - _initial).sqrMagnitude > _skill.radius * _skill.radius) continue;
                     double candidate = (double)player.playerStatus.HP / player.playerStatus.MaxHP;
                     if (candidate < ratio) { lowest = player; ratio = candidate; }
@@ -487,22 +502,21 @@ namespace KingdomIdle.MageTower
                 if (lowest != null)
                 {
                     long hpBefore = lowest.playerStatus.HP;
-                    lowest.Heal(BalanceMath.Damage(_power, NormalMultiplier));
+                    lowest.Heal(BalanceMath.Damage(_power, secondary ? (decimal)_skill.bloomAreaPowerMultiplier : NormalMultiplier));
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
                     MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.playerStatus.HP - hpBefore, _bloom);
 #endif
                     Vector3 foot = lowest.VfxFootPosition;
-                    Visual(_skill.secondaryPrefab, foot, .5f, follow: lowest.transform, followOffset: foot - lowest.transform.position);
+                    Visual(_skill.secondaryPrefab, foot, .5f, secondary ? .72f : 1f, lowest.transform, foot - lowest.transform.position);
                 }
-                yield return Delay(_skill.tickInterval);
+                return lowest;
             }
-            yield return Delay(.32f);
         }
 
         private IEnumerator Void()
         {
             Vector3 center = _initial;
-            Visual(_skill.prefab, center + Vector3.up*.5f, Hits * _skill.tickInterval + .6f);
+            Visual(FieldPrefab, center + Vector3.up*.5f, Hits * _skill.tickInterval + .6f);
             yield return Delay(.15f);
             float tickTimer = 0; int ticks = 0;
             while (Valid && ticks < Hits)
@@ -527,8 +541,9 @@ namespace KingdomIdle.MageTower
             }
             if (!Valid) yield break;
             yield return Delay(Mathf.Max(0,tickTimer));
-            Visual(_skill.secondaryPrefab, center + Vector3.up*.5f, .6f);
-            Area(center, _skill.radius, NormalMultiplier * (decimal)_skill.secondaryPowerRatio);
+            Visual(_bloom && _skill.bloomSecondaryPrefab ? _skill.bloomSecondaryPrefab : _skill.secondaryPrefab,
+                center + Vector3.up*.5f, .6f, _bloom ? _skill.bloomRadius / _skill.radius : 1);
+            Area(center, _bloom ? _skill.bloomRadius : _skill.radius, MageSkillRules.CollapseMultiplier(_skill,_bloom));
             yield return Delay(.6f);
         }
 

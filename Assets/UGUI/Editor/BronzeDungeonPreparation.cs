@@ -100,7 +100,7 @@ namespace KingdomIdle.UGUI.Editor
                 Display(Scripts.Core.eStage.GoldDungeon1_1, 1, false, "입장하기", true);
                 Display(Scripts.Core.eStage.GoldDungeon1_1, 1, true, "입장 대기 중", false);
                 Display(default, 1, false, "입장 잠김", false);
-                Display(Scripts.Core.eStage.RubyDungeon1_1, 2, false, "준비 중", false);
+                Display(Scripts.Core.eStage.RubyDungeon1_1, 2, false, "입장하기", true);
                 var row = fixture.GetComponentInChildren<DungeonDifficultyRowView>(true);
                 row.Configure(1, true, 0, 0, null);
                 Check(Ref<TMP_Text>(row, "powerLabel").text == "선택 가능", "Unlocked difficulty describes selection, not ticket availability");
@@ -146,7 +146,7 @@ namespace KingdomIdle.UGUI.Editor
             description.textWrappingMode = TextWrappingModes.Normal;
             // 기존 카드의 보상 목적을 짧게 표시한다. 해금·보상 정책은 만들지 않는다.
             if (card.DungeonType == Scripts.Core.eStageType.GoldDungeon || card.DungeonName.Contains("골드")) description.text = "미믹을 처치해 골드를 획득하세요.";
-            else if (card.DungeonType == Scripts.Core.eStageType.RubyDungeon || card.DungeonName.Contains("루비")) description.text = "루비 광산 · 준비 중";
+            else if (card.DungeonType == Scripts.Core.eStageType.RubyDungeon || card.DungeonName.Contains("루비")) description.text = "보스를 쓰러뜨려 루비를 모으세요.";
             else if (card.DungeonName.Contains("장비")) description.text = "황폐한 전장 · 준비 중";
             var nameRow = title.transform.parent;
             Height(nameRow, 64);

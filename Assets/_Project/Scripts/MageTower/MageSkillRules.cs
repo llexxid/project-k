@@ -12,6 +12,7 @@ namespace KingdomIdle.MageTower
         public const int IdCapacity = 10;
         public static bool IsAvailable(int id) => id >= 0 && id < IdCapacity && id != 6 && id != 8;
         public const int BloomAwakening = 10;
+        public const double AutoHealThreshold = .9;
         public const string CatalogVersion = "mage-5";
         public const int DuplicateFragments = 30;
         public const float LightningScatterRadius = 1.15f;
@@ -38,6 +39,9 @@ namespace KingdomIdle.MageTower
             BalanceMath.MageHits(skill.baseHits, awakening, skill.spellKind == MageSpellKind.FireTornado);
 
         // Combat power remains a single-target damage estimate; healing/control utility is separate.
+        public static decimal CollapseMultiplier(MageTowerSkillSO skill, bool bloom) =>
+            (decimal)skill.secondaryPowerRatio * (bloom ? (decimal)skill.bloomAreaPowerMultiplier : 1m);
+
         public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom)
         {
             if (skill.IsHealing) return 0;
@@ -45,11 +49,14 @@ namespace KingdomIdle.MageTower
                 return (decimal)skill.bloomPowerMultiplier +
                     (decimal)Math.Ceiling(skill.bloomDuration / skill.bloomTickInterval) * (decimal)skill.bloomAreaPowerMultiplier;
             if (bloom && (skill.spellKind == MageSpellKind.Lightning || skill.spellKind == MageSpellKind.IceSpike)) return (decimal)skill.bloomPowerMultiplier;
+            if (bloom && skill.spellKind == MageSpellKind.FireTornado)
+                return HitCount(skill,awakening) * (decimal)skill.bloomPowerMultiplier + (decimal)skill.bloomAreaPowerMultiplier;
             decimal units;
             switch (skill.spellKind)
             {
                 case MageSpellKind.Meteor: units = 1m + 2m * (decimal)skill.secondaryPowerRatio; break;
-                case MageSpellKind.VoidRift: units = HitCount(skill, awakening) + (decimal)skill.secondaryPowerRatio; break;
+                case MageSpellKind.VoidRift: return HitCount(skill, awakening) * (bloom ? (decimal)skill.bloomPowerMultiplier : 1m) +
+                    CollapseMultiplier(skill,bloom);
                 default: units = HitCount(skill, awakening); break;
             }
             return units * (bloom ? (decimal)skill.bloomPowerMultiplier : 1m);

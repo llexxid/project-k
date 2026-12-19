@@ -44,8 +44,8 @@ namespace KingdomIdle.UGUI.Editor
                 InteractiveStep("open", GameDirectTarget.Dungeon, "던전", "던전 버튼을 눌러 도전할 수 있는 던전을 확인하세요.", GuideContext.Main, GuideCompletion.Click, GuideContext.Dungeon),
                 InteractiveStep("gold_open", GameDirectTarget.GoldDungeonCard, "골드 던전", "골드 던전을 눌러 상세 정보를 열어 보세요. 안내 중에는 입장하지 않습니다.", GuideContext.Dungeon, GuideCompletion.Click, GuideContext.GoldDungeonDetail),
                 InteractiveStep("gold_info", GameDirectTarget.DungeonDetail, "처치 수에 따른 골드", "골드 던전은 제한 시간 동안 몬스터를 처치한 수에 따라 골드를 얻습니다. 난이도와 보상 정보를 확인할 수 있습니다.", GuideContext.GoldDungeonDetail),
-                InteractiveStep("ruby_open", GameDirectTarget.RubyDungeonCard, "루비 던전", "루비 광산은 준비 중입니다.", GuideContext.Dungeon),
-                InteractiveStep("ruby_info", GameDirectTarget.GoldDungeonCard, "던전 재도전", "골드 던전 클리어 후 입장권이 남아 있으면 같은 단계에 다시 도전합니다. 다음 단계로 이동하려면 ‘다음 던전 도전’을 선택하세요.", GuideContext.Dungeon),
+                InteractiveStep("ruby_open", GameDirectTarget.RubyDungeonCard, "루비 던전", "루비 던전을 눌러 보세요. 메인 2-5를 처음 깨면 입장할 수 있고 루비 20개도 받습니다.", GuideContext.Dungeon, GuideCompletion.Click, GuideContext.RubyDungeonDetail),
+                InteractiveStep("ruby_info", GameDirectTarget.DungeonDetail, "루비로 직업 강화", "보스 세 명을 연속으로 쓰러뜨리면 루비를 받습니다. 육성에서 직업별로 강화하면 같은 계열의 정예 전직에도 적용되고 환생 뒤에도 남습니다.", GuideContext.RubyDungeonDetail),
                 InteractiveStep("tickets", GameDirectTarget.GoldDungeonCard, "일일 입장 횟수", "각 던전의 입장권은 하루 {dailyTickets}회분입니다. 클리어가 아닌 입장 시 차감되며, 매일 00시에 충전됩니다.", GuideContext.Dungeon)
             });
             var gacha = GetOrCreate("guide_gacha", new[] {

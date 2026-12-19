@@ -98,7 +98,7 @@ namespace KingdomIdle.Raid
         }
     }
 
-    internal enum RaidCue { Melee, Launch, Magic, Shield, Pulse, Claw, Breath, Eruption, Heal, Spell, Star, Warning }
+    internal enum RaidCue { Melee, Launch, Magic, Shield, Pulse, Claw, Breath, Eruption, Heal, Spell, Star, Warning, HealSecondary }
     internal enum RaidMove { Idle, Run, Attack, Protect, Pulse, Dead }
 
     internal sealed class RaidRun
@@ -471,13 +471,12 @@ namespace KingdomIdle.Raid
             unit.StrikeAt = Clock + unit.Contact;
         }
 
-        private Soldier Lowest(Vector2 centre, float radius)
+        private Soldier Lowest(Vector2 centre, float radius, Soldier exclude = null, double best = 1)
         {
             Soldier result = null;
-            double best = 1;
             foreach (var soldier in Party)
             {
-                if (!soldier.Alive || Vector2.Distance(centre, soldier.Position) > radius) continue;
+                if (soldier == exclude || !soldier.Alive || Vector2.Distance(centre, soldier.Position) > radius) continue;
                 double hp = (double)soldier.Hp / soldier.Member.Health;
                 if (hp < best) { best = hp; result = soldier; }
             }
@@ -493,7 +492,7 @@ namespace KingdomIdle.Raid
                 var data = spell.Data;
                 if (!cast.Active && Clock >= cast.Ready && Clock >= _nextCast)
                 {
-                    var lowest = data.IsHealing ? Lowest(Vector2.zero, float.PositiveInfinity) : null;
+                    var lowest = data.IsHealing ? Lowest(Vector2.zero, float.PositiveInfinity, best: MageSkillRules.AutoHealThreshold) : null;
                     if (data.IsHealing && lowest == null) continue;
                     cast.Centre = data.IsHealing ? lowest.Position : Chest;
                     cast.Ready = Clock + spell.Interval;
@@ -544,7 +543,6 @@ namespace KingdomIdle.Raid
                 int strike = cast.Strike++;
                 int period = data.spellKind switch
                 {
-                    MageSpellKind.IceSpike => Ticks(.58f),
                     MageSpellKind.StoneSeal => Ticks(.45f),
                     _ => Ticks(data.tickInterval)
                 };
@@ -558,6 +556,14 @@ namespace KingdomIdle.Raid
                         patient.Hp += actual;
                         Result.Healing += actual;
                         Cue(RaidCue.Heal, patient.Index, patient.Position, 34, actual);
+                        if (spell.Bloom && Lowest(cast.Centre, data.radius * Unit, patient) is { } other)
+                        {
+                            long extra = Math.Min(other.Member.Health - other.Hp,
+                                BalanceMath.Damage(spell.Power, (decimal)data.bloomAreaPowerMultiplier));
+                            other.Hp += extra;
+                            Result.Healing += extra;
+                            Cue(RaidCue.HealSecondary, other.Index, other.Position, 26, extra);
+                        }
                     }
                 }
                 else
@@ -583,14 +589,27 @@ namespace KingdomIdle.Raid
                             }
                             break;
                         case MageSpellKind.VoidRift:
-                            if (cast.Remaining == 0) ratio *= (decimal)data.secondaryPowerRatio;
+                            if (cast.Remaining == 0) ratio = MageSkillRules.CollapseMultiplier(data,spell.Bloom);
                             break;
                         case MageSpellKind.Lightning:
                             ShakeAt = Clock;
                             LightShake = !spell.Bloom;
                             break;
                     }
-                    if (hit) Deal(-1, BalanceMath.Damage(spell.Power, ratio), RaidCue.Spell, at, i);
+                    if (hit)
+                    {
+                        long damage = BalanceMath.Damage(spell.Power, ratio);
+                        // The live meteor rolls the impact and first ground tick separately on the same frame.
+                        if (data.spellKind == MageSpellKind.ArcaneVolley && spell.Bloom && strike == 0 && cast.Remaining > 0)
+                        {
+                            damage += BalanceMath.Damage(spell.Power, (decimal)data.bloomAreaPowerMultiplier);
+                            cast.Remaining--;
+                            cast.Strike++;
+                        }
+                        if (spell.Bloom && data.spellKind == MageSpellKind.FireTornado && cast.Remaining == 0)
+                            damage += BalanceMath.Damage(spell.Power, (decimal)data.bloomAreaPowerMultiplier);
+                        Deal(-1, damage, RaidCue.Spell, at, i);
+                    }
                     else Cue(RaidCue.Spell, i, at, 20);
                 }
                 cast.Next += period;

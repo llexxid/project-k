@@ -16,6 +16,7 @@ namespace KingdomIdle.Balance
         private sealed class Sample { public double Seconds; public int Kills; }
         private static readonly Dictionary<long, Queue<Sample>> Samples = new();
         private static double _seconds;
+        private static int _sampleCycle;
 
         /// <summary>전투 경과 시간을 누적한다. 오프라인 보상의 KPM 표본에만 쓴다.</summary>
         public static void Tick(double delta)
@@ -27,6 +28,7 @@ namespace KingdomIdle.Balance
         public static void OnAccountOpened(long generation)
         {
             Samples.Clear();
+            _sampleCycle = 0;
             _seconds = 0;
         }
 
@@ -109,6 +111,12 @@ namespace KingdomIdle.Balance
             decimal kpm = 0;
             if (d.WaveNumber <= 10)
             {
+                // Non-batched sessions keep samples in memory. The same wave after rebirth starts a new window.
+                if (s.Realm != null && _sampleCycle != s.ReincarnationCount)
+                {
+                    Samples.Clear();
+                    _sampleCycle = s.ReincarnationCount;
+                }
                 if (!Samples.TryGetValue(id, out var samples)) Samples[id] = samples = new Queue<Sample>();
                 samples.Enqueue(new Sample { Seconds = Math.Max(.01, _seconds), Kills = session.TotalKillCount });
                 while (samples.Count > 1 && samples.Sum(x => x.Seconds) - samples.Peek().Seconds >= 300) samples.Dequeue();

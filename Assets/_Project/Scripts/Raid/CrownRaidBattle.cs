@@ -16,6 +16,7 @@ namespace KingdomIdle.Raid
         private Action<CrownRaidResult> _completed;
         private Action _interrupted;
         private bool _paused, _closed, _preview, _background;
+        internal const float WipeOutro = 1.1f;
         private float _intro, _outro;
 
         public static CrownRaidBattle StartBattle(RectTransform parent, Action<CrownRaidResult> completed, Action interrupted)
@@ -23,7 +24,7 @@ namespace KingdomIdle.Raid
             return Create(parent, RaidLineup.Capture(), UIManager.Instance?.Catalog, completed, interrupted, false);
         }
 
-        private static CrownRaidBattle Create(RectTransform parent, RaidLineup setup, UIViewCatalog catalog,
+        internal static CrownRaidBattle Create(RectTransform parent, RaidLineup setup, UIViewCatalog catalog,
             Action<CrownRaidResult> completed, Action interrupted, bool preview)
         {
             if (parent == null || catalog == null || catalog.defaultFont == null)
@@ -112,7 +113,7 @@ namespace KingdomIdle.Raid
             if (_run.Over)
             {
                 _outro += (float)delta;
-                if (_outro >= (_run.Result.Wiped ? 1.1f : 1.75f)) { Close(true); return; }
+                if (_outro >= (_run.Result.Wiped ? WipeOutro : 1.75f)) { Close(true); return; }
             }
             else if (_intro >= Arrival) _run.Advance(delta);
             _stage.Draw(_run, _intro - Arrival, _outro);
@@ -169,10 +170,11 @@ namespace KingdomIdle.Raid
         }
 
 #if UNITY_EDITOR
-        public static CrownRaidBattle StartPreview(RectTransform parent, Action<CrownRaidResult> completed = null, Action interrupted = null)
+        public static CrownRaidBattle StartPreview(RectTransform parent, Action<CrownRaidResult> completed = null,
+            Action interrupted = null, bool bloom = false, string spellId = null)
         {
             var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
-            var preview = Create(parent, CrownRaidAcceptance.Preview(), catalog, completed, interrupted, true);
+            var preview = Create(parent, CrownRaidAcceptance.Preview(bloom,spellId), catalog, completed, interrupted, true);
             preview.PreviewAt(0);
             return preview;
         }

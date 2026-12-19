@@ -206,7 +206,7 @@ namespace KingdomIdle.UGUI.Editor
             var defs = new (string key, string name, string desc, string art, int stageType, bool locked)[]
             {
                 ("Gold", "골드 던전", "미믹을 처치해 골드를 획득하세요.", "Treasury", 1, false),
-                ("Ruby", "루비 던전", "루비 광산 · 준비 중", "RubyMine", 2, true),
+                ("Ruby", "루비 던전", "보스를 쓰러뜨려 루비를 모으세요.", "RubyMine", 2, false),
                 ("Equipment", "장비 던전", "황폐한 전장 · 준비 중", "Battlefield", 0, true),
             };
 

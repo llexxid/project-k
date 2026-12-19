@@ -84,9 +84,10 @@ namespace KingdomIdle.UGUI
                     int id = _family*2+i, rank = state.Realm.Jobs[id];
                     int price = RealmProgression.TrainingCost(rank);
                     int members = state.Jobs.Values.Count(job => RealmProgression.Family(job) == _family);
-                    string effect = $"{RealmProgression.TrainingEffects[id]}  {RealmProgression.TrainingBonus(id,rank)}%";
+                    string effect = $"{RealmProgression.TrainingBonus(id,rank)}%";
                     if (rank < 5) effect += $" → {RealmProgression.TrainingBonus(id,rank+1)}%";
-                    _cards[i].Set(RealmProgression.Training[id], $"Lv. {rank}/5", $"{effect}\n현재 편성에 {members}명 적용",UguiTheme.RoyalBlue);
+                    _cards[i].Set(RealmProgression.Training[id], $"Lv. {rank}/5",
+                        $"{RealmProgression.TrainingEffects[id]}\n{effect}  ·  {members}명 적용",UguiTheme.RoyalBlue);
                     bool retry = state.PendingRealm?.Kind == RealmProgression.Train && state.PendingRealm.Target == id;
                     bool afford = (projection.Valid ? projection.Ruby : LocalProgression.Balance(eCurrency.Ruby)) >= price;
                     bool open = RubyProgression.Unlocked;

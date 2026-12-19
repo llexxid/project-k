@@ -73,7 +73,10 @@ namespace KingdomIdle.Balance
             for(int i=1;i<=3;i++){var e=BalanceMath.MainEnemy(i,11);Check((e.HP,e.Attack,e.Gold,e.Experience)==expected[i-1],$"Main boss {i} exact rewards/stats");}
             var normal=BalanceMath.MainEnemy(3,10);Check(normal.HP==1536 && normal.Attack==36 && normal.Gold==108 && normal.Experience==24,"Main 3-10 exact stats");
             Check(BalanceMath.RubyBoss(2,1).HP==3960,"Decimal ceil does not introduce a phantom hit point");
-            Check(Enumerable.Range(1,5).Select(BalanceMath.RubyClear).SequenceEqual(new long[]{50,67,91,123,166}),"Ruby dungeon reward curve");
+            Check(Enumerable.Range(1,5).Select(d => Scripts.Core.StageCatalogRules.DungeonReward(false, d)).SequenceEqual(new long[]{20,25,30,40,50}),
+                "Ruby dungeon repeat rewards");
+            Check(Enumerable.Range(1,5).Select(d => Scripts.Core.StageCatalogRules.Get(Scripts.Core.eStageType.RubyDungeon, d).Encounter.FirstClearRuby)
+                .SequenceEqual(new long[]{5,10,15,20,25}), "Ruby dungeon first-clear bonuses");
             Check(BalanceMath.Mimic(3).Gold*13==14976 && BalanceMath.Mimic(3).Gold*20==23040,"Gold dungeon partial and full rewards");
             var offline=OfflineRewardCalculator.CreatePlan(TimeSpan.FromHours(10),0x20003000A,30);
             Check(offline.estimatedKillCount==8640 && offline.appliedOfflineSeconds==28800,"Offline 8 hours, 60%, 8640 maximum");

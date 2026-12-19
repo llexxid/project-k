@@ -186,17 +186,23 @@ namespace KingdomIdle.UGUI
                 Hide();
                 if (RealmProgression.Current is { } r && UIManager.Instance != null)
                 {
-                    var done = RealmPanel.Open("환생 완료",.49f);
-                    RealmPanel.Label(done.Body,$"환생 Lv. {LocalProgression.State.ReincarnationLevel}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1로 메인 1-1에서 시작합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
-                    RelicCollection.Icon(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear),Resources.Load<Texture2D>("Realm/RebirthEssence"),0,0,1,1);
-                    RealmPanel.Label(done.Body,$"환생 정수 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
-                    RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
+                    ShowCompletion(r, LocalProgression.State.ReincarnationLevel);
                     return;
                 }
             }
             else if (IsOpen)
                 RefreshPreview();
             UIManager.Instance?.ShowToast(message);
+        }
+
+        internal static RealmPanel ShowCompletion(Protocol.Message.Dto.RealmStateDTO r, int level)
+        {
+            var done = RealmPanel.Open("환생 완료",.49f);
+            RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1로 메인 1-1에서 시작합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
+            RelicCollection.Icon(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear),Resources.Load<Texture2D>("Realm/RebirthEssence"),0,0,1,1);
+            RealmPanel.Label(done.Body,$"환생 정수 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
+            RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
+            return done;
         }
 
         private static string ResetSummary()

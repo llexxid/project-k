@@ -233,8 +233,11 @@ namespace KingdomIdle.UGUI
             CloseReturn(); StageSelectPopupController.Hide();
             bool bossReturn = _sm != null && _sm.IsBossWave && _sm.CurrentDefinition != null &&
                 _sm.CurrentDefinition.Type == eStageType.Main;
-            if (_view.btnDeathYes != null) _view.btnDeathYes.gameObject.SetActive(!bossReturn);
-            if (_view.lblDeathMsg != null) _view.lblDeathMsg.text = bossReturn
+            bool outOfTickets = _sm != null && (_sm.CurrentDefinition?.Type is eStageType.GoldDungeon or eStageType.RubyDungeon) &&
+                !_sm.CanRetryDungeonResult;
+            if (_view.btnDeathYes != null) _view.btnDeathYes.gameObject.SetActive(!bossReturn && !outOfTickets);
+            if (_view.lblDeathMsg != null) _view.lblDeathMsg.text = outOfTickets
+                ? "남은 입장권이 없습니다.\n시간이 지나면 메인 전투로 복귀합니다." : bossReturn
                 ? "이전 스테이지에서 성장한 뒤 다시 도전하세요.\n시간이 지나면 자동으로 복귀합니다."
                 : "다시 도전하거나 전투에 복귀할 수 있습니다.\n시간이 지나면 자동으로 복귀합니다.";
             var ui = UIManager.Instance;

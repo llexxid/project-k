@@ -132,6 +132,7 @@ public static class MageSkillAssetPreparation
             skill.scatterRadius=3;skill.bloomDuration=3.5f;skill.bloomGroundRadius=1.25f;skill.bloomTickInterval=.5f;skill.bloomSlowFraction=.6f;
             skill.bloomPrefab=id==0?thunder:id==1?glacier:id==3?meteor:null;skill.bloomCastingPrefab=id==0?cloud:id==1?iceCast:null;
             skill.bloomSecondaryPrefab=id==3?crater:null;
+            ConfigureBloom(skill);
             skill.icon=InstallIcon(skill,keys[id],id);
             skill.bloomIcon=InstallBloomIcon(keys[id]);
             string[] sounds={"Lightning_SFX","Ice_Spike_SFX","Fire_Tornado_SFX","Charge_Shot_SFX","Water_Splash_SFX","Ice_Block_SFX","Slash_Attack_SFX","Parrying_SFX","Fire_Tornado_SFX","Charge_Shot_SFX"};
@@ -149,7 +150,62 @@ public static class MageSkillAssetPreparation
             foreach(var pair in new[]{(10,30f),(20,15f),(50,5f)})table.rewards.Add(new GachaRewardEntry{nameKor="비전 지식 "+pair.Item1+"개",rewardType=eGachaRewardType.Currency,currency=eCurrency.ArcaneKnowledge,amount=pair.Item1,weight=pair.Item2});
             EditorUtility.SetDirty(table);
         }
-        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 3 distinct blooms, 5 provisional blooms; existing IDs and icon GUIDs preserved.");
+        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 6 distinct blooms, 2 provisional blooms; existing IDs and icon GUIDs preserved.");
+    }
+
+    // Refresh only the three new blooms without rebuilding the roster, icons or gacha tables.
+    public static void RefreshBlooms()
+    {
+        var registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
+        if (registry == null) throw new InvalidOperationException("Existing mage registry is missing.");
+        foreach (var kind in new[] { MageSpellKind.FireTornado, MageSpellKind.Sanctuary, MageSpellKind.VoidRift })
+        {
+            var skill = registry.skills.Single(s => s != null && s.spellKind == kind && s.id == (int)kind);
+            ConfigureBloom(skill);
+            EditorUtility.SetDirty(skill);
+        }
+        AssetDatabase.SaveAssets();
+    }
+
+    static void ConfigureBloom(MageTowerSkillSO skill)
+    {
+        switch (skill.spellKind)
+        {
+            case MageSpellKind.FireTornado:
+                skill.bloomName = "불새의 소용돌이";
+                skill.bloomDescription = "지속 피해가 12% 증가합니다. 마지막 타격과 동시에 중심에서 불꽃이 폭발해 20% 넓어진 반경에 기본 타격의 160%만큼 추가 피해를 줍니다.";
+                skill.bloomPowerMultiplier = 1.12f;
+                skill.bloomAreaPowerMultiplier = 1.6f;
+                skill.bloomRadius = skill.radius * 1.2f;
+                // The burst is authored at unit radius and scaled to the final hit in both battles.
+                skill.bloomPrefab = Vfx("FireBloomField",
+                    new Layer(Refined+"FireVortexCrown.png",2.1f,3.25f,Color.white,loop:true,fps:24),
+                    new Layer(Source+"Fire/FireFlamme.png",2.55f,2.75f,new Color(1,.95f,.72f,.82f),y:.75f,loop:true,fps:15));
+                skill.bloomSecondaryPrefab = Vfx("FireBloomBurst",
+                    new Layer(Source+"Fire/FireExplosion1.png",2.25f,1.8f,Color.white,y:.36f,fps:15),
+                    new Layer(Source+"Fire/FirePit.png",3.5f,1.95f,new Color(1,.93f,.75f,.9f),y:.83f,fps:15));
+                break;
+            case MageSpellKind.Sanctuary:
+                skill.bloomName = "새벽의 성역";
+                skill.bloomDescription = "파동마다 성역 안에서 체력 비율이 가장 낮은 아군에게 기본 회복량의 110%를, 다른 부상자 한 명에게 55%를 회복합니다.";
+                skill.bloomPowerMultiplier = 1.1f;
+                skill.bloomAreaPowerMultiplier = .55f;
+                skill.bloomPrefab = BuildSanctuary(true);
+                break;
+            case MageSpellKind.VoidRift:
+                skill.bloomName = "붕괴의 심연";
+                skill.bloomDescription = "지속 피해가 10% 증가합니다. 마지막 붕괴의 피해가 60% 증가하고 반경이 25% 넓어집니다.";
+                skill.bloomPowerMultiplier = 1.1f;
+                skill.bloomAreaPowerMultiplier = 1.6f;
+                skill.bloomRadius = skill.radius * 1.25f;
+                skill.bloomPrefab = Vfx("VoidBloomField",
+                    new Layer(Refined+"VoidRing.png",4.6f,4.6f,Color.white,loop:true),
+                    new Layer(Source+"Void/VoidBlackHole.png",2.65f,2.65f,new Color(.94f,.78f,1,.87f),loop:true,fps:9));
+                skill.bloomSecondaryPrefab = Vfx("VoidBloomCollapse",
+                    new Layer(Polished+"VoidCollapseMuted.png",2.4f,2.4f,Color.white),
+                    new Layer(Source+"Void/VoidExplosion2.png",4.1f,4.1f,new Color(.82f,.72f,.98f,.74f)));
+                break;
+        }
     }
 
     static void CopyChanged(string source,string target)
@@ -215,11 +271,14 @@ public static class MageSkillAssetPreparation
 
     public static void RefreshSanctuary() => BuildSanctuary();
 
-    static GameObject BuildSanctuary()
+    static GameObject BuildSanctuary(bool dawn = false)
     {
-        var prefab = Vfx("Sanctuary",
-            new Layer(Refined+"SanctuaryGround.png",5.5f,3.5f,Color.white,loop:true,fps:12/.7f),
-            new Layer(Refined+"SanctuaryCrest.png",2f,2f,Color.white,y:.32f,frame:0));
+        var ground = new Layer(Refined+"SanctuaryGround.png",5.5f,3.5f,Color.white,loop:true,fps:12/.7f);
+        var crest = new Layer(Refined+"SanctuaryCrest.png",2f,2f,Color.white,y:.32f,frame:0);
+        var prefab = dawn
+            ? Vfx("DawnBloomField", ground, crest,
+                new Layer(Source+"Holy/HolyBlessing.png",4.8f,2.75f,new Color(1,.95f,.79f,.91f),y:.9f,loop:true,fps:6/.7f))
+            : Vfx("Sanctuary", ground, crest);
         string path=AssetDatabase.GetAssetPath(prefab);
         var root=PrefabUtility.LoadPrefabContents(path);
         try
@@ -248,7 +307,7 @@ public static class MageSkillAssetPreparation
     static GameObject Vfx(string key,params Layer[] layers)
     {
         var root=new GameObject(key);var lifetime=root.AddComponent<PooledSpellVfx>();lifetime.lifetime=1;lifetime.fadeOut=.15f;
-        bool field = key=="VenomMist" || key=="Sanctuary" || key=="VoidRift" || key=="FireTornado";
+        bool field = key.EndsWith("BloomField", StringComparison.Ordinal) || key=="VenomMist" || key=="Sanctuary" || key=="VoidRift" || key=="FireTornado";
         if (field || key=="LightningBloomCloud" || key=="GroundTelegraph")
         { lifetime.fadeIn=key=="LightningBloomCloud"?.3f:.12f; lifetime.startScale=.84f; lifetime.fadeOut=.22f; }
         try
@@ -268,11 +327,38 @@ public static class MageSkillAssetPreparation
                 renderer.sharedMaterial=AssetDatabase.GetBuiltinExtraResource<Material>("Sprites-Default.mat");
                 var size=renderer.sprite.bounds.size;child.transform.localScale=new Vector3(layer.Size.x/size.x,layer.Size.y/size.y,1);
                 if(layer.StaticFrame>=0)continue;
+                // The first layer is the same loop in both forms. Reuse its controller and sprite keys.
+                if (i == 0 && key.EndsWith("BloomField", StringComparison.Ordinal))
+                {
+                    string source = key switch
+                    {
+                        "FireBloomField" => "FireTornado", "VoidBloomField" => "VoidRift",
+                        "DawnBloomField" => "Sanctuary", _ => throw new InvalidOperationException(key)
+                    };
+                    var original = AssetDatabase.LoadAssetAtPath<AnimatorController>(AnimationRoot+"/"+source+"_0.controller");
+                    if (original == null) throw new InvalidOperationException(source + " animation missing");
+                    // A sprite key already occupies a full frame. Older shared loops repeated frame zero
+                    // at the end, putting the sanctuary ring one frame behind every healing pulse.
+                    var clipAsset = original.animationClips.Single();
+                    var binding = EditorCurveBinding.PPtrCurve("",typeof(SpriteRenderer),"m_Sprite");
+                    var curve = AnimationUtility.GetObjectReferenceCurve(clipAsset,binding);
+                    if (curve.Length == sprites.Length + 1 && curve[0].value == curve[curve.Length-1].value)
+                    {
+                        Array.Resize(ref curve, sprites.Length);
+                        AnimationUtility.SetObjectReferenceCurve(clipAsset,binding,curve);
+                        EditorUtility.SetDirty(clipAsset);
+                    }
+                    child.AddComponent<Animator>().runtimeAnimatorController = original;
+                    continue;
+                }
                 string clipPath=AnimationRoot+"/"+key+"_"+i+".anim";
                 var clip=AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
                 if(clip==null){clip=new AnimationClip();AssetDatabase.CreateAsset(clip,clipPath);}clip.frameRate=layer.Fps;
                 var settings=AnimationUtility.GetAnimationClipSettings(clip);settings.loopTime=layer.Loop;AnimationUtility.SetAnimationClipSettings(clip,settings);
-                var keys=new ObjectReferenceKeyframe[sprites.Length+1];for(int frame=0;frame<keys.Length;frame++)keys[frame]=new ObjectReferenceKeyframe{time=frame/layer.Fps,value=frame<sprites.Length?sprites[frame]:layer.Loop?sprites[0]:null};
+                bool fieldLoop = layer.Loop && (key is "FireTornado" or "VoidRift" or "Sanctuary" || key.EndsWith("BloomField",StringComparison.Ordinal));
+                var keys = new ObjectReferenceKeyframe[fieldLoop ? sprites.Length : sprites.Length+1];
+                for(int frame=0;frame<keys.Length;frame++)
+                    keys[frame]=new ObjectReferenceKeyframe{time=frame/layer.Fps,value=frame<sprites.Length?sprites[frame]:layer.Loop?sprites[0]:null};
                 AnimationUtility.SetObjectReferenceCurve(clip,EditorCurveBinding.PPtrCurve("",typeof(SpriteRenderer),"m_Sprite"),keys);AnimationUtility.SetAnimationEvents(clip,Array.Empty<AnimationEvent>());EditorUtility.SetDirty(clip);
                 string controllerPath=AnimationRoot+"/"+key+"_"+i+".controller";
                 var controller=AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);

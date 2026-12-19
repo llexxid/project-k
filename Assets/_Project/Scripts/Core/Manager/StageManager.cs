@@ -154,8 +154,12 @@ namespace Scripts.Core.Manager
         // Per excursion. A new entry from the main field starts with same-stage retry.
         public bool AutoAdvanceDungeon { get; set; }
         public bool DungeonResultCountdownActive => _resultPopupTimer >= 0;
-        public bool CanRetryDungeonResult => _currentSession?.Definition.Type == eStageType.GoldDungeon &&
-            LocalProgression.State.GoldTickets > 0;
+        public bool CanRetryDungeonResult => _currentSession?.Definition.Type switch
+        {
+            eStageType.GoldDungeon => LocalProgression.State.GoldTickets > 0,
+            eStageType.RubyDungeon => LocalProgression.State.Realm != null && LocalProgression.State.RubyTickets > 0,
+            _ => false
+        };
         public bool CanAdvanceDungeonResult => CanRetryDungeonResult &&
             _currentSession.Definition.NextDifficultyId is eStage next && IsDungeonStageUnlocked(next);
         internal eStage? AutoDungeonDestination => !CanRetryDungeonResult ? null :
@@ -359,11 +363,16 @@ namespace Scripts.Core.Manager
 			return definition != null;
 		}
 
-		public bool IsDungeonStageUnlocked(eStage stage)
+		public bool IsDungeonStageUnlocked(eStage stage) => DungeonUnlocked(stage);
+
+        internal static bool DungeonUnlocked(eStage stage)
 		{
             var s = LocalProgression.State;
             int number = StageParser.GetStageNumber(stage); var type = StageParser.GetStageType(stage);
-            if (type != eStageType.GoldDungeon || number < 1 || number > 5) return false;
+            if (number < 1 || number > 5 || StageParser.GetWaveNumber(stage) != 1) return false;
+            if (type == eStageType.RubyDungeon)
+                return s.Realm != null && s.HighestMainClear >= 0x200020005 && number <= s.RubyDungeonClear + 1;
+            if (type != eStageType.GoldDungeon) return false;
             // 메인 클리어는 서버 MainClear(HighestMainClear) 이하를 모두 클리어로 본다.
             return s.HighestMainClear >= 0x20001000B && number <= s.GoldDungeonClear + 1;
     }
@@ -760,7 +769,7 @@ namespace Scripts.Core.Manager
 			OnDefeatPopupHide?.Invoke();
 			if (_currentSession.Definition.Type != eStageType.Main)
 			{
-				if (retryCurrentWave && _currentSession.Definition.Type == eStageType.GoldDungeon)
+				if (retryCurrentWave && CanRetryDungeonResult)
 					RestartStage();
 				else
 					ReturnToMainStage();

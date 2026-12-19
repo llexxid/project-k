@@ -150,6 +150,7 @@ namespace KingdomIdle.UGUI.Editor
                             SaveSimulationReport("raid", KingdomIdle.Raid.CrownRaidAcceptance.Run());
                             SaveSimulationReport("rebirth", ServerReincarnationAcceptance.Run());
                             SaveSimulationReport("ruby", new { checks = RubyServerAcceptance.Run(), passed = true });
+                            SaveSimulationReport("dungeon", ServerDungeonAcceptance.Run());
                             SaveSimulationReport("progression-ui", EconomyGrowthUiAcceptance.RunProgressionPreview(SessionState.GetString(OutputKey, "")));
                             _lootLifetime = CheckMainFields();
                             Routines.Push(_lootLifetime);

@@ -22,7 +22,8 @@ namespace KingdomIdle.Combat
         public static bool IsGround(string prefab, int layer) => prefab switch
         {
             "GroundTelegraph" or "IceBloomWarning" or "SanctuaryHeal" or "Sanctuary" or
-            "VenomMist" or "VoidRift" or "FireTornado" => true,
+            "VenomMist" or "VoidRift" or "FireTornado" or
+            "DawnBloomField" or "FireBloomField" or "VoidBloomField" => true,
             "MeteorCrater" => layer != 1,
             "StarfallPulse" => true,
             _ => false

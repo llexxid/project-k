@@ -38,6 +38,9 @@ function verify(name,fx){
  return entries;
 }
 const bodies=verify('AshenDragon',false),effects=verify('AshenFx',true);
+const idle=clips.find(c=>c.id==='idle');
+for(const frame of data.frames.slice(idle.start,idle.start+idle.count))
+ assert.equal(frame.fxSheet,-1,'idle loop contains a one-shot landing effect');
 assert.equal(require('../review/dragon-checks.json').checks,bodies+effects);
 const icons=require('../review/relics-checks.json');
 assert.equal(icons.length,12);icons.forEach((v,i)=>{assert.equal(v.id,i);assert.equal(v.unique,8)});

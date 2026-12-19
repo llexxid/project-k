@@ -57,26 +57,26 @@ MonoBehaviour:
     grantPracticeCoins: 0
   - id: ruby_open
     target: 17
-    title: "\ub8e8\ube44 \ub358\uc804"
-    description: "\ub8e8\ube44 \uad11\uc0b0\uc740 \uc900\ube44 \uc911\uc785\ub2c8\ub2e4."
+    title: "루비 던전"
+    description: "루비 던전을 눌러 보세요. 메인 2-5를 처음 깨면 입장할 수 있고 루비 20개도 받습니다."
     placement: 0
-    completion: 0
+    completion: 1
     context: 6
-    destination: 0
+    destination: 8
     action: 0
-    allowedTargets:
+    allowedTargets: 11000000
     allowScroll: 0
     grantPracticeCoins: 0
   - id: ruby_info
-    target: 16
-    title: "\ub358\uc804 \uc7ac\ub3c4\uc804"
-    description: "\uace8\ub4dc \ub358\uc804 \ud074\ub9ac\uc5b4 \ud6c4 \uc785\uc7a5\uad8c\uc774 \ub0a8\uc544 \uc788\uc73c\uba74 \uac19\uc740 \ub2e8\uacc4\uc5d0 \ub2e4\uc2dc \ub3c4\uc804\ud569\ub2c8\ub2e4. \ub2e4\uc74c \ub2e8\uacc4\ub85c \uc774\ub3d9\ud558\ub824\uba74 \u2018\ub2e4\uc74c \ub358\uc804 \ub3c4\uc804\u2019\uc744 \uc120\ud0dd\ud558\uc138\uc694."
+    target: 18
+    title: "루비로 직업 강화"
+    description: "보스 세 명을 연속으로 쓰러뜨리면 루비를 받습니다. 육성에서 직업별로 강화하면 같은 계열의 정예 전직에도 적용되고 환생 뒤에도 남습니다."
     placement: 0
     completion: 0
-    context: 6
+    context: 8
     destination: 0
     action: 0
-    allowedTargets: 
+    allowedTargets:
     allowScroll: 0
     grantPracticeCoins: 0
   - id: tickets

@@ -29,7 +29,15 @@ namespace KingdomIdle.MageTower
             Check(counts.SequenceEqual(new[] {1,1,1,1,1,1,0,1,0,1}), "Exhaustive conditional draw partition and stable IDs");
             Check(skills.All(s=>s.icon!=null && s.prefab!=null && s.basePower>0 && s.baseCooldown>0), "Every skill has art and usable base parameters");
             Check(skills[0].bloomCooldownMultiplier==2 && skills[1].bloomControlDuration==0, "Authored lightning cooldown; ice bloom does not stun");
-            Check(skills.Where(s=>s.id!=0 && s.id!=1 && s.id!=3).All(s=>s.bloomName=="미정" && Mathf.Approximately(s.bloomPowerMultiplier,1.15f)), "Unfinished bloom identities remain explicit with modest coefficient");
+            Check(skills.Where(s=>s.id==4 || s.id==5).All(s=>s.bloomName=="미정" && Mathf.Approximately(s.bloomPowerMultiplier,1.15f)), "Unfinished bloom identities remain explicit with modest coefficient");
+            foreach (int id in new[]{2,7,9})
+            {
+                var skill=mage.GetSkillById(id);
+                Check(skill.bloomName!="미정" && skill.DisplayName(false)==skill.nameKor &&
+                    skill.bloomIcon!=null && skill.bloomIcon!=skill.icon && (id==7 || skill.bloomSecondaryPrefab!=null) &&
+                    Mathf.Approximately(skill.bloomPowerMultiplier,id==2?1.12f:1.1f) &&
+                    Mathf.Approximately(skill.bloomAreaPowerMultiplier,id==7?.55f:1.6f),"Bloom identity and coefficients "+id);
+            }
             var starfall = mage.GetSkillById(3);
             Check(starfall.bloomName=="메테오" && starfall.bloomPrefab!=null && starfall.bloomSecondaryPrefab!=null && starfall.bloomSlowFraction==.6f && starfall.bloomDuration==3.5f, "Meteor bloom art and field contract");
             Check(!starfall.CanAimWithBloom(false) && starfall.CanAimWithBloom(true), "Only meteor bloom supports ground dragging");

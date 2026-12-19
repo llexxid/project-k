@@ -38,6 +38,11 @@ namespace KingdomIdle.UGUI
         private void Update()
         {
             int frame = GamePresentationSettings.LowSpec ? 0 : (int)(Time.unscaledTime * 8) % 8;
+            SetFrame(frame);
+        }
+
+        internal void SetFrame(int frame)
+        {
             if (_frame == frame) return;
             _frame = frame;
             for (int i = 0; i < _icons.Length; i++)

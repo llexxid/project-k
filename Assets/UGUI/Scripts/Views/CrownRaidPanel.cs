@@ -173,7 +173,7 @@ namespace KingdomIdle.UGUI
             if (!stage.FlushPendingHunts(Settled)) Settled(false);
         }
 
-        internal static void Summary(CrownRaidResult result,string[] names,long? last,bool saved)
+        internal static RealmPanel Summary(CrownRaidResult result,string[] names,long? last,bool saved)
         {
             var panel = Open("잿빛 왕관  ·  전투 기록",.815f);
             var root = panel.Body;
@@ -200,7 +200,9 @@ namespace KingdomIdle.UGUI
                 var bar = Box(paper,"Track",.04f,y+.15f,.92f,.033f,new Color32(203,185,154,255));
                 Box(bar,"Share",0,0,Mathf.Clamp01((float)damage/Math.Max(1,result.Damage)),1,i==3?Bronze:RoyalBlue);
             }
-            Label(root,$"회복 {result.Healing:N0}   ·   보호막 흡수 {result.Shielding:N0}",.03f,.769f,.94f,.067f,30,Parchment);
+            Label(root,$"회복 {result.Healing:N0}   ·   보호막 흡수 {result.Shielding:N0}",.03f,.762f,.94f,result.Wiped ? .043f : .067f,30,Parchment);
+            if (result.Wiped)
+                Label(root,"체력을 강화하거나 회복의 성역을 장착해 보세요.",.03f,.805f,.94f,.047f,26,ActionGold);
             ButtonAt(root,"메인 복귀",.035f,.862f,.273f,.104f,()=>{
                 panel.Close();
                 var ui=UIManager.Instance;
@@ -208,6 +210,7 @@ namespace KingdomIdle.UGUI
             });
             ButtonAt(root,"편성 변경",.325f,.862f,.273f,.104f,()=>Change(panel));
             ButtonAt(root,"다시 측정",.615f,.862f,.35f,.104f,()=>Enter(panel),true);
+            return panel;
         }
     }
 }

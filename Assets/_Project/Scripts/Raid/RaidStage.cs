@@ -263,10 +263,12 @@ namespace KingdomIdle.Raid
             return card;
         }
 
-        // Sample just the sprite binding. No player behaviour, runtime Animator or combat event is instantiated.
+        // Android requires an Animator for non-legacy clips. Leave its controller empty so
+        // sampling a sprite never starts player behaviour or runs combat events.
         private static Sprite[] Sample(AnimationClip clip)
         {
             var sampler = new GameObject("Raid sprite sampler", typeof(SpriteRenderer)) { hideFlags = HideFlags.HideAndDontSave };
+            if (!clip.legacy) sampler.AddComponent<Animator>();
             var renderer = sampler.GetComponent<SpriteRenderer>();
             renderer.enabled = false;
             try
@@ -322,11 +324,17 @@ namespace KingdomIdle.Raid
             _dragonFx.enabled = pose.fxSheet >= 0;
             if (_dragonFx.enabled)
                 Crop(_dragonFx, _fire[pose.fxSheet], pose.fxX, pose.fxY, pose.fxW, pose.fxH, pose.fxLeft, pose.fxTop);
-            float weight = Mathf.Clamp01(Mathf.Min((intro + 1.2f) / .65f, (1.45f - outro) / .65f));
-            Mark(_ground, Stamp.Disc, new Vector2(257, 425), 192 * weight, 44 * weight, new Color32(19, 8, 17, 140));
+            DrawDragonShadow(pose, intro, run.Result.Wiped ? 0 : outro);
             DrawHazards(run, intro, outro);
             foreach (var unit in run.Party) Soldier(run, unit, intro, outro);
             DrawSpells(run, outro);
+            // Keep the five-label budget and the original order of effects on low-end phones.
+            _reservedHits = 0;
+            if (_low && _damageText)
+                foreach (var effect in run.Effects)
+                    if (effect.Cue is RaidCue.Claw or RaidCue.Breath or RaidCue.Eruption &&
+                        ((run.Clock - effect.Time) / 60f + outro) * 60 < effect.Life)
+                        _reservedHits++;
             foreach (var effect in run.Effects) DrawEffect(run, effect, outro);
             _ground.End();
             _front.End();
@@ -341,27 +349,69 @@ namespace KingdomIdle.Raid
             Place(sheet.rectTransform, 270 + left, 425 - top, w * _atlas.scale, h * _atlas.scale);
         }
 
+        private void DrawDragonShadow(Frame pose, float intro, float flight)
+        {
+            // Keep the rear feet planted while the nearer claw sweeps across the court.
+            float weight = Mathf.Clamp01(Mathf.Min((intro + 1.2f) / .65f, (1.45f - flight) / .65f));
+            Mark(_ground, Stamp.Disc, new Vector2(264, 417), 216 * weight, 42 * weight, new Color32(19, 8, 17, 107));
+            float contact = Mathf.Clamp01(Mathf.Min((intro + .65f) * 10, (.8f - flight) * 8));
+            var shade = Fade(new Color32(19, 8, 17, 119), contact);
+            Mark(_ground, Stamp.Disc, new Vector2(171, 407), 78, 11, shade);
+            Mark(_ground, Stamp.Disc, new Vector2(338, 424), 74, 11, shade);
+            Mark(_ground, Stamp.Disc, new Vector2(270 + pose.clawX + 29, 425), 76, 12,
+                Fade(shade, 1 - (pose.clawY - 3) / 58f));
+        }
+
         private Frame Dragon(float seconds, float intro, float outro, bool wiped)
         {
-            if (outro > 0) return _atlas.At(wiped ? "roar" : "exit", outro * _atlas.fps);
+            if (outro > 0 && !wiped) return _atlas.At("exit", outro * _atlas.fps);
             if (intro < 0) return _atlas.At("land", (intro + 1.2f) * 20);
+            float idleStart = 0, idleEnd = RaidRun.Limit / (float)RaidRun.Rate;
+
+            // Each attack starts and ends in the same rest pose. Fit whole wing beats between them.
+            void Reserve(float begin, float end)
+            {
+                if (end <= seconds) idleStart = Mathf.Max(idleStart, end);
+                if (begin > seconds) idleEnd = Mathf.Min(idleEnd, begin);
+            }
+
+            Frame Attack(string id, float frame, int length)
+            {
+                if (!wiped || outro <= 0) return _atlas.At(id, frame);
+                // After a lethal hit the combat clock stops. Recover before the victory roar.
+                const float recovery = .55f;
+                return outro < recovery
+                    ? _atlas.At(id, Mathf.Lerp(frame, length, outro / recovery))
+                    : _atlas.At("roar", 28 * (outro - recovery) / (CrownRaidBattle.WipeOutro - recovery));
+            }
+
             foreach (int start in RaidRun.Claws)
             {
                 float f = 13 + (seconds - start) * _atlas.fps;
-                if (f >= 0 && f < 24) return _atlas.At("slash", f);
+                if (f >= 0 && f < 24) return Attack("slash", f, 24);
+                Reserve(start - 13f / _atlas.fps, start + 11f / _atlas.fps);
             }
             foreach (int start in RaidRun.Breaths)
             {
                 float delta = seconds - start;
                 float f = delta > 2.5f ? 35 + (delta - 2.5f) * _atlas.fps : 15 + delta * (delta < 0 ? 10 : 8);
-                if (f >= 0 && f < 44) return _atlas.At("breath", f);
+                if (f >= 0 && f < 44) return Attack("breath", f, 44);
+                Reserve(start - 1.5f, start + 2.5f + 9f / _atlas.fps);
             }
+            if (wiped && outro > 0) return _atlas.At("roar", 28 * outro / CrownRaidBattle.WipeOutro);
             foreach (int start in RaidRun.Eruptions)
             {
-                float f = (seconds - start + RaidRun.LavaWarning / (float)RaidRun.Rate) * _atlas.fps;
-                if (f >= 0 && f < 28) return _atlas.At("roar", f);
+                // The 48 s breath overlaps the next warning. Play the full roar in the remaining time.
+                float begin = Mathf.Max(idleStart, start - RaidRun.LavaWarning / (float)RaidRun.Rate);
+                if (seconds >= begin && seconds < start)
+                    return _atlas.At("roar", 28 * (seconds - begin) / (start - begin));
+                Reserve(begin, start);
             }
-            return _atlas.At("idle", seconds * _atlas.fps % 32);
+            float span = idleEnd - idleStart;
+            if (span < 24f / _atlas.fps)
+                return _atlas.At("idle", Mathf.Min(seconds - idleStart, idleEnd - seconds) * _atlas.fps);
+            float beats = Mathf.Round(span * _atlas.fps / 32);
+            return _atlas.At("idle", 32 * beats * (seconds - idleStart) / span % 32);
         }
 
         private void Soldier(RaidRun run, RaidRun.Soldier unit, float intro, float outro)

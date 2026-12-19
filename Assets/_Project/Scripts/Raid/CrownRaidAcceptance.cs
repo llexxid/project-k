@@ -15,25 +15,51 @@ namespace KingdomIdle.Raid
             AssetDatabase.LoadAssetAtPath<T>(path) ?? throw new InvalidOperationException(path);
 
         private static JobData Role(string role) => Asset<JobData>("Assets/_Project/Scripts/Player/Job/SO/" + role + ".asset");
-        private static RaidLineup.Spell Skill(string id, bool bloom = false)
+        private static RaidLineup.Spell Skill(string id, bool bloom = false, int awaken = 0)
         {
             var data = Asset<MageTowerSkillSO>("Assets/MageTower/SO/" + id + "/MageTowerSkill_" + id + ".asset");
-            return new RaidLineup.Spell(data, data.baseCooldown * (bloom ? data.bloomCooldownMultiplier : 1),
-                bloom ? 10 : 0, (long)data.BaseDamage, bloom);
+            if (bloom) awaken = MageSkillRules.BloomAwakening;
+            var period = (float)BalanceMath.MageInterval((decimal)data.baseCooldown, awaken);
+            long power = awaken == 0 ? (long)data.BaseDamage : BalanceMath.MageDamage((long)data.BaseDamage, 0, awaken, 354);
+            return new RaidLineup.Spell(data, period * (bloom ? data.bloomCooldownMultiplier : 1), awaken, power, bloom);
         }
 
-        internal static RaidLineup Preview()
+        internal static RaidLineup Preview(bool bloom = false, string spellId = null)
         {
             var lineup = new RaidLineup();
             lineup.Party[0] = new RaidLineup.Member(Role("Spearman"), 780, 88, 0, 0, 0);
             lineup.Party[1] = new RaidLineup.Member(Role("Elite_Knight"), 1450, 152, 0, 0, 0);
             lineup.Party[2] = new RaidLineup.Member(Role("Elite_Mage"), 830, 114, 0, 0, 0);
-            lineup.Spells.Add(Skill("Lightning"));
-            lineup.Spells.Add(Skill("ArcaneVolley"));
-            lineup.Spells.Add(Skill("Sanctuary"));
+            if (spellId != null)
+            {
+                lineup.Spells.Add(Skill(spellId, bloom, MageSkillRules.BloomAwakening));
+            }
+            else if (bloom)
+            {
+                lineup.Spells.Add(Skill("ArcaneVolley",true));
+                lineup.Spells.Add(Skill("IceSpike",true));
+                lineup.Spells.Add(Skill("Lightning",true));
+            }
+            else
+            {
+                lineup.Spells.Add(Skill("Lightning"));
+                lineup.Spells.Add(Skill("ArcaneVolley"));
+                lineup.Spells.Add(Skill("Sanctuary"));
+            }
             lineup.Missile = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/Mage/MagicMissile.prefab");
             lineup.Pulse = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/EliteMage/EnergyPulseVFX.prefab");
             return lineup;
+        }
+
+        public static CrownRaidResult PreviewWipe() => Wipe().Result;
+
+        private static RaidRun Wipe()
+        {
+            var tiny = new RaidLineup();
+            for (int i = 0; i < 3; i++) tiny.Party[i] = new RaidLineup.Member(Role("Spearman"), 1, 30, 0, 0, 0);
+            var run = new RaidRun(tiny);
+            run.Advance(61);
+            return run;
         }
 
         public static object Run()
@@ -102,10 +128,7 @@ namespace KingdomIdle.Raid
 
             var bare = Preview();
             bare.Spells.Clear();
-            var tiny = new RaidLineup();
-            for (int i = 0; i < 3; i++) tiny.Party[i] = new RaidLineup.Member(Role("Spearman"), 1, 30, 0, 0, 0);
-            var wipe = new RaidRun(tiny);
-            wipe.Advance(61);
+            var wipe = Wipe();
             Check(wipe.Result.Wiped && wipe.Result.Elapsed > 0 && wipe.Result.Elapsed < 60, "wipe");
             foreach (float down in wipe.Result.DownAt) Check(down > 0 && down <= wipe.Result.Elapsed, "down time");
             Check(wipe.Result.Dps == BalanceMath.Round(wipe.Result.Damage/60m), "DPS uses fixed 60s window even after a wipe");
@@ -179,6 +202,105 @@ namespace KingdomIdle.Raid
                 lavaHits += mix.RangedLavaHits;
             }
             Check(spacing >= 20 && evades + lavaHits == 750 && evades >= 720, "reserved landing spots and spacing");
+            foreach (var id in new[]{"FireTornado","VoidRift","Sanctuary"})
+            {
+                var practice = Preview(true,id);
+                var spell = practice.Spells[0];
+                var skill = spell.Data;
+                Check(skill.bloomName!="미정" && skill.bloomIcon!=null && skill.bloomPrefab!=null &&
+                    skill.bloomPrefab.GetComponentsInChildren<SpriteRenderer>().Length > skill.prefab.GetComponentsInChildren<SpriteRenderer>().Length &&
+                    !string.IsNullOrWhiteSpace(skill.bloomDescription),id+" bloom catalog");
+                foreach (var animator in skill.bloomPrefab.GetComponentsInChildren<Animator>())
+                {
+                    foreach (var clip in animator.runtimeAnimatorController.animationClips)
+                    {
+                        var binding = EditorCurveBinding.PPtrCurve("", typeof(SpriteRenderer), "m_Sprite");
+                        var keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                        Check(clip.isLooping && keys.Length > 1 && keys[0].value != keys[keys.Length-1].value,
+                            id + " seamless loop " + clip.name);
+                        if (skill.IsHealing)
+                            Check(Mathf.Abs(clip.length - skill.tickInterval) < .001f, "sanctuary pulse period " + clip.name);
+                    }
+                }
+                var test = new RaidRun(practice);
+                var cast = test.Tower[0];
+                cast.Ready=180;
+                test.Advance(3);
+                if (skill.IsHealing)
+                {
+                    var live = new RaidRun(practice);
+                    bool healing = false, shared = false;
+                    for (int step = 0; step < 22 * 60; step++)
+                    {
+                        live.Advance(1d/60);
+                        if (step < 13 * 60) continue;
+                        foreach (var effect in live.Effects)
+                        {
+                            healing |= effect.Cue == RaidCue.Heal;
+                            shared |= effect.Cue == RaidCue.HealSecondary;
+                        }
+                    }
+                    Check(healing && shared,"sanctuary preview shows both heals");
+                    test.Party[0].Hp=test.Party[0].Member.Health*9/10;
+                    test.Advance(1d/60);
+                    Check(!cast.Active, "automatic sanctuary waits at 90% HP");
+                    test.Party[0].Hp=100;
+                    test.Party[1].Hp=400;
+                    test.Advance(.4);
+                    Check(test.Party[0].Hp==100+BalanceMath.Damage(spell.Power,1.1m) &&
+                        test.Party[1].Hp==400+BalanceMath.Damage(spell.Power,.55m),
+                        "sanctuary heals two distinct injured soldiers in range");
+                    continue;
+                }
+                Check(skill.bloomSecondaryPrefab!=null && skill.bloomRadius>skill.radius,id+" enlarged impact");
+                test.Advance(.2);
+                while(cast.Active) test.Advance(1d/60);
+                decimal primary=id=="FireTornado" ? 1.12m : 1.1m;
+                decimal finish=id=="FireTornado" ? 1.6m : (decimal)skill.secondaryPowerRatio*1.6m;
+                Check(test.Result.TowerDamage==spell.Hits*BalanceMath.Damage(spell.Power,primary)+BalanceMath.Damage(spell.Power,finish),
+                    id+" includes one finisher and all regular hits");
+                Check(MageSkillRules.SingleTargetPowerUnits(skill,10,true)==spell.Hits*primary+finish,id+" power and combat agree");
+            }
+
+            var iceParty = Preview();
+            iceParty.Spells.Clear();
+            iceParty.Spells.Add(Skill("IceSpike"));
+            var iceRun = new RaidRun(iceParty);
+            var ice = iceRun.Tower[0];
+            iceRun.Advance((ice.Ready+10)/60d);
+            Check(iceRun.Result.TowerDamage==0, "ice waits for the first impact");
+            for (int hit=1;hit<=4;hit++)
+            {
+                iceRun.Advance(1d/60);
+                Check(iceRun.Result.TowerDamage==ice.Spell.Power*hit, "ice hits at ticks 10, 21, 32 and 43");
+                iceRun.Advance(10d/60);
+                Check(iceRun.Result.TowerDamage==ice.Spell.Power*hit, "ice does not hit between spikes");
+            }
+
+            // Meteor hits at 95 ticks. Ground damage starts on contact, then repeats every half-second.
+            var meteorParty = Preview();
+            meteorParty.Spells.Clear();
+            var meteor = Skill("ArcaneVolley", true);
+            meteorParty.Spells.Add(meteor);
+            var impact = BalanceMath.Damage(meteor.Power, (decimal)meteor.Data.bloomPowerMultiplier);
+            var ground = BalanceMath.Damage(meteor.Power, (decimal)meteor.Data.bloomAreaPowerMultiplier);
+            var meteorRun = new RaidRun(meteorParty);
+            int contactTick = meteorRun.Tower[0].Ready + 95;
+            meteorRun.Advance(contactTick / (double)RaidRun.Rate);
+            Check(meteorRun.Result.TowerDamage == 0, "meteor before contact");
+            meteorRun.Advance(1d / RaidRun.Rate);
+            Check(meteorRun.Result.TowerDamage == impact + ground, "meteor first ground tick");
+            meteorRun.Advance(3);
+            Check(meteorRun.Result.TowerDamage == impact + 7 * ground && !meteorRun.Tower[0].Active,
+                "meteor completes seven ground ticks before the field fades");
+            var boundary = new RaidRun(meteorParty);
+            boundary.Tower[0].Ready = RaidRun.Limit - 96;
+            boundary.Advance(61);
+            Check(boundary.Result.TowerDamage == impact + ground, "meteor at tick 3599");
+            var tooLate = new RaidRun(meteorParty);
+            tooLate.Tower[0].Ready = RaidRun.Limit - 95;
+            tooLate.Advance(61);
+            Check(tooLate.Result.TowerDamage == 0, "meteor at tick 3600");
             return new { passed = true, checks, formations, spacing, evades, lavaHits, r.Damage, r.Dps, r.TowerDamage, r.Healing, r.Shielding, run.Missiles,
                 run.Impacts, run.Dodges, run.RangedLavaHits, run.ClawHits, run.BreathTicks, run.LavaWaves, wipeAt = wipe.Result.Elapsed };
         }

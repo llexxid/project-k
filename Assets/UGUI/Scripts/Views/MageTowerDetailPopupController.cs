@@ -129,8 +129,10 @@ namespace KingdomIdle.UGUI
 
             bool bloomUnlocked = mgr.IsBloomUnlocked(_skillId);
             bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
-            if (_view.bloomTitle != null) _view.bloomTitle.text = $"개화: {so.bloomName}";
-            if (_view.bloomDescription != null) _view.bloomDescription.text = so.bloomDescription;
+            bool basicBloom = so.bloomName == "미정";
+            if (_view.bloomTitle != null) _view.bloomTitle.text = basicBloom ? "기본 개화" : $"개화: {so.bloomName}";
+            if (_view.bloomDescription != null) _view.bloomDescription.text = basicBloom
+                ? $"공격 방식은 유지되고 피해량이 {so.bloomPowerMultiplier - 1:0%} 증가합니다." : so.bloomDescription;
             if (_view.bloomStatus != null) _view.bloomStatus.text = bloomUnlocked
                 ? "다음 시전부터 적용됩니다."
                 : $"각성 {MageSkillRules.BloomAwakening}레벨에 개방 · 현재 {aLv}레벨";

@@ -861,10 +861,11 @@ namespace KingdomIdle.UGUI.Editor
             return null;
         }
 
-        internal static void Render(Camera cam, string path)
+        internal static void Render(Camera cam, string path, System.Action beforeRender = null)
         {
             var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
             cam.targetTexture = rt;
+            if (beforeRender != null) { cam.Render(); beforeRender(); }
             cam.Render();
 
             RenderTexture.active = rt;

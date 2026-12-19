@@ -46,6 +46,12 @@ namespace Scripts.Core
                 Check(StageCatalogRules.MainEnemy(chapter, 10).HP > StageCatalogRules.MainEnemy(chapter - 1, 10).HP, $"continuous growth {chapter}");
             foreach (string flow in new[] { "GoldClear", "RubyClear" })
                 Check(StageCatalogRules.Database.TryGetKillCountFlow(flow, out var record) && record.DefeatAction == eStageFlowAction.AwaitDefeatChoice, $"timed defeat result {flow}");
+            Check(StageCatalogRules.Get(eStageType.Main, 257, 5).MonsterEntries
+                .Single(x => x.MonsterType == eMonsterType.GOBLIN_SHAMAN).Combat.Numbers.Attack == 12789,
+                "257-5 shaman attack matches server");
+            Check(StageCatalogRules.Get(eStageType.Main, 320, 9).MonsterEntries
+                .Single(x => x.MonsterType == eMonsterType.GOBLIN_BOMBER).Combat.Numbers.Attack == 19474,
+                "320-9 bomber attack matches server");
             CheckEndlessFields(Check);
             CheckRepeatSession(Check);
             return new { passed = true, count = checks.Count, checks };
@@ -132,6 +138,22 @@ namespace Scripts.Core
                         $"set {set} resets wave counters and retains the session, spawn controller and kill sequence");
                 }
                 session.Exit();
+
+                BattleEconomy.OnAccountOpened(0);
+                try
+                {
+                    var state = new ProgressionState { Realm = new Protocol.Message.Dto.RealmStateDTO(), ActiveBattleId = runId };
+                    session.UsesMainWaveBatch = false;
+                    BattleEconomy.Tick(10);
+                    check(BattleEconomy.ApplyConfirmedClear(state,session) && state.OfflineKpm == 6m,
+                        "first 1-1 kill in ten seconds yields 6 KPM");
+                    state.ReincarnationCount++;
+                    state.LastClearedBattle = null;
+                    BattleEconomy.Tick(50);
+                    check(BattleEconomy.ApplyConfirmedClear(state,session) && state.OfflineKpm == 1m,
+                        "post-rebirth 1-1 uses only this cycle's samples");
+                }
+                finally { BattleEconomy.OnAccountOpened(0); }
             }
             finally { UnityEngine.Object.DestroyImmediate(owner); }
         }

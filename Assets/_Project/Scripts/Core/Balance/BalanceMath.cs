@@ -102,7 +102,6 @@ namespace KingdomIdle.Balance
             Ceil(6m * Pow(1.35m, difficulty - 1)), Floor(450m * Pow(1.6m, difficulty - 1)), 0);
         public static Enemy RubyBoss(int difficulty, int index) => new Enemy(Ceil((1200m + index * 600m) * Pow(2.2m, difficulty - 1)),
             Ceil((12m + index * 3m) * Pow(1.35m, difficulty - 1)), 0, 0);
-        public static long RubyClear(int difficulty) => Floor(50m * Pow(1.35m, difficulty - 1));
         public static int EquipmentRoll(int millionth, int pity)
         {
             if (millionth < 0 || millionth >= 1000000 || pity < 0 || pity > 39) throw new ArgumentOutOfRangeException();

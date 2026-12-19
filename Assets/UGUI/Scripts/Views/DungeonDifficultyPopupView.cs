@@ -88,7 +88,9 @@ namespace KingdomIdle.UGUI
             if (dungeonName != null)
                 dungeonName.text = card.DungeonName;
             if (description != null && selectedDifficulty == 0)
-                description.text = "메인 1-11을 클리어하면 입장할 수 있습니다.";
+                description.text = card.DungeonType == eStageType.RubyDungeon
+                    ? LocalProgression.State.Realm == null ? "서버 업데이트 후 이용할 수 있습니다." : "메인 2-5를 클리어하면 입장할 수 있습니다."
+                    : "메인 1-11을 클리어하면 입장할 수 있습니다.";
 
             GuideType = card.DungeonType;
             gameObject.SetActive(true);
@@ -193,12 +195,22 @@ namespace KingdomIdle.UGUI
                 selectedDifficultyLabel.text = $"{selectedDifficulty}단계 · 입장권 {displayedTickets}/2";
             if (description != null)
             {
-                var record = StageCatalogRules.Get(eStageType.GoldDungeon, selectedDifficulty);
-                int mimics = 0;
-                foreach (var entry in record.MonsterEntries) mimics += entry.Count;
-                long remainder = displayedRemainder;
-                long reward = BalanceMath.WithRemainder(StageCatalogRules.DungeonReward(true, selectedDifficulty), displayedGoldLevel, ref remainder);
-                description.text = $"제한시간: {record.TimeLimitSec:0}초\n등장 미믹: {mimics}\n최대 획득 골드: {NumberNotation.Format(reward)}";
+                var type = StageParser.GetStageType(selectedStageId);
+                var record = StageCatalogRules.Get(type, selectedDifficulty);
+                int enemies = 0;
+                foreach (var entry in record.MonsterEntries) enemies += entry.Count;
+                if (type == eStageType.RubyDungeon)
+                {
+                    var bonus = state.RubyDungeonClear < selectedDifficulty ? record.Encounter.FirstClearRuby : 0;
+                    description.text = $"보스 {enemies}명 연속 처치  ·  각 {record.TimeLimitSec:0}초\n클리어  {record.Encounter.ClearRuby} 루비\n" +
+                        (bonus > 0 ? $"첫 클리어  +{bonus} 루비" : "첫 클리어 보상 수령 완료");
+                }
+                else
+                {
+                    long remainder = displayedRemainder;
+                    long reward = BalanceMath.WithRemainder(StageCatalogRules.DungeonReward(true, selectedDifficulty), displayedGoldLevel, ref remainder);
+                    description.text = $"제한시간: {record.TimeLimitSec:0}초\n등장 미믹: {enemies}\n최대 획득 골드: {NumberNotation.Format(reward)}";
+                }
             }
 
             if (difficultyRows == null)
@@ -223,11 +235,12 @@ namespace KingdomIdle.UGUI
         private void RefreshEnterButton()
         {
             if (enterButton == null) return;
-            enterButton.interactable = !entryPending && selectedStageId != default && StageParser.GetStageType(selectedStageId) == eStageType.GoldDungeon && displayedTickets > 0;
+            bool supported = selectedStageId != default && StageParser.GetStageType(selectedStageId) is eStageType.GoldDungeon or eStageType.RubyDungeon;
+            enterButton.interactable = !entryPending && supported && displayedTickets > 0;
             if (enterButtonLabel == null) enterButtonLabel = enterButton.GetComponentInChildren<TMP_Text>(true);
             if (enterButtonLabel == null) return;
             string text = entryPending ? "입장 대기 중" : selectedStageId == default ? "입장 잠김" :
-                StageParser.GetStageType(selectedStageId) != eStageType.GoldDungeon ? "준비 중" :
+                !supported ? "준비 중" :
                 displayedTickets <= 0 ? "입장권 없음" : "입장하기";
             if (enterButtonLabel.text != text) enterButtonLabel.text = text;
         }
