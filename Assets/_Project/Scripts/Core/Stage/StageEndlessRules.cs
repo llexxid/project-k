@@ -40,7 +40,7 @@ namespace Scripts.Core
         public StageEnemyData Enemy(int chapter, int wave, double attackRole, StageEnemyData source) => new(
             _hp.Evaluate(chapter, wave, 1, true), _attack.Evaluate(chapter, wave, attackRole, true),
             _gold.Evaluate(chapter, wave, 1, false), _experience.Evaluate(chapter, wave, 1, false),
-            source.MoveSpeed, source.AttackIntervalSec);
+            source.MoveSpeed, source.AttackIntervalSec, source.Defense);
         public double DropRate(int chapter, int wave) => wave == 11 ? 0 : Math.Min(_dropCap, _dropBase + _dropStep * (chapter - 1d));
         public StageFirstClearReward FirstClear(int wave) => wave == 11 ?
             new StageFirstClearReward(_bossCoins, _bossFragments, -1, -1, 0, null, 0, null) : default;

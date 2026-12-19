@@ -75,6 +75,7 @@ namespace Scripts.Core
                 session.Enter(Sequence());
                 for (int set = 1; set <= 3; set++)
                 {
+                    check(session.SetGeneration == set, $"set {set} has its own local generation");
                     check(session.RegisterMonster(monster), $"set {set} accepts the same pooled monster");
                     session.CompleteSpawning();
                     monster.OnDead();

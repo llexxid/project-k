@@ -5,9 +5,24 @@ using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
+    internal readonly struct MonsterTarget
+    {
+        public readonly Monster Monster;
+        private readonly int _generation;
+        public MonsterTarget(Monster monster) { Monster = monster; _generation = monster != null ? monster.AllocGen : -1; }
+        public bool Alive => CombatMotion.IsValidMonster(Monster) && Monster.AllocGen == _generation;
+    }
+
     /// <summary>Foot-space positioning; weapons and sprite margins never affect spacing.</summary>
     public static class CombatMotion
     {
+        public static long NowUs => checked((long)System.Math.Round(Time.timeAsDouble * 1_000_000d, System.MidpointRounding.AwayFromZero));
+
+        public static long DurationUs(float seconds) =>
+            checked((long)System.Math.Round(seconds * 1_000_000d, System.MidpointRounding.AwayFromZero));
+
+        public static decimal RollCritical() => Random.Range(0, 1_000_000) / 10_000m;
+
         public static readonly List<Player> Players = new(3);
         public static readonly List<Monster> Monsters = new(24);
         public const float PlayerRadius = .27f;
@@ -18,6 +33,28 @@ namespace KingdomIdle.Combat
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() { Players.Clear(); Monsters.Clear(); }
+
+        internal static bool IsValidMonster(Monster monster) =>
+            monster != null && monster.isActiveAndEnabled && monster.Combatant.Stats.Final.MaxHP > 0 &&
+            !monster.Combatant.Health.IsDead;
+
+        internal static void CollectTargets(List<MonsterTarget> targets, CombatSet set)
+        {
+            targets.Clear();
+            if (!set.IsCurrent) return;
+            // 피해 처리 중 회수·재사용된 몬스터는 이번 탐색의 새 후보가 될 수 없다.
+            foreach (var monster in Monsters)
+            {
+                var target = new MonsterTarget(monster);
+                if (target.Alive) targets.Add(target);
+            }
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                if (target.Alive) target.Monster.AdvanceCombat();
+                if (!set.IsCurrent) { targets.Clear(); return; }
+            }
+        }
 
         public static bool InFront(Vector2 origin, Vector2 target, float facing, float reach, float lane = MeleeLane)
         {
@@ -64,13 +101,13 @@ namespace KingdomIdle.Combat
             if (actor is Player)
             {
                 foreach (var monster in Monsters)
-                    if (monster != null && monster.MonAction != eMonsterAction.Dead)
+                    if (IsValidMonster(monster))
                         Avoid(monster.FootPosition, monster.BodyRadius);
             }
             else
             {
                 foreach (var player in Players)
-                    if (player != null && !player.IsDead) Avoid(player.VfxFootPosition, PlayerRadius);
+                    if (player != null && !player.Combatant.Health.IsDead) Avoid(player.VfxFootPosition, PlayerRadius);
             }
             Vector2 delta = Vector2.ClampMagnitude(Clamp(next) - current, distance);
             actor.transform.position += new Vector3(delta.x, delta.y, 0);
@@ -93,12 +130,12 @@ namespace KingdomIdle.Combat
             if (owner != null)
             {
                 foreach (var player in Players)
-                    if (player != null && !player.IsDead && player.transform != actor) Add(player.VfxFootPosition, PlayerRadius, player.transform.GetInstanceID());
+                    if (player != null && !player.Combatant.Health.IsDead && player.transform != actor) Add(player.VfxFootPosition, PlayerRadius, player.transform.GetInstanceID());
             }
             else
             {
                 foreach (var monster in Monsters)
-                    if (monster != null && monster.MonAction != eMonsterAction.Dead && monster.transform != actor) Add(monster.FootPosition, monster.BodyRadius, monster.transform.GetInstanceID());
+                    if (IsValidMonster(monster) && monster.transform != actor) Add(monster.FootPosition, monster.BodyRadius, monster.transform.GetInstanceID());
             }
             return Vector2.ClampMagnitude(push, speed * Time.deltaTime);
 
@@ -119,7 +156,7 @@ namespace KingdomIdle.Combat
             Monster best = null; float distance = radius * radius;
             foreach (var monster in Monsters)
             {
-                if (monster == null || monster.MonAction == eMonsterAction.Dead) continue;
+                if (!IsValidMonster(monster)) continue;
                 float d = ((Vector2)monster.FootPosition - point).sqrMagnitude;
                 if (d < distance) { best = monster; distance = d; }
             }

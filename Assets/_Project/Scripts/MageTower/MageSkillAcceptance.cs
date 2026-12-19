@@ -22,6 +22,10 @@ namespace KingdomIdle.MageTower
             Check(MageSkillRules.ValidateRoster(skills), "Eight stable IDs, retired IDs excluded");
             Check(mage.GetSkillById(6) == null && !mage.Equip(0,6), "Retired skill cannot be found or equipped");
             Check(mage.GetSkillById(8) == null && !mage.Equip(0,8), "Standalone meteor cannot be found or equipped");
+            Check(skills.All(s=>s.IsHealing
+                ? s.CriticalChanceFor(false)==0 && s.CriticalChanceFor(true)==0
+                : s.CriticalChanceFor(false)==s.criticalChance && s.CriticalChanceFor(true)==s.bloomCriticalChance),
+                "Active form selects its own critical chance and healing never rolls");
             var rift = mage.GetSkillById(9);
             Check(Mathf.Approximately(rift.PullRadius, rift.radius * 1.5f) && Mathf.Approximately(rift.TargetRadius(false), rift.PullRadius), "Void suction and aiming radius extend fifty percent beyond damage rim");
             var counts = new int[MageSkillRules.IdCapacity];

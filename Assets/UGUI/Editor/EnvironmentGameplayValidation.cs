@@ -302,8 +302,8 @@ namespace KingdomIdle.UGUI.Editor
                     {
                         ["number"] = number, ["name"] = entry["name"], ["pool"] = entry["pool"], ["mode"] = mode,
                         ["actualStage"] = StageManager.Instance.CurrentStage.ToString(), ["actualBossWave"] = StageManager.Instance.IsBossWave,
-                        ["playerCount"] = CombatMotion.Players.Count(p => p != null && !p.IsDead),
-                        ["enemyCount"] = CombatMotion.Monsters.Count(m => m != null && m.MonAction != eMonsterAction.Dead),
+                        ["playerCount"] = CombatMotion.Players.Count(p => p != null && !p.Combatant.Health.IsDead),
+                        ["enemyCount"] = CombatMotion.Monsters.Count(m => m != null && !m.Combatant.Health.IsDead),
                         ["sorting"] = sorting, ["opaquePixelOcclusion"] = pixels, ["captures"] = captures, ["aspectOcclusion"] = aspectOcclusion,
                         ["actorFootprints"] = ActorFootprints()
                     });
@@ -319,19 +319,19 @@ namespace KingdomIdle.UGUI.Editor
             double until = EditorApplication.timeSinceStartup + 65;
             while (StageManager.Instance == null || StageManager.Instance.CurrentRunState != eStageRunState.Running ||
                 expected.HasValue && StageManager.Instance.CurrentStage != expected.Value ||
-                !CombatMotion.Monsters.Any(m => m != null && m.MonAction != eMonsterAction.Dead))
+                !CombatMotion.Monsters.Any(m => m != null && !m.Combatant.Health.IsDead))
             {
                 if (EditorApplication.timeSinceStartup > until) throw new TimeoutException("Battle did not become ready: " + expected);
                 yield return null;
             }
             float start = Time.time;
             Vector3[] before = CombatMotion.Players.Where(p => p != null).Select(p => p.transform.position).ToArray();
-            while (Time.time - start < .8f || !CombatMotion.Monsters.Any(m => m != null && m.MonAction != eMonsterAction.Dead))
+            while (Time.time - start < .8f || !CombatMotion.Monsters.Any(m => m != null && !m.Combatant.Health.IsDead))
             { if (EditorApplication.timeSinceStartup > until) throw new TimeoutException("No live enemy after settle."); yield return null; }
             stageChecks.Add(new JObject { ["stage"] = StageManager.Instance.CurrentStage.ToString(),
                 ["state"] = StageManager.Instance.CurrentRunState.ToString(), ["simulatedSeconds"] = Time.time - start,
-                ["playerCount"] = CombatMotion.Players.Count(p => p != null && !p.IsDead),
-                ["enemyCount"] = CombatMotion.Monsters.Count(m => m != null && m.MonAction != eMonsterAction.Dead),
+                ["playerCount"] = CombatMotion.Players.Count(p => p != null && !p.Combatant.Health.IsDead),
+                ["enemyCount"] = CombatMotion.Monsters.Count(m => m != null && !m.Combatant.Health.IsDead),
                 ["actorMotionObserved"] = CombatMotion.Players.Where(p => p != null).Select((p, i) => i < before.Length && Vector3.Distance(p.transform.position, before[i]) > .001f).Any(x => x) });
         }
         static IEnumerator CheckSpell(int id, JObject entry)
@@ -339,7 +339,7 @@ namespace KingdomIdle.UGUI.Editor
             var mage = MageTowerManager.Instance;
             for (int slot = 0; slot < 5; slot++) mage.Unequip(slot);
             mage.SetBloomEnabled(id, false); mage.Equip(0, id);
-            while (mage.IsOnCooldown(0) || !CombatMotion.Monsters.Any(m => m != null && m.MonAction != eMonsterAction.Dead)) yield return null;
+            while (mage.IsOnCooldown(0) || !CombatMotion.Monsters.Any(m => m != null && !m.Combatant.Health.IsDead)) yield return null;
             MageSkillDiagnostics.Events.Clear();
             if (!mage.CastSkill(0)) throw new InvalidOperationException("Real skill cast rejected: " + id);
             float start = Time.time; bool captured = false;
@@ -389,8 +389,8 @@ namespace KingdomIdle.UGUI.Editor
         }
         static long CurrentHp(Monster monster)
         {
-            var stat = (Monster.MonsterStat)typeof(Monster).GetField("_stat", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(monster);
-            return stat._hp + stat._extraHp;
+            var health = monster.Combatant.Health;
+            return checked(health.CurrentHP + health.ExtraHP);
         }
         static float FlashAmount(SpriteRenderer renderer)
         {
@@ -401,12 +401,12 @@ namespace KingdomIdle.UGUI.Editor
         {
             // Apply controlled damage to an already spawned actor through the normal combat path.
             // Only the initial baseline is reset; restoration must come from the real coroutine.
-            Monster target = CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead &&
+            Monster target = CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead &&
                 m.GetComponent<MonsterHitFlash>() != null && m.GetComponentsInChildren<SpriteRenderer>().Any(r => r.enabled && r.sprite != null &&
                     r.sharedMaterial != null && r.sharedMaterial.shader.name == "Shader Graphs/MonsterHitEffect"))
                 .OrderByDescending(CurrentHp).FirstOrDefault();
             if (target == null || CurrentHp(target) <= 1) throw new InvalidOperationException("No live hit-flash enemy available for deterministic real-hit coverage.");
-            var owner = CombatMotion.Players.First(p => p != null && !p.IsDead);
+            var owner = CombatMotion.Players.First(p => p != null && !p.Combatant.Health.IsDead);
             var flash = target.GetComponent<MonsterHitFlash>();
             SpriteRenderer[] bodies = target.GetComponentsInChildren<SpriteRenderer>().Where(r => r.enabled && r.sprite != null &&
                 r.sharedMaterial != null && r.sharedMaterial.shader.name == "Shader Graphs/MonsterHitEffect").ToArray();
@@ -424,7 +424,7 @@ namespace KingdomIdle.UGUI.Editor
             Time.timeScale = 1;
             while (Time.time - start < .1f || bodies.Any(r => r != null && FlashAmount(r) > .0001f))
             {
-                if (target == null || target.MonAction == eMonsterAction.Dead) throw new InvalidOperationException("Hit-flash target died before restoration could be observed.");
+                if (target == null || target.Combatant.Health.IsDead) throw new InvalidOperationException("Hit-flash target died before restoration could be observed.");
                 if (EditorApplication.timeSinceStartup > until) throw new TimeoutException("Real hit-flash coroutine did not restore the body to normal.");
                 yield return null;
             }
@@ -481,13 +481,13 @@ namespace KingdomIdle.UGUI.Editor
                 for (int i = 0; i < originalBackground.Length; i++) if (originalBackground[i] != null) originalBackground[i].enabled = originalBackgroundEnabled[i];
             originalBackground = null; originalBackgroundEnabled = null;
         }
-        static Renderer[] Foreground() => CombatMotion.Players.Where(p => p != null && !p.IsDead).SelectMany(p => p.GetComponentsInChildren<SpriteRenderer>()).Cast<Renderer>()
-            .Concat(CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead).SelectMany(m => m.GetComponentsInChildren<SpriteRenderer>()))
+        static Renderer[] Foreground() => CombatMotion.Players.Where(p => p != null && !p.Combatant.Health.IsDead).SelectMany(p => p.GetComponentsInChildren<SpriteRenderer>()).Cast<Renderer>()
+            .Concat(CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead).SelectMany(m => m.GetComponentsInChildren<SpriteRenderer>()))
             .Concat(Object.FindObjectsByType<PooledSpellVfx>(FindObjectsSortMode.None).Where(v => v.isActiveAndEnabled).SelectMany(v => v.GetComponentsInChildren<SpriteRenderer>()))
             .Where(r => r.enabled && r.gameObject.activeInHierarchy).Distinct().ToArray();
-        static JArray ActorFootprints() => JArray.FromObject(CombatMotion.Players.Where(p => p != null && !p.IsDead)
+        static JArray ActorFootprints() => JArray.FromObject(CombatMotion.Players.Where(p => p != null && !p.Combatant.Health.IsDead)
             .Select(p => new { kind = "player", p.name, x = p.VfxFootPosition.x, y = p.VfxFootPosition.y, radius = CombatMotion.PlayerRadius })
-            .Concat(CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead)
+            .Concat(CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead)
                 .Select(m => new { kind = "enemy", m.name, x = m.FootPosition.x, y = m.FootPosition.y, radius = m.BodyRadius })));
 
         static JObject RendererInfo(Renderer renderer)

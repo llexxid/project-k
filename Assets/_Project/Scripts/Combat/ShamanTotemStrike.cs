@@ -16,7 +16,8 @@ namespace KingdomIdle.Combat
         private Monster _owner;
         private Player _target;
         private int _ownerGeneration, _targetGeneration, _shownFrame = -1;
-        private ulong _damage;
+        private AttackSnapshot _attack;
+        private CombatSet _set;
         private Vector2 _point;
         private float _elapsed;
         private bool _hit;
@@ -24,9 +25,10 @@ namespace KingdomIdle.Combat
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetPools() => Pools.Clear();
 
-        public static void Launch(ShamanTotemStrike prefab, Monster owner, Player target)
+        internal static void Launch(ShamanTotemStrike prefab, Monster owner, Player target,
+            in AttackSnapshot attack, CombatSet set)
         {
-            if (prefab == null || owner == null || target == null || target.IsDead) return;
+            if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
             ShamanTotemStrike effect = null;
             while (pool.Count > 0 && effect == null) effect = pool.Pop();
@@ -34,7 +36,8 @@ namespace KingdomIdle.Combat
             effect._renderer ??= effect.GetComponent<SpriteRenderer>();
             effect._owner = owner; effect._target = target;
             effect._ownerGeneration = owner.AllocGen; effect._targetGeneration = target.LifeGeneration;
-            effect._damage = owner.damage; effect._point = target.VfxFootPosition;
+            effect._attack = attack; effect._set = set;
+            effect._point = target.VfxFootPosition;
             Vector2 visual = VisualPosition(effect._point);
             effect.transform.position = new Vector3(visual.x, visual.y, owner.transform.position.z);
             effect._renderer.sortingLayerName = "Default";
@@ -50,7 +53,7 @@ namespace KingdomIdle.Combat
             {
                 float nearest = float.MaxValue;
                 foreach (var player in CombatMotion.Players)
-                    if (player != null && player.isActiveAndEnabled && !player.IsDead)
+                    if (player != null && player.isActiveAndEnabled && !player.Combatant.Health.IsDead)
                         nearest = Mathf.Min(nearest, ((Vector2)player.VfxFootPosition - candidate).sqrMagnitude);
                 return nearest;
             }
@@ -66,18 +69,20 @@ namespace KingdomIdle.Combat
             if (!_hit && frame >= impactFrame)
             {
                 _hit = true;
-                bool valid = _owner != null && _owner.AllocGen == _ownerGeneration &&
-                    _target != null && _target.isActiveAndEnabled && !_target.IsDead && _target.LifeGeneration == _targetGeneration;
+                // 소환 후에는 시전자의 회수만으로 취소하지 않고 재할당 여부를 본다.
+                bool valid = _set.IsCurrent && _owner != null && _owner.AllocGen == _ownerGeneration &&
+                    Monster.AdvanceTarget(_target, _targetGeneration) &&
+                    _set.IsCurrent && _owner != null && _owner.AllocGen == _ownerGeneration;
                 if (valid && Vector2.Distance(_target.VfxFootPosition, _point) <= .55f)
                 {
-                    _target.TakeDamage(new ActiveSkill.DamageProxy(_damage, null));
+                    _target.TakeHit(_attack, out _);
                     CombatDiagnostics.Record("totem-hit", _owner, _target);
                 }
                 else if (_owner != null) CombatDiagnostics.Record("totem-miss", _owner, _target);
             }
             if (frame >= emerge.Length + idle.Length + crumble.Length)
             {
-                gameObject.SetActive(false); _owner = null; _target = null;
+                gameObject.SetActive(false); _owner = null; _target = null; _set = default;
                 if (_prefab != null && Pools.TryGetValue(_prefab, out var pool)) pool.Push(this);
                 return;
             }

@@ -36,8 +36,8 @@ public static class StageEnvironmentDiagnostics
         if (background == null) return null;
         var scenery = background.GetComponentsInChildren<Renderer>()
             .Where(r => r.enabled && r.gameObject.activeInHierarchy).ToArray();
-        var players = CombatMotion.Players.Where(p => p != null && p.isActiveAndEnabled && !p.IsDead).ToArray();
-        var monsters = CombatMotion.Monsters.Where(m => m != null && m.isActiveAndEnabled && m.MonAction != eMonsterAction.Dead).ToArray();
+        var players = CombatMotion.Players.Where(p => p != null && p.isActiveAndEnabled && !p.Combatant.Health.IsDead).ToArray();
+        var monsters = CombatMotion.Monsters.Where(m => m != null && m.isActiveAndEnabled && !m.Combatant.Health.IsDead).ToArray();
         var bodies = players.Select(p => p.GetComponent<SpriteRenderer>())
             .Concat(monsters.Select(m => m.GetComponentInChildren<SpriteRenderer>()))
             .Where(r => r != null && r.enabled && r.gameObject.activeInHierarchy).ToArray();

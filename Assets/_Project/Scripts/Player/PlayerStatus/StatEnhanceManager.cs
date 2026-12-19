@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using PlayFab;
 using Protocol.Message.Dto;
 using Scripts.Core;
@@ -39,7 +40,8 @@ public class StatEnhanceManager : MonoBehaviour
     {
         var s = LocalProgression.State;
         if (s.AttackLevel == _appliedAttack && s.HealthLevel == _appliedHealth && s.AccountLevel == _appliedAccount && s.ReincarnationLevel == _appliedReincarnation) return;
-        ApplyToAllPlayers(); OnEnhanced?.Invoke();
+        ApplyToAllPlayers();
+        if (OnEnhanced != null) PartyPassiveEffectController.AfterChange(OnEnhanced);
     }
     public int GetLevel(EnhanceType type) => type == EnhanceType.Attack ? LocalProgression.State.AttackLevel : type == EnhanceType.MaxHP ? LocalProgression.State.HealthLevel : 0;
     public int GetDisplayedLevel(EnhanceType type)
@@ -120,6 +122,7 @@ public class StatEnhanceManager : MonoBehaviour
     /// <summary>서버가 확정한 단계·잔액을 저장한다. 저장이 Changed를 발행하므로 스탯·UI는 HandleProgressionChanged가 갱신한다.</summary>
     private void ApplyServerResult(EnhanceType type, int count, string guideReceipt, OnEnchantResponseDTO response)
     {
+        long generation = LocalProgression.AccountGeneration;
         bool saved = LocalProgression.Execute("server-enhance", s =>
         {
             int level = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, response.CurrentLevel));
@@ -128,6 +131,7 @@ public class StatEnhanceManager : MonoBehaviour
             if (type == EnhanceType.Attack && response.AppliedCount > 0) Direction.GameDirectInteraction.RecordSuccess(s, Direction.GuideAction.AttackOnce, guideReceipt);
             return true;
         });
+        if (this == null || generation != LocalProgression.AccountGeneration) return;
         Debug.Log($"[Enhance] {type} count={count} applied={response.AppliedCount} spent={response.SpentGold} level={response.CurrentLevel} gold={response.CurrentGold} saved={saved}");
         if (!saved)
         {
@@ -136,7 +140,6 @@ public class StatEnhanceManager : MonoBehaviour
             return;
         }
         IsEnhancing = false;
-        ApplyToAllPlayers(); OnEnhanced?.Invoke();
         OnEnhanceCompleted?.Invoke(type, true);
     }
     private void RejectServerResult(EnhanceType type, int count, PlayFabError error)
@@ -156,7 +159,6 @@ public class StatEnhanceManager : MonoBehaviour
             {
                 if (this == null || generation != LocalProgression.AccountGeneration) return;
                 IsEnhancing = false;
-                if (ok) { ApplyToAllPlayers(); OnEnhanced?.Invoke(); }
                 OnEnhanceCompleted?.Invoke(type, false);
             });
             return;
@@ -170,6 +172,7 @@ public class StatEnhanceManager : MonoBehaviour
         _appliedAttack = s.AttackLevel; _appliedHealth = s.HealthLevel; _appliedAccount = s.AccountLevel; _appliedReincarnation = s.ReincarnationLevel;
         var players = UserManager.Instance?.GetPlayers();
         if (players == null) return;
+        using var change = PartyPassiveEffectController.BeginChange();
         foreach (var player in players) player?.playerStatus?.SetProgression(s.AttackLevel, s.HealthLevel, s.AccountLevel, s.ReincarnationLevel);
     }
     public string GetBonusText(EnhanceType type) => $"×{BalanceMath.GoldMultiplier(GetLevel(type)):0.####}";

@@ -5,7 +5,6 @@ using KingdomIdle.Balance;
 using KingdomIdle.Combat;
 using KingdomIdle.UGUI;
 using Scripts.Core;
-using Scripts.Core.inteface;
 using Scripts.Core.Manager;
 using Scripts.Monster;
 using UnityEngine;
@@ -13,18 +12,19 @@ using UnityEngine;
 namespace KingdomIdle.MageTower
 {
     /// <summary>One cast owns immutable power/bloom/battle snapshots and pooled visual handles.</summary>
-    internal sealed class MageTowerSpellCast : IDisposable, IAttackable, IRewardable
+    internal sealed class MageTowerSpellCast : IDisposable
     {
         private readonly MageTowerManager _owner;
         private readonly MageTowerSkillSO _skill;
         private readonly string _battle;
-        private readonly long _power;
+        private readonly CombatSet _set;
+        private readonly AttackSnapshot _attack;
+        private readonly decimal _areaMultiplier, _secondaryMultiplier;
         private readonly int _awakening;
         private readonly bool _bloom;
         private readonly Vector3 _initial;
-        private readonly List<Monster> _targets = new(32);
-        private readonly List<Collider2D> _colliders = new(32);
-        private readonly List<Target> _lineTargets = new(16);
+        private readonly List<MonsterTarget> _targets = new(32);
+        private readonly List<MonsterTarget> _lineTargets = new(16);
         private readonly List<(PooledSpellVfx effect, int generation)> _visuals = new(24);
         private readonly List<Vector3> _boltContacts = new(5);
         private struct FallingStar
@@ -35,22 +35,14 @@ namespace KingdomIdle.MageTower
         }
         private readonly List<FallingStar> _stars = new(4);
         private bool _disposed;
-        private Vector3 _origin;
-        private ulong _damage;
-        private static readonly List<Monster> Candidates = new(32);
-        private static readonly List<Collider2D> CandidateColliders = new(32);
 
-        private readonly struct Target
+        public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening, bool bloom, CombatSet set, Monster target, Vector3? position = null)
         {
-            public readonly Monster Monster;
-            private readonly int _generation;
-            public Target(Monster monster) { Monster = monster; _generation = monster != null ? monster.AllocGen : -1; }
-            public bool Alive => IsAlive(Monster) && Monster.AllocGen == _generation;
-        }
-
-        public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening, bool bloom, Monster target, Vector3? position = null)
-        {
-            _owner = owner; _skill = skill; _power = power; _awakening = awakening; _bloom = bloom;
+            _owner = owner; _skill = skill; _set = set; _awakening = awakening; _bloom = bloom;
+            _attack = new AttackSnapshot(power, bloom ? (decimal)skill.bloomPowerMultiplier : 1m,
+                (decimal)skill.CriticalChanceFor(bloom), (decimal)skill.criticalDamage);
+            _areaMultiplier = (decimal)skill.bloomAreaPowerMultiplier;
+            _secondaryMultiplier = _attack.Coefficient * (decimal)skill.secondaryPowerRatio;
             _battle = LocalProgression.State.ActiveBattleId; _initial = position ?? target.FootPosition;
             // Broad effects may centre just inside the arena edge; their visible boundary
             // and actual hit centre stay together. Small targeted strikes remain exact.
@@ -71,26 +63,24 @@ namespace KingdomIdle.MageTower
 #endif
         }
 
-        private bool Valid => !_disposed && _owner != null && StageManager.Instance?.CurrentRunState == eStageRunState.Running &&
+        private bool Valid => !_disposed && _owner != null && _set.IsCurrent && StageManager.Instance?.CurrentRunState == eStageRunState.Running &&
             LocalProgression.State.ActiveBattleId == _battle;
-        private static bool IsAlive(Monster monster) => monster != null && monster.gameObject.activeInHierarchy && monster.MonAction != eMonsterAction.Dead;
-        public ulong damage => _damage;
-        public Vector3 attackerPos => _origin;
-        public GameObject gameobj => _owner != null ? _owner.gameObject : null;
-        public bool Attack(IDamageable target) => Valid && target != null && target.TakeDamage(this);
-        public void GiveReward(int gold, int ancientCoin) => MageTowerReward.GiveToParty(gold, ancientCoin);
 
-        private static void Collect(Vector3 center, float radius, List<Monster> targets, List<Collider2D> colliders, bool ground = false, float groundAspect = .65f)
+        private static void Collect(Vector3 center, float radius, List<MonsterTarget> targets, bool ground = false, float groundAspect = .65f)
         {
-            targets.Clear();
+            CombatMotion.CollectTargets(targets, CombatSet.Capture());
             var camera = MageTowerTargeting.ResolveCamera();
-            foreach (var monster in CombatMotion.Monsters)
+            int count = 0;
+            for (int i = 0; i < targets.Count; i++)
             {
-                var delta = monster != null ? monster.FootPosition - center : Vector3.zero;
+                var target = targets[i];
+                if (!target.Alive) continue;
+                var delta = target.Monster.FootPosition - center;
                 if (ground) delta.y /= groundAspect;
-                if (IsAlive(monster) && delta.sqrMagnitude <= radius*radius &&
-                    MageTowerTargeting.IsOnScreen(camera, monster.transform.position)) targets.Add(monster);
+                if (delta.sqrMagnitude <= radius*radius && MageTowerTargeting.IsOnScreen(camera, target.Monster.transform.position))
+                    targets[count++] = target;
             }
+            targets.RemoveRange(count, targets.Count - count);
         }
 
         public static bool TryFindTarget(out Monster target) => TryFindTarget(null, out target);
@@ -101,18 +91,19 @@ namespace KingdomIdle.MageTower
             float depth = Mathf.Abs(camera.transform.position.z);
             var center = camera.ViewportToWorldPoint(new Vector3(.5f, .5f, depth)); center.z = 0;
             float radius = Vector3.Distance(center, camera.ViewportToWorldPoint(new Vector3(1, 1, depth))) + 2;
-            Collect(center, radius, Candidates, CandidateColliders);
+            using var lease = UnityEngine.Pool.ListPool<MonsterTarget>.Get(out var candidates);
+            Collect(center, radius, candidates);
             float distance = float.MaxValue; int cluster = -1;
             bool area = skill != null && (skill.spellKind == MageSpellKind.Meteor || skill.spellKind == MageSpellKind.VoidRift ||
                 skill.spellKind == MageSpellKind.VenomMist || skill.spellKind == MageSpellKind.StoneSeal || skill.spellKind == MageSpellKind.Lightning ||
                 (skill.spellKind == MageSpellKind.ArcaneVolley && bloom));
-            foreach (var candidate in Candidates)
+            foreach (var candidate in candidates)
             {
-                float next = (candidate.FootPosition - center).sqrMagnitude;
+                float next = (candidate.Monster.FootPosition - center).sqrMagnitude;
                 int neighbours = 0;
-                if (area) foreach(var other in Candidates)
-                    if ((candidate.FootPosition-other.FootPosition).sqrMagnitude <= skill.TargetRadius(bloom)*skill.TargetRadius(bloom)) neighbours++;
-                if (neighbours > cluster || (neighbours == cluster && next < distance)) { target = candidate; distance = next; cluster = neighbours; }
+                if (area) foreach(var other in candidates)
+                    if ((candidate.Monster.FootPosition-other.Monster.FootPosition).sqrMagnitude <= skill.TargetRadius(bloom)*skill.TargetRadius(bloom)) neighbours++;
+                if (neighbours > cluster || (neighbours == cluster && next < distance)) { target = candidate.Monster; distance = next; cluster = neighbours; }
             }
             return target != null;
         }
@@ -127,8 +118,8 @@ namespace KingdomIdle.MageTower
             Player lowest = null; double ratio = .9;
             foreach (var player in players)
             {
-                if (player == null || player.playerStatus == null || player.playerStatus.HP <= 0) continue;
-                double current = (double)player.playerStatus.HP / player.playerStatus.MaxHP;
+                if (player == null || player.playerStatus == null || player.Combatant.Health.IsDead) continue;
+                double current = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
                 if (current < ratio) { lowest = player; ratio = current; }
             }
             if (lowest == null) return false;
@@ -143,26 +134,36 @@ namespace KingdomIdle.MageTower
             return effect;
         }
 
-        private void Hit(Monster monster, decimal multiplier, Vector3 center)
+        // 같은 시전이라도 명중한 대상과 타격마다 방어력과 치명타를 따로 판정한다.
+        private bool Hit(in MonsterTarget target, decimal multiplier)
         {
-            if (!Valid || !IsAlive(monster) || !MageTowerTargeting.IsOnScreen(MageTowerTargeting.ResolveCamera(), monster.transform.position)) return;
-            _damage = checked((ulong)BalanceMath.Damage(_power, multiplier)); _origin = center;
-            Attack(monster); // TakeDamage returns whether the monster survived, not hit acceptance.
+            if (!Valid || !target.Alive || !target.Monster.AdvanceCombat() || !Valid || !target.Alive ||
+                !MageTowerTargeting.IsOnScreen(MageTowerTargeting.ResolveCamera(), target.Monster.transform.position))
+                return false;
+            var hit = new AttackSnapshot(_attack.Power, multiplier, _attack.CriticalChance, _attack.CriticalDamage);
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
-            MageSkillDiagnostics.Record(_skill.id, "damage", monster.name, (long)_damage, _bloom);
+            string name = target.Monster.name;
 #endif
+            bool survived = target.Monster.TakeHit(hit, out var result);
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+            if (result.Damage > 0)
+                MageSkillDiagnostics.Record(_skill.id, "damage", name, checked((long)result.Damage), _bloom, critical: result.IsCritical);
+#endif
+            return survived && Valid && target.Alive;
         }
 
         private void Area(Vector3 center, float radius, decimal multiplier, float stun = 0, float slow = 0, bool ground = false)
         {
             if (!Valid) return;
-            Collect(center, radius, _targets, _colliders, ground);
+            Collect(center, radius, _targets, ground);
             int count = Math.Min(_bloom && (_skill.spellKind == MageSpellKind.Lightning || _skill.spellKind == MageSpellKind.ArcaneVolley) ? _skill.bloomMaxTargets : _skill.maxTargets, _targets.Count);
             for (int i = 0; i < count && Valid; i++)
             {
-                var monster = _targets[i]; Hit(monster, multiplier, center);
-                if (stun > 0) MonsterCCState.Apply(monster, CrowdControlKind.Stun, stun, 0);
-                else if (slow > 0) MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, slow, slowStyle: SlowVisualKind.Venom);
+                var target = _targets[i];
+                if (!Hit(target, multiplier)) continue;
+                var monster = target.Monster;
+                if (stun > 0) MonsterCCState.Apply(monster, CrowdControlKind.Stun, stun, 0, skillId: _skill.id);
+                else if (slow > 0) MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, slow, slowStyle: SlowVisualKind.Venom, skillId: _skill.id);
             }
         }
 
@@ -202,7 +203,7 @@ namespace KingdomIdle.MageTower
             });
         }
 
-        private decimal NormalMultiplier => _bloom ? (decimal)_skill.bloomPowerMultiplier : 1m;
+
         private int Hits => MageSkillRules.HitCount(_skill, _awakening);
 
         private void ImpactShake(float pixels, float duration)
@@ -272,7 +273,7 @@ namespace KingdomIdle.MageTower
                 yield return Delay(.16f); if (!Valid) yield break;
                 Sound(.85f,.8f);
                 ImpactShake(8, .24f);
-                Area(_initial, _skill.bloomRadius, (decimal)_skill.bloomPowerMultiplier);
+                Area(_initial, _skill.bloomRadius, _attack.Coefficient);
                 yield return Delay(.75f);
             }
             else
@@ -295,17 +296,17 @@ namespace KingdomIdle.MageTower
 
         private IEnumerator Ice()
         {
-            Collect(_initial, 20, _targets, _colliders);
+            Collect(_initial, 20, _targets);
             if (_bloom && _targets.Count == 1)
             {
-                var target = new Target(_targets[0]);
+                var target = _targets[0];
                 Visual(_skill.bloomCastingPrefab, _initial, .45f);
                 yield return Delay(.35f); if (!Valid || !target.Alive) yield break;
                 var position = target.Monster.FootPosition;
                 Visual(_skill.bloomPrefab, position, .9f);
                 yield return Delay(.17f); if(!Valid || !target.Alive) yield break;
                 Sound(.7f,.85f);
-                Hit(target.Monster, (decimal)_skill.bloomPowerMultiplier, position);
+                Hit(target, _attack.Coefficient);
                 yield return Delay(.9f); yield break;
             }
             int volleys = _bloom ? 2 : 1, count = _bloom ? _skill.baseHits * 2 : Hits;
@@ -314,24 +315,23 @@ namespace KingdomIdle.MageTower
                 _lineTargets.Clear();
                 for (int i = 0; i < count && Valid; i++)
                 {
-                    Collect(_initial, 20, _targets, _colliders); if (_targets.Count == 0) yield break;
-                    var target = _targets[i % _targets.Count]; var position = target.FootPosition;
+                    Collect(_initial, 20, _targets); if (_targets.Count == 0) yield break;
+                    var target = _targets[i % _targets.Count]; var position = target.Monster.FootPosition;
                     float spread = _bloom ? ((i / _targets.Count) % 3 - 1) * .14f : 0;
                     if (!GamePresentationSettings.LowSpec || i < 4) Visual(_skill.prefab, position + new Vector3(spread,0,0), .6f);
-                    if (_bloom) _lineTargets.Add(new Target(target));
+                    if (_bloom) _lineTargets.Add(target);
                     else
                     {
-                        var pending = new Target(target);
                         yield return Delay(.17f);
                         if (i==0) Sound(.5f);
-                        if(pending.Alive) Hit(pending.Monster,1m,position);
+                        Hit(target, 1m);
                         yield return Delay(.01f);
                     }
                 }
                 if (_bloom)
                 {
                     yield return Delay(.17f); Sound(.6f,volley==0?1f:1.08f);
-                    foreach(var pending in _lineTargets) if(pending.Alive) Hit(pending.Monster,(decimal)_skill.bloomAreaPowerMultiplier,pending.Monster.FootPosition);
+                    foreach (var pending in _lineTargets) Hit(pending, _areaMultiplier);
                 }
                 yield return Delay(_bloom ? .38f : .4f);
             }
@@ -395,10 +395,11 @@ namespace KingdomIdle.MageTower
             while (Valid && emitted < Hits)
             {
                 if (moving && TryFindTarget(out var target)) center = Vector3.MoveTowards(center, target.FootPosition, 2.8f * Time.deltaTime);
+                if (!Valid) yield break;
                 if (visual != null) visual.transform.position = center;
                 if (tick <= 0)
                 {
-                    Area(center, _skill.radius, NormalMultiplier, slow: moving ? 0 : _skill.slowFraction);
+                    Area(center, _skill.radius, _attack.Coefficient, slow: moving ? 0 : _skill.slowFraction);
                     emitted++; tick += _skill.tickInterval;
                 }
                 yield return null; tick -= Time.deltaTime;
@@ -415,7 +416,7 @@ namespace KingdomIdle.MageTower
                 Visual(_skill.prefab, _initial, .65f);
                 yield return Delay(.17f); if (!Valid) yield break;
                 Sound(.45f,.82f);
-                Area(_initial, _skill.radius, NormalMultiplier, stun: _skill.controlDuration);
+                Area(_initial, _skill.radius, _attack.Coefficient, stun: _skill.controlDuration);
                 yield return Delay(.28f);
             }
         }
@@ -449,19 +450,12 @@ namespace KingdomIdle.MageTower
             yield return Delay(.09f); if (!Valid) yield break;
             // Preserve the former meteor's heavy impact sound after its catalog merge.
             Sound(.75f,.78f,"Fire_Tornado_SFX"); ImpactShake(9, .28f);
-            Area(_initial, _skill.bloomRadius, (decimal)_skill.bloomPowerMultiplier, ground: true);
+            Area(_initial, _skill.bloomRadius, _attack.Coefficient, ground: true);
             float nextTick = Time.time;
             while (Valid && Time.time < groundEnd)
             {
                 bool damageTick = Time.time >= nextTick;
-                Collect(_initial, _skill.bloomGroundRadius, _targets, _colliders, ground: true, groundAspect: .42f);
-                for (int i = 0; i < _targets.Count && Valid; i++)
-                {
-                    var monster = _targets[i];
-                    if (damageTick && i < _skill.bloomMaxTargets) Hit(monster, (decimal)_skill.bloomAreaPowerMultiplier, _initial);
-                    MonsterCCState.Apply(monster, CrowdControlKind.Slow, Mathf.Min(.12f, groundEnd - Time.time),
-                        _skill.bloomSlowFraction, slowStyle: SlowVisualKind.Molten);
-                }
+                MeteorGround(damageTick, groundEnd - Time.time);
                 if (damageTick) nextTick += _skill.bloomTickInterval;
                 yield return null;
             }
@@ -470,33 +464,58 @@ namespace KingdomIdle.MageTower
 #endif
         }
 
+        // 장판 피해의 대상 상한은 지속 감속에 적용하지 않는다.
+        private void MeteorGround(bool damageTick, float remaining)
+        {
+            if (!Valid) return;
+            Collect(_initial, _skill.bloomGroundRadius, _targets, ground: true, groundAspect: .42f);
+            for (int i = 0; i < _targets.Count && Valid; i++)
+            {
+                var target = _targets[i];
+                if (!target.Alive) continue;
+                if (damageTick && i < _skill.bloomMaxTargets && !Hit(target, _areaMultiplier)) continue;
+                MonsterCCState.Apply(target.Monster, CrowdControlKind.Slow, Mathf.Min(.12f, remaining),
+                    _skill.bloomSlowFraction, slowStyle: SlowVisualKind.Molten, skillId: _skill.id);
+            }
+        }
+
         private IEnumerator Sanctuary()
         {
             Visual(_skill.prefab, _initial, Hits * _skill.tickInterval + .64f);
             yield return Delay(.32f);
             for (int i = 0; i < Hits && Valid; i++)
             {
-                Player lowest = null; double ratio = 1;
-                foreach (var player in UserManager.Instance.GetPlayers())
-                {
-                    if (player == null || player.playerStatus == null || player.playerStatus.HP <= 0 ||
-                        (player.VfxFootPosition - _initial).sqrMagnitude > _skill.radius * _skill.radius) continue;
-                    double candidate = (double)player.playerStatus.HP / player.playerStatus.MaxHP;
-                    if (candidate < ratio) { lowest = player; ratio = candidate; }
-                }
-                if (lowest != null)
-                {
-                    long hpBefore = lowest.playerStatus.HP;
-                    lowest.Heal(BalanceMath.Damage(_power, NormalMultiplier));
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-                    MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.playerStatus.HP - hpBefore, _bloom);
-#endif
-                    Vector3 foot = lowest.VfxFootPosition;
-                    Visual(_skill.secondaryPrefab, foot, .5f, follow: lowest.transform, followOffset: foot - lowest.transform.position);
-                }
+                HealPulse();
                 yield return Delay(_skill.tickInterval);
             }
             yield return Delay(.32f);
+        }
+
+        private void HealPulse()
+        {
+            if (!Valid || !MageTowerManager.AdvanceParty(_set) || !Valid) return;
+            var players = UserManager.Instance?.GetPlayers();
+            if (players == null) return;
+            Player lowest = null; double ratio = 1;
+            foreach (var player in players)
+            {
+                if (player == null || player.playerStatus == null || player.Combatant.Health.IsDead ||
+                    (player.VfxFootPosition - _initial).sqrMagnitude > _skill.radius * _skill.radius) continue;
+                double candidate = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
+                if (candidate < ratio) { lowest = player; ratio = candidate; }
+            }
+            if (lowest == null) return;
+            int life = lowest.LifeGeneration;
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+            long hpBefore = lowest.Combatant.Health.CurrentHP;
+#endif
+            lowest.Heal(BalanceMath.Damage(_attack.Power, _attack.Coefficient));
+            if (!Valid || lowest == null || lowest.LifeGeneration != life || lowest.Combatant.Health.IsDead) return;
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+            MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.Combatant.Health.CurrentHP - hpBefore, _bloom);
+#endif
+            Vector3 foot = lowest.VfxFootPosition;
+            Visual(_skill.secondaryPrefab, foot, .5f, follow: lowest.transform, followOffset: foot - lowest.transform.position);
         }
 
         private IEnumerator Void()
@@ -508,18 +527,20 @@ namespace KingdomIdle.MageTower
             while (Valid && ticks < Hits)
             {
                 int hitCount = 0;
-                Collect(center, _skill.PullRadius, _targets, _colliders);
-                foreach (var monster in _targets)
+                Collect(center, _skill.PullRadius, _targets);
+                foreach (var target in _targets)
                 {
-                    if (!IsAlive(monster)) continue;
+                    if (!Valid) yield break;
+                    if (!target.Alive) continue;
+                    var monster = target.Monster;
                     Vector3 delta = center - monster.FootPosition;
                     // Suction reaches 50% beyond the visible rim; damage retains its authored radius.
                     if (delta.sqrMagnitude > _skill.PullRadius*_skill.PullRadius) continue;
                     if (delta.sqrMagnitude > .04f) monster.ApplyKnockback(delta, Mathf.Min(1.6f, delta.magnitude * 3));
                     if (tickTimer <= 0 && delta.sqrMagnitude <= _skill.radius * _skill.radius && hitCount++ < _skill.maxTargets)
                     {
-                        Hit(monster, NormalMultiplier, center);
-                        MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, _skill.slowFraction, slowStyle: SlowVisualKind.Void);
+                        if (!Hit(target, _attack.Coefficient)) continue;
+                        MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, _skill.slowFraction, slowStyle: SlowVisualKind.Void, skillId: _skill.id);
                     }
                 }
                 if (tickTimer <= 0) { ticks++; tickTimer += _skill.tickInterval; }
@@ -528,7 +549,7 @@ namespace KingdomIdle.MageTower
             if (!Valid) yield break;
             yield return Delay(Mathf.Max(0,tickTimer));
             Visual(_skill.secondaryPrefab, center + Vector3.up*.5f, .6f);
-            Area(center, _skill.radius, NormalMultiplier * (decimal)_skill.secondaryPowerRatio);
+            Area(center, _skill.radius, _secondaryMultiplier);
             yield return Delay(.6f);
         }
 

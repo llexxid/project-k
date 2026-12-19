@@ -9,7 +9,6 @@ using KingdomIdle.Combat;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Scripts.Monster;
-using System.Reflection;
 using Scripts.Core;
 using Scripts.Core.Manager;
 using Scripts.Core.SO;
@@ -128,8 +127,8 @@ namespace KingdomIdle.UGUI
             RequireIsolation();
             var background = Object.FindFirstObjectByType<StageBackgroundController>();
             if (!Ready || background == null || Camera.main == null) throw new InvalidOperationException("No live simulation battle.");
-            var foreground = CombatMotion.Players.Where(p => p != null && !p.IsDead).SelectMany(p => p.GetComponentsInChildren<SpriteRenderer>()).Cast<Renderer>()
-                .Concat(CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead).SelectMany(m => m.GetComponentsInChildren<SpriteRenderer>()))
+            var foreground = CombatMotion.Players.Where(p => p != null && !p.Combatant.Health.IsDead).SelectMany(p => p.GetComponentsInChildren<SpriteRenderer>()).Cast<Renderer>()
+                .Concat(CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead).SelectMany(m => m.GetComponentsInChildren<SpriteRenderer>()))
                 .Concat(Object.FindObjectsByType<PooledSpellVfx>(FindObjectsSortMode.None).Where(v => v.isActiveAndEnabled).SelectMany(v => v.GetComponentsInChildren<SpriteRenderer>()))
                 .Where(r => r.enabled && r.gameObject.activeInHierarchy).Distinct().ToArray();
             if (onlyForeground != null) foreground = onlyForeground;
@@ -167,8 +166,8 @@ namespace KingdomIdle.UGUI
                     sorting, renderWidth = width, renderHeight = height, deviceWidth = Screen.width, deviceHeight = Screen.height,
                     sampledFrame, sameFrame = sampledFrame == Time.frameCount, opaqueForegroundPixels = opaque, backgroundChangedOpaquePixels = changed,
                     bodyAndEffectRenderers = foreground.Length, backgroundRenderers = scenery.Length, background.CurrentPresetId,
-                    actorFeet = CombatMotion.Players.Where(p => p != null && !p.IsDead).Select(p => new { kind = "player", x = p.VfxFootPosition.x, y = p.VfxFootPosition.y, radius = CombatMotion.PlayerRadius })
-                        .Concat(CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead).Select(m => new { kind = "enemy", x = m.FootPosition.x, y = m.FootPosition.y, radius = m.BodyRadius })).ToArray(),
+                    actorFeet = CombatMotion.Players.Where(p => p != null && !p.Combatant.Health.IsDead).Select(p => new { kind = "player", x = p.VfxFootPosition.x, y = p.VfxFootPosition.y, radius = CombatMotion.PlayerRadius })
+                        .Concat(CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead).Select(m => new { kind = "enemy", x = m.FootPosition.x, y = m.FootPosition.y, radius = m.BodyRadius })).ToArray(),
                     method = "Actual phone GPU, same frozen live frame. Foreground opaque mask from RGB-invariant black/white matte renders; compare full backdrop at RGB tolerance 3. Render resolution capped to 540-wide at the actual phone aspect; no display override." };
             }
             finally
@@ -184,8 +183,8 @@ namespace KingdomIdle.UGUI
         static long flashHpBefore;
         static long CurrentHp(Monster target)
         {
-            var stat = (Monster.MonsterStat)typeof(Monster).GetField("_stat", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
-            return stat._hp + stat._extraHp;
+            var health = target.Combatant.Health;
+            return checked(health.CurrentHP + health.ExtraHP);
         }
         static float FlashAmount(SpriteRenderer renderer)
         {
@@ -197,7 +196,7 @@ namespace KingdomIdle.UGUI
             RequireIsolation(); Time.timeScale = 0;
             if (phase == "baseline")
             {
-                flashTarget = CombatMotion.Monsters.Where(m => m != null && m.MonAction != eMonsterAction.Dead && CurrentHp(m) > 1 &&
+                flashTarget = CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead && CurrentHp(m) > 1 &&
                     m.GetComponent<MonsterHitFlash>() != null && m.GetComponentsInChildren<SpriteRenderer>().Any(r => r.enabled && r.sprite != null &&
                         r.sharedMaterial != null && r.sharedMaterial.shader.name == "Shader Graphs/MonsterHitEffect"))
                     .OrderByDescending(CurrentHp).FirstOrDefault();
@@ -209,10 +208,10 @@ namespace KingdomIdle.UGUI
                 flashTarget.GetComponent<MonsterHitFlash>().ResetFlash();
             }
             else if (phase != "active" && phase != "restored") throw new ArgumentException("Unknown hit-flash phase.");
-            if (flashTarget == null || flashTarget.MonAction == eMonsterAction.Dead) throw new InvalidOperationException("The controlled hit-flash target is no longer alive.");
+            if (flashTarget == null || flashTarget.Combatant.Health.IsDead) throw new InvalidOperationException("The controlled hit-flash target is no longer alive.");
             if (phase == "active")
             {
-                var owner = CombatMotion.Players.First(p => p != null && !p.IsDead);
+                var owner = CombatMotion.Players.First(p => p != null && !p.Combatant.Health.IsDead);
                 bool survived = flashTarget.TakeDamage(new ActiveSkill.DamageProxy(1, owner));
                 if (!survived || CurrentHp(flashTarget) != flashHpBefore - 1)
                     throw new InvalidOperationException("Real TakeDamage did not apply exactly 1 HP to the controlled enemy.");

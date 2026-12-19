@@ -59,8 +59,15 @@ namespace KingdomIdle.Balance
             return count;
         }
         public static long Stat(long basis, long equipment, long passive, int goldLevel, decimal aura, int accountLevel, int reincarnationLevel)
-            => Math.Max(1, Round(checked(basis + equipment + passive) * GoldMultiplier(goldLevel) *
-                (1m + aura + .002m * (Clamp(accountLevel, 1, AccountCap) - 1) + .01m * Clamp(reincarnationLevel, 0, ReincarnationCap))));
+            => ScaledStat((decimal)basis + equipment + passive, goldLevel, aura, accountLevel, reincarnationLevel, 1m, 1m);
+
+        internal static decimal AccountRate(int level) => .002m * (Clamp(level, 1, AccountCap) - 1);
+        internal static decimal ReincarnationRate(int level) => .01m * Clamp(level, 0, ReincarnationCap);
+
+        internal static long ScaledStat(decimal basis, int goldLevel, decimal aura, int accountLevel,
+            int reincarnationLevel, decimal additive, decimal multiplier)
+            => Math.Max(1, Round(basis * GoldMultiplier(goldLevel) *
+                (1m + aura + AccountRate(accountLevel) + ReincarnationRate(reincarnationLevel)) * additive * multiplier));
         public static long Damage(long attack, decimal multiplier) => Math.Max(1, Round(checked(attack * multiplier)));
         public static long WeaponAttack(long basis, int level) => checked(basis + Floor(basis * .10m * level));
         public static long MageDamage(long basis, int enhance, int awaken)

@@ -39,6 +39,7 @@ namespace Scripts.Core
         public bool UsesMainWaveBatch { get; set; }
         public bool IsRepeatHunt { get; set; }
         public int LastKillSequence { get; private set; }
+        internal long SetGeneration { get; private set; }
         internal StageSpawnController SpawnController { get; } = new();
         
         private IStageRule _rule;
@@ -91,6 +92,7 @@ namespace Scripts.Core
         private void StartSet(StageActionSequence actionSequence)
         {
             _actionSequence = actionSequence ?? throw new ArgumentNullException(nameof(actionSequence));
+            SetGeneration++;
             IsRunning = true;
             IsBattleRunning = false;
             HasPendingResult = false;

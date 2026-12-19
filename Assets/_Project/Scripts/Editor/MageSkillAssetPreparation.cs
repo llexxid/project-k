@@ -115,7 +115,14 @@ public static class MageSkillAssetPreparation
             string folder="Assets/MageTower/SO/"+keys[id];EnsureFolder(folder);
             string path=folder+"/MageTowerSkill_"+keys[id]+".asset";
             var skill=AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>(path);
-            if(skill==null){skill=ScriptableObject.CreateInstance<MageTowerSkillSO>();AssetDatabase.CreateAsset(skill,path);}
+            if(skill==null)
+            {
+                skill=ScriptableObject.CreateInstance<MageTowerSkillSO>();
+                // 공격형은 SO 기본값을 쓰고, 기존 에셋의 수동 설정은 재생성 시에도 보존한다.
+                if((MageSpellKind)id==MageSpellKind.Sanctuary)
+                    skill.criticalChance=skill.bloomCriticalChance=skill.criticalDamage=0;
+                AssetDatabase.CreateAsset(skill,path);
+            }
             skill.id=id;skill.nameEng=keys[id];skill.nameKor=names[id];skill.spellKind=(MageSpellKind)id;
             skill.description=descriptions[id];
             skill.basePower=powers[id];skill.baseCooldown=cooldowns[id];skill.baseHits=hits[id];skill.radius=radii[id];skill.tickInterval=ticks[id];skill.duration=hits[id]*ticks[id];skill.maxTargets=caps[id];
@@ -201,10 +208,13 @@ public static class MageSkillAssetPreparation
             if(previous.StartsWith("Assets/Generated/ComfyUI/MageTower/",StringComparison.Ordinal))
             {string error=AssetDatabase.MoveAsset(previous,target);if(!string.IsNullOrEmpty(error))throw new IOException(error);}
         }
-        string source=id==0?Generated+"/pilot-finish/core-resize/0.png":Generated+"/icons/"+id.ToString("00")+"-"+key+"/icon48.png";
-        if(id==3) source="AI/comfyui/mage-skills/20260916-combat/Starfall-v1/icon48.png";
-        if(key=="VenomMist" || key=="StoneSeal" || key=="Sanctuary") source="AI/comfyui/mage-skills/20260918-playability/v2/"+key+(target.Contains("_Bloom")?"_Bloom":"")+".png";
-        if(id==0 || id==3) source="AI/comfyui/mage-vfx/revision6/icons/"+key+".png";
+        string source=id switch
+        {
+            0 => "AI/comfyui/mage-skills/20261001-lightning/Lightning.png",
+            3 => "AI/comfyui/mage-vfx/revision6/icons/"+key+".png",
+            4 or 5 or 7 => "AI/comfyui/mage-skills/20260918-playability/v2/"+key+".png",
+            _ => Generated+"/icons/"+id.ToString("00")+"-"+key+"/icon48.png"
+        };
         CopyChanged(source,target);AssetDatabase.ImportAsset(target,ImportAssetOptions.ForceSynchronousImport);
         var importer=(TextureImporter)AssetImporter.GetAtPath(target);
         importer.textureType=TextureImporterType.Sprite;importer.spriteImportMode=SpriteImportMode.Single;importer.spritePixelsPerUnit=48;

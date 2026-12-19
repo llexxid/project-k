@@ -1,4 +1,5 @@
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using Scripts.Core;
 using System.Collections.Generic;
 using System.Linq;
@@ -60,9 +61,8 @@ namespace KingdomIdle.UGUI
         private const float CharTickInterval = 0.2f;
         private static KACharacterSheetView _charSheet;   // 종합 시트(실시간 HP 갱신용)
         private static bool _statDetailOpen;
-        private static PlayerStatus _shownStatus;
-        private static bool _statsDirty;
-        private static PlayerStatus.StatBreakdown _shownAttack, _shownHealth;
+        private static Combatant _shownCombatant;
+        private static bool _statsDirty, _detailDirty;
         private static Image _charPortraitInner;
 
         /// <summary>초기 idle 스프라이트 기준 1px당 표시 크기 (고정 스케일)</summary>
@@ -92,6 +92,7 @@ namespace KingdomIdle.UGUI
             if (view == null) return;
 
             UnsubscribeStageEvents();
+            PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
             _view = view;
             _contentPage = null;
             NumberNotationBinding.Bind(view, Refresh);
@@ -103,6 +104,7 @@ namespace KingdomIdle.UGUI
                 {
                     UnsubscribeCharTick();
                     UnsubscribeStageEvents();
+                    PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
                     if (EquipmentManager.Instance != null) EquipmentManager.Instance.OnActionCompleted -= OnEquipmentActionCompleted;
                     if (_mgr != null) _mgr.OnJobChangeCompleted -= OnJobChangeCompleted;
                     EconomyBridge.OnAmountChanged -= OnFragmentWalletChanged;
@@ -124,6 +126,7 @@ namespace KingdomIdle.UGUI
 
             _players = _mgr.GetPlayers();
             _displayedFragments = _mgr.GetFragments();
+            PartyPassiveEffectController.PermanentInputsChanged += OnPermanentInputsChanged;
             _displayedJobs = _players.Select(p => p != null ? p.playerStatus?.JobName : null).ToArray();
             _stageEvents = Scripts.Core.Manager.StageManager.Instance;
             if (_stageEvents != null) _stageEvents.OnStageEnter += OnPartyApplied;
@@ -415,20 +418,16 @@ namespace KingdomIdle.UGUI
             FeatureGuideAnchor.Bind(sheet.skillsRoot, Direction.GameDirectTarget.ArmySkills);
 
             var ps = player.playerStatus;
-            _shownStatus = ps;
-            _shownStatus.OnStatsChanged += MarkStatsDirty;
+            _shownCombatant = player.Combatant;
+            _shownCombatant.StatsChanged += MarkStatsDirty;
+            _shownCombatant.Effects.Changed += MarkDetailDirty;
             _statsDirty = false;
 
             // 직업명 + 칩 값
             if (sheet.jobLabel != null) sheet.jobLabel.text = JobData.GetDisplayName(ps.JobName);
-            if (sheet.atkValueLabel != null) sheet.atkValueLabel.text = NumberNotation.Format(ps.Atk);
-            if (sheet.moveValueLabel != null) sheet.moveValueLabel.text = ps.MovSpeed.ToString();
+            if (sheet.atkValueLabel != null) sheet.atkValueLabel.text = NumberNotation.Format(player.Combatant.Stats.Final.Attack);
+            if (sheet.moveValueLabel != null) sheet.moveValueLabel.text = player.Combatant.Stats.Final.MoveSpeed.ToString();
             UpdateHpBar(player, sheet);
-
-            // 상세 스탯 방정식 (탭 가능한 항 + 설명 팝업)
-            _shownAttack = ps.AtkBreakdown(); _shownHealth = ps.MaxHPBreakdown();
-            BuildStatEquation(sheet, sheet.atkEqRow, _shownAttack, atk: true);
-            BuildStatEquation(sheet, sheet.hpEqRow, _shownHealth, atk: false);
 
             // 스탯 블록 = 버튼 → 상세 롤다운 토글
             _statDetailOpen = false;
@@ -484,12 +483,12 @@ namespace KingdomIdle.UGUI
         private static void UpdateHpBar(Player player, KACharacterSheetView sheet)
         {
             if (player == null || sheet == null || player.playerStatus == null) return;
-            long maxHp = player.playerStatus.MaxHP;
-            float ratio = Mathf.Clamp01(player.HPRatio);
-            long curHp = player.playerStatus.HP;
+            long maxHp = player.Combatant.Stats.Final.MaxHP;
+            float ratio = Mathf.Clamp01(player.Combatant.Health.Ratio);
+            long curHp = player.Combatant.Health.CurrentHP;
             if (sheet.hpFill != null)
             {
-                ShieldHealthBar.Set(sheet.hpFill, ratio, player.IsDead ? 0 : player.ShieldHP, maxHp);
+                ShieldHealthBar.Set(sheet.hpFill, ratio, player.Combatant.Health.IsDead ? 0 : player.Combatant.Health.ShieldHP, maxHp);
                 // 초록(가득) → 노랑 → 빨강(위험)
                 Color full = new Color(0.42f, 0.85f, 0.35f, 1f);
                 Color low = new Color(0.88f, 0.25f, 0.2f, 1f);
@@ -497,7 +496,7 @@ namespace KingdomIdle.UGUI
             }
             if (sheet.hpValueLabel != null)
                 sheet.hpValueLabel.text = $"{NumberNotation.Format(curHp)} / {NumberNotation.Format(maxHp)}" +
-                    (player.ShieldHP > 0 ? $"  <color=#F5FAFF>+{NumberNotation.Format(player.ShieldHP)}</color>" : "");
+                    (player.Combatant.Health.ShieldHP > 0 ? $"  <color=#F5FAFF>+{NumberNotation.Format(player.Combatant.Health.ShieldHP)}</color>" : "");
         }
 
         /// <summary>스탯 블록 롤다운 토글.</summary>
@@ -506,6 +505,8 @@ namespace KingdomIdle.UGUI
             if (_charSheet == null || _charSheet.detailRoot == null) return;
             _statDetailOpen = !_statDetailOpen;
             _charSheet.detailRoot.SetActive(_statDetailOpen);
+            if (_statDetailOpen) RefreshDetail();
+            else _charSheet.CloseDetail();
             if (_charSheet.expandArrow != null)
                 _charSheet.expandArrow.localRotation = Quaternion.Euler(0f, 0f, _statDetailOpen ? 180f : 0f);
             // 스크롤 콘텐츠 재배치 (롤다운 펼침/접힘 반영)
@@ -513,54 +514,33 @@ namespace KingdomIdle.UGUI
             if (contentRt != null) UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(contentRt);
         }
 
-        /// <summary>방정식 컨테이너에 탭 가능한 항 + 연산자 라벨을 채운다: (base + equip + passive) × mult × (1+rate) = final.</summary>
-        private static void BuildStatEquation(KACharacterSheetView sheet, RectTransform container, PlayerStatus.StatBreakdown b, bool atk)
+        private static void OnPermanentInputsChanged()
         {
-            if (container == null) return;
-            ClearChildren(container);
-            string kind = atk ? "공격력" : "체력";
-
-            AddOperator(container, "(");
-            AddTerm(sheet, container, NumberNotation.Format(b.Base), $"전직 기본 {kind}");
-            if (b.Equip != 0) { AddOperator(container, "+"); AddTerm(sheet, container, NumberNotation.Format(b.Equip), $"장비 {kind}"); }
-            if (b.Passive != 0) { AddOperator(container, "+"); AddTerm(sheet, container, NumberNotation.Format(b.Passive), $"패시브 {kind}"); }
-            AddOperator(container, ")");
-            if (b.HasBuff) { AddOperator(container, "×"); AddTerm(sheet, container, (1m+b.AuraRate+b.AccountRate+b.ReincarnationRate).ToString("0.###"), $"가산 보너스: 오라 {b.AuraRate:P1} + 계정 {b.AccountRate:P1} + 환생 {b.ReincarnationRate:P1}"); }
-            if (b.HasEnhance) { AddOperator(container, "×"); AddTerm(sheet, container, b.GrowthMultiplier.ToString("0.###"), $"골드 강화: 레벨당 1.025배 누적"); }
-            AddOperator(container, "=");
-            AddTerm(sheet, container, NumberNotation.Format(b.Final), $"최종 {kind}");
+            if (_view == null) return;
+            MarkDetailDirty();
+            if (_contentPage != typeof(KAJobDetailView) || UIManager.Instance == null) return;
+            // 같은 응답에서 상세 화면 자체가 교체되면 예약도 함께 취소한다.
+            UIManager.Instance.FrameTick -= RefreshJobComparison;
+            UIManager.Instance.FrameTick += RefreshJobComparison;
         }
 
-        private static void AddTerm(KACharacterSheetView sheet, RectTransform container, string text, string explanation)
+        private static void RefreshJobComparison()
         {
-            var prefab = Cat != null ? Cat.itemStatTerm : null;
-            if (prefab == null) return;
-            var go = Object.Instantiate(prefab, container, false);
-            var term = go.GetComponent<StatTermView>();
-            if (term != null) term.Set(text, explanation, (expl, _) => ShowTermPopup(sheet, expl));
+            if (UIManager.Instance != null) UIManager.Instance.FrameTick -= RefreshJobComparison;
+            if (_view == null || _contentPage != typeof(KAJobDetailView) || _detailJob == null) return;
+            var detail = _view.content.GetComponentInChildren<KAJobDetailView>();
+            if (detail != null) BuildStatCompareTable(detail.compareTable, GetCurrentPlayer(), _detailJob);
         }
 
-        private static void AddOperator(RectTransform container, string op)
-        {
-            var go = new GameObject("Op", typeof(RectTransform));
-            go.layer = 5;
-            var rt = (RectTransform)go.transform;
-            rt.SetParent(container, false);
-            var t = go.AddComponent<TextMeshProUGUI>();
-            if (UIManager.Instance != null && UIManager.Instance.Catalog != null)
-                t.font = UIManager.Instance.Catalog.defaultFont;
-            t.text = op; t.fontSize = 26f; t.color = UguiTheme.TextSecondary;
-            t.alignment = TextAlignmentOptions.Center; t.raycastTarget = false;
-            t.fontStyle = FontStyles.Bold;
-            var le = go.AddComponent<LayoutElement>();
-            le.preferredWidth = op == "(" || op == ")" ? 14f : 26f; le.preferredHeight = 44f;
-        }
+        private static void MarkDetailDirty() => _detailDirty = _statDetailOpen;
 
-        private static void ShowTermPopup(KACharacterSheetView sheet, string explanation)
+        private static void RefreshDetail()
         {
-            if (sheet == null || sheet.termPopup == null) return;
-            sheet.termPopup.SetActive(true);
-            if (sheet.termPopupLabel != null) sheet.termPopupLabel.text = explanation;
+            _detailDirty = false;
+            if (!_statDetailOpen || _charSheet == null || !_charSheet.detailRoot.activeInHierarchy) return;
+            var player = GetCurrentPlayer();
+            if (player != null && player.Combatant == _shownCombatant)
+                _charSheet.RefreshDetail(player, Cat.itemStatTerm);
         }
 
         private static void SubscribeCharTick()
@@ -573,8 +553,14 @@ namespace KingdomIdle.UGUI
 
         private static void UnsubscribeCharTick()
         {
-            if (_shownStatus != null) _shownStatus.OnStatsChanged -= MarkStatsDirty;
-            _shownStatus = null;
+            if (_shownCombatant != null)
+            {
+                _shownCombatant.StatsChanged -= MarkStatsDirty;
+                _shownCombatant.Effects.Changed -= MarkDetailDirty;
+            }
+            _statDetailOpen = _detailDirty = false;
+            _shownCombatant = null;
+            if (UIManager.Instance != null) UIManager.Instance.FrameTick -= RefreshJobComparison;
             if (!_charTickSubscribed) return;
             if (UIManager.Instance != null)
                 UIManager.Instance.FrameTick -= OnCharTick;
@@ -583,6 +569,8 @@ namespace KingdomIdle.UGUI
 
         private static void OnCharTick()
         {
+            // 스탯과 출처가 함께 바뀌어도 다음 화면 갱신에 한 번만 반영한다.
+            if (_detailDirty) RefreshDetail();
             _charTickTimer += Time.unscaledDeltaTime;
             if (_charTickTimer < CharTickInterval) return;
             _charTickTimer = 0f;
@@ -598,19 +586,20 @@ namespace KingdomIdle.UGUI
                 {
                     _statsDirty = false;
                     var ps = p.playerStatus;
-                    _charSheet.atkValueLabel.text = NumberNotation.Format(ps.Atk);
-                    _charSheet.moveValueLabel.text = ps.MovSpeed.ToString();
+                    _charSheet.atkValueLabel.text = NumberNotation.Format(p.Combatant.Stats.Final.Attack);
+                    _charSheet.moveValueLabel.text = p.Combatant.Stats.Final.MoveSpeed.ToString();
                     _charSheet.jobLabel.text = JobData.GetDisplayName(ps.JobName);
-                    var attack = ps.AtkBreakdown(); var health = ps.MaxHPBreakdown();
-                    if (!_shownAttack.Equals(attack)) { _shownAttack = attack; BuildStatEquation(_charSheet, _charSheet.atkEqRow, attack, true); }
-                    if (!_shownHealth.Equals(health)) { _shownHealth = health; BuildStatEquation(_charSheet, _charSheet.hpEqRow, health, false); }
                 }
             }
 
             // Job portraits are stable; promotion rebuilds this view through the army event.
         }
 
-        private static void MarkStatsDirty() => _statsDirty = true;
+        private static void MarkStatsDirty()
+        {
+            _statsDirty = true;
+            MarkDetailDirty();
+        }
 
         // ══════════════════════════════════════
         //  장비 (인벤토리 내 장비만 표시)
@@ -1288,27 +1277,19 @@ namespace KingdomIdle.UGUI
         private static void BuildStatCompareTable(RectTransform table, Player player, JobData job)
         {
             if(table==null || player==null) return;
-            ClearChildren(table);
-            var current=player.playerStatus;var state=LocalProgression.State;
-            decimal attackAura=0,healthAura=0;
-            foreach(var member in UserManager.Instance.GetPlayers().Take(3))
-            {
-                string name=member==player?job.jobName:state.Jobs.TryGetValue(member.PlayerIndex,out var selected)?selected:member.playerStatus.JobName;
-                if(name=="Knight" || name=="Elite_Knight")healthAura+=.1m;
-                if(name=="Archer" || name=="Elite_Archer")attackAura+=.1m;
-                if(name=="Mage" || name=="Elite_Mage"){attackAura+=.05m;healthAura+=.05m;}
-            }
-            var weapon=player.PlayerEquipmentManager?.GetSlotEquipment(eEquipmentSlot.Weapon);
-            bool retain=weapon!=null && weapon.baseData.IsAllowedForJob(job.jobName);
-            long attack=BalanceMath.Stat(job.atk,retain?weapon.GetFinalAtk():0,0,state.AttackLevel,attackAura,state.AccountLevel,state.ReincarnationLevel);
-            long health=BalanceMath.Stat(job.maxHP,retain?weapon.GetFinalMaxHP():0,0,state.HealthLevel,healthAura,state.AccountLevel,state.ReincarnationLevel);
-            AddCompareRow(table,"스탯","현재","적용 후","변화",UguiTheme.TextSecondary,UguiTheme.TextSecondary,isHead:true);
-            AddStatCompareRow(table,"HP",current.MaxHP,health,true);
-            AddStatCompareRow(table,"공격력",current.Atk,attack,true);
-            AddStatCompareRow(table,"이동 속도",(decimal)current.MovSpeed,(decimal)job.movSpeed,true);
-    }
+            int row = 0;
+            var current = player.Combatant.Stats.Permanent;
+            var preview = PartyPassiveEffectController.Preview(player, job);
+            SetCompareRow(table,row++,"스탯","현재","적용 후","변화",UguiTheme.TextSecondary,UguiTheme.TextSecondary,isHead:true);
+            SetStatCompareRow(table,row++,"HP",current.MaxHP,preview.MaxHP,true);
+            SetStatCompareRow(table,row++,"공격력",current.Attack,preview.Attack,true);
+            SetStatCompareRow(table,row++,"방어력",current.Defense,preview.Defense,true);
+            SetStatCompareRow(table,row++,"치명타 확률",current.CriticalChance,preview.CriticalChance,true,"%");
+            SetStatCompareRow(table,row++,"치명타 피해",current.CriticalDamage,preview.CriticalDamage,true,"%");
+            SetStatCompareRow(table,row++,"이동 속도",(decimal)current.MoveSpeed,(decimal)preview.MoveSpeed,true);
+        }
 
-        private static void AddStatCompareRow(RectTransform table, string name, decimal curVal, decimal newVal, bool higherIsBetter, string suffix = "")
+        private static void SetStatCompareRow(RectTransform table, int row, string name, decimal curVal, decimal newVal, bool higherIsBetter, string suffix = "")
         {
             decimal diff = newVal - curVal;
             string diffText;
@@ -1323,21 +1304,22 @@ namespace KingdomIdle.UGUI
                 bool isUp = diff > 0m;
                 bool isGood = isUp == higherIsBetter;
                 string arrow = isUp ? "+" : "-";
-                diffText = $"{arrow}{NumberNotation.Format(System.Math.Abs(diff))}{suffix}";
+                diffText = $"{arrow}{NumberNotation.Format(System.Math.Abs(diff))}{(suffix == "%" ? "%p" : suffix)}";
                 diffColor = isGood ? UguiTheme.SuccessGreenBright : UguiTheme.WarnRed;
             }
 
-            AddCompareRow(table, name, $"{NumberNotation.Format(curVal)}{suffix}", $"{NumberNotation.Format(newVal)}{suffix}", diffText,
+            SetCompareRow(table, row, name, $"{NumberNotation.Format(curVal)}{suffix}", $"{NumberNotation.Format(newVal)}{suffix}", diffText,
                 new Color(1f, 1f, 1f, 0.85f), diffColor, isHead: false);
         }
 
-        private static void AddCompareRow(RectTransform table, string c0, string c1, string c2, string c3,
+        private static void SetCompareRow(RectTransform table, int row, string c0, string c1, string c2, string c3,
             Color normalColor, Color diffColor, bool isHead)
         {
             var cat = Cat;
             if (cat == null || cat.itemStatCompareRow == null) return;
 
-            var go = Object.Instantiate(cat.itemStatCompareRow, table, false);
+            var go = row < table.childCount ? table.GetChild(row).gameObject :
+                Object.Instantiate(cat.itemStatCompareRow, table, false);
             var view = go.GetComponent<StatCompareRowView>();
             if (view == null) { Object.Destroy(go); return; }
             view.Set(c0, c1, c2, c3, normalColor, diffColor, isHead);

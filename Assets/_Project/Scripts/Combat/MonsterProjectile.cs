@@ -1,12 +1,11 @@
 using System.Collections.Generic;
-using Scripts.Core.inteface;
 using Scripts.Monster;
 using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
     /// <summary>Pooled flight; captured damage is applied only on arrival.</summary>
-    public sealed class MonsterProjectile : MonoBehaviour, IAttackable
+    public sealed class MonsterProjectile : MonoBehaviour
     {
         private static readonly Dictionary<GameObject, Stack<MonsterProjectile>> Pools = new();
         private GameObject _prefab;
@@ -16,17 +15,16 @@ namespace KingdomIdle.Combat
         private Vector3 _start, _destination;
         private float _elapsed, _duration, _arc, _angleOffset, _spinSpeed;
         private bool _flying;
-        public ulong damage { get; private set; }
-        public Vector3 attackerPos => transform.position;
-        public GameObject gameobj => gameObject;
-        public bool Attack(IDamageable target) => target != null && target.TakeDamage(this);
+        private AttackSnapshot _attack;
+        private CombatSet _set;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() => Pools.Clear();
 
-        public static void Launch(GameObject prefab, Monster owner, Player target, Vector3 start, float speed, float arc, float angleOffset)
+        internal static void Launch(GameObject prefab, Monster owner, Player target, Vector3 start, float speed,
+            float arc, float angleOffset, in AttackSnapshot attack, CombatSet set)
         {
-            if (prefab == null || owner == null || target == null || target.IsDead) return;
+            if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
             MonsterProjectile shot = null;
             while (pool.Count > 0 && shot == null) shot = pool.Pop();
@@ -39,7 +37,7 @@ namespace KingdomIdle.Combat
             }
             shot._owner = owner; shot._ownerGeneration = owner.AllocGen;
             shot._target = target; shot._targetGeneration = target.LifeGeneration;
-            shot.damage = owner.damage;
+            shot._attack = attack; shot._set = set;
             shot._start = start; shot._destination = target.transform.position + Vector3.up * .35f;
             // shortcut: one authored bomb prefab; use projectile data if bomb variants are added.
             bool bomb = prefab.name == "GoblinBomb_Flight";
@@ -54,8 +52,8 @@ namespace KingdomIdle.Combat
         private void Update()
         {
             if (!_flying) return;
-            if (_owner == null || !_owner.isActiveAndEnabled || _owner.AllocGen != _ownerGeneration ||
-                _target == null || !_target.isActiveAndEnabled || _target.IsDead || _target.LifeGeneration != _targetGeneration)
+            if (!_set.IsCurrent || _owner == null || !_owner.isActiveAndEnabled || _owner.AllocGen != _ownerGeneration ||
+                _target == null || !_target.isActiveAndEnabled || _target.Combatant.Health.IsDead || _target.LifeGeneration != _targetGeneration)
             { Release(); return; }
             _elapsed += Time.deltaTime;
             float t = Mathf.Clamp01(_elapsed / _duration);
@@ -68,10 +66,13 @@ namespace KingdomIdle.Combat
             else if (direction.sqrMagnitude > .00001f)
                 transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - _angleOffset);
             if (t < 1) return;
+            if (!Monster.AdvanceTarget(_target, _targetGeneration) || !_set.IsCurrent ||
+                _owner == null || !_owner.isActiveAndEnabled || _owner.AllocGen != _ownerGeneration)
+            { Release(); return; }
             if (Vector2.Distance(_target.transform.position + Vector3.up * .35f, _destination) <= .48f)
             {
                 CombatDiagnostics.Record("projectile-hit", this, _target);
-                _target.TakeDamage(this);
+                _target.TakeHit(_attack, out _);
             }
             else CombatDiagnostics.Record("projectile-miss",this,_target);
             Release();
@@ -79,7 +80,7 @@ namespace KingdomIdle.Combat
 
         private void Release()
         {
-            _flying = false; _owner = null; _target = null;
+            _flying = false; _owner = null; _target = null; _set = default;
             gameObject.SetActive(false);
             if (_prefab != null && Pools.TryGetValue(_prefab, out var pool)) pool.Push(this);
         }

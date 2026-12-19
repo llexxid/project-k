@@ -273,10 +273,9 @@ namespace KingdomIdle.UGUI
                 var player = _players[i];
                 if (player == null || player.playerStatus == null) continue;
 
-                // PlayerStatus.HP는 전투 중 갱신되지 않는 스냅샷 — 실제 체력은 Player.HPRatio가 진실
-                bool dead = player.IsDead || !player.gameObject.activeInHierarchy;
-                ShieldHealthBar.Set(_view.members[i]?.hpFill, dead ? 0f : player.HPRatio,
-                    dead ? 0 : player.ShieldHP, player.playerStatus.MaxHP);
+                bool dead = player.Combatant.Health.IsDead || !player.gameObject.activeInHierarchy;
+                ShieldHealthBar.Set(_view.members[i]?.hpFill, dead ? 0f : player.Combatant.Health.Ratio,
+                    dead ? 0 : player.Combatant.Health.ShieldHP, player.Combatant.Stats.Final.MaxHP);
 
                 var img = _view.members[i]?.portraitImage;
                 if (img != null)

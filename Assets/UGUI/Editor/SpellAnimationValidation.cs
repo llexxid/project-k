@@ -142,7 +142,7 @@ namespace KingdomIdle.UGUI.Editor
                 stage.BeginStage((eStage)0x20003000A);
                 float ready = Time.time + 2;
                 while (Time.time < ready || stage.CurrentRunState != eStageRunState.Running || mage.IsOnCooldown(0)) yield return null;
-                if(id==7){var p=UserManager.Instance.GetPlayers()[0];p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.playerStatus.MaxHP/2),p));}
+                if(id==7){var p=UserManager.Instance.GetPlayers()[0];p.TakeDamage(new ActiveSkill.DamageProxy((ulong)(p.Combatant.Stats.Final.MaxHP/2),p));}
                 if(id==3 && !bloom && mage.CastSkillAt(0,MageTowerTargeting.BattleCenter()))throw new Exception("Random starfall consumed drag");
                 MageSkillDiagnostics.Events.Clear();
                 if (!mage.CastSkill(0)) throw new Exception("Cast rejected " + variant);
@@ -150,7 +150,7 @@ namespace KingdomIdle.UGUI.Editor
                 var frames = new HashSet<string>();
                 float firstDamage = -1;
                 float peakOffset=0,peakSlow=0,afterLeavingSlow=-1;
-                var actors=CombatMotion.Monsters.Where(m=>m!=null&&m.MonAction!=eMonsterAction.Dead).Take(3).ToArray();
+                var actors=CombatMotion.Monsters.Where(m=>m!=null&&!m.Combatant.Health.IsDead).Take(3).ToArray();
                 var names=actors.Select(m=>m.name).ToArray();
                 var begin=MageSkillDiagnostics.Events.First(e=>e.kind=="begin");
                 var center=new Vector3(begin.x,begin.y,0);
@@ -172,7 +172,7 @@ namespace KingdomIdle.UGUI.Editor
                     if(meteor && actors.Length>0)
                     {
                         PlaceDurable(actors[0],center+Vector3.right*(Time.time-start<2.6f?0:2.5f));
-                        float slow=actors[0].GetComponent<MonsterCCState>()?.SlowFraction??0;
+                        float slow=(float)(actors[0].Combatant.Effects.Find(StatusType.Slow)?.Strength??0);
                         if(Time.time-start<2.6f)peakSlow=Mathf.Max(peakSlow,slow);
                         if(Time.time-start>2.85f && Time.time-start<3.2f)afterLeavingSlow=slow;
                     }
@@ -222,11 +222,16 @@ namespace KingdomIdle.UGUI.Editor
         }
         static void PlaceDurable(Monster monster,Vector3 point)
         {
-            if(monster==null || monster.MonAction==eMonsterAction.Dead)return;
+            if(monster==null || monster.Combatant.Health.IsDead)return;
             monster.InterruptBehaviourTree();
             monster.transform.position+=point-monster.FootPosition;
-            var field=typeof(Monster).GetField("_stat",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
-            var stat=(Monster.MonsterStat)field.GetValue(monster);stat._hp=stat._maxHp=100000000;field.SetValue(monster,stat);
+            var input = monster.Combatant.Stats.Input;
+            if (input.MaxHP != 100000000)
+            {
+                input.MaxHP = 100000000;
+                monster.Combatant.SetInput(input);
+            }
+            monster.Combatant.Heal(input.MaxHP);
         }
         static void Capture(string name)
         {

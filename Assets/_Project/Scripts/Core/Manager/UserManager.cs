@@ -1,4 +1,5 @@
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using Cysharp.Threading.Tasks.Triggers;
 using KingdomIdle.KingdomArmy;
 using Scripts.Core;
@@ -790,11 +791,13 @@ namespace Scripts.Core
 			_refreshWaiters = new List<Action<bool>>();
 			if (onDone != null) _refreshWaiters.Add(onDone);
 			bool finished = false;
+			bool Current() => this != null && NetworkManager.Instance == network && network.AccountGeneration == generation &&
+				LocalProgression.AccountGeneration == localGeneration;
 			void Finish(bool ok)
 			{
 				if (finished) return;
 				finished = true;
-				if (this == null || NetworkManager.Instance != network || network.AccountGeneration != generation || LocalProgression.AccountGeneration != localGeneration) return;
+				if (!Current()) return;
 				var waiters = _refreshWaiters; _refreshWaiters = null;
 				if (!ok && EconomyBatchProgression.Available) EconomyBatchProgression.MarkUnknown("서버 상태를 확인하지 못했습니다. 다시 연결해 주세요.");
 				foreach (var waiter in waiters)
@@ -803,9 +806,14 @@ namespace Scripts.Core
 			network.Call<OnGetUserStateRequestDTO, OnGetUserStateResponseDTO>(new OnGetUserStateRequestDTO(),
 				response =>
 				{
-					bool ok = ApplyServerPlayerData(response);
-					EquipmentManager.Instance?.RestoreEquipment();
-					KingdomIdle.MageTower.MageTowerManager.Instance?.NotifyCommitted();
+					if (finished || !Current()) return;
+					bool ok;
+					using (PartyPassiveEffectController.BeginChange())
+					{
+						ok = ApplyServerPlayerData(response);
+						if (ok && Current()) RestorePartyInputs();
+					}
+					if (ok && Current()) KingdomIdle.MageTower.MageTowerManager.Instance?.NotifyCommitted();
 					Finish(ok);
 				},
 				error =>
@@ -849,6 +857,14 @@ namespace Scripts.Core
 			JobTreeQuery tree = _jobTreeDataFromServer.Find(t => t.Index == characterIndex);
 			return tree?.JobList;
 		}
+		private void RestorePartyInputs()
+		{
+			foreach (var player in GetPlayers()) player?.GetComponent<ChangeJob>()?.ApplySavedJob();
+			EquipmentManager.Instance?.RestoreEquipment();
+			StatEnhanceManager.Instance?.ApplyToAllPlayers();
+			PartyPassiveEffectController.Refresh();
+		}
+
 		public void CreateCharacter()
 		{
 			// ── [Login 우회 폴백] 서버 캐릭터 데이터가 없으면 기본값 사용 ──
@@ -905,23 +921,6 @@ namespace Scripts.Core
 			EquipmentManager.Instance.RegisterPlayer(p3);
 			++i;
 
-obj1.GetComponent<ChangeJob>().ChangeJobByCode(_characterDataFromServer[0].JobCode);
-			obj2.GetComponent<ChangeJob>().ChangeJobByCode(_characterDataFromServer[1].JobCode);
-			obj3.GetComponent<ChangeJob>().ChangeJobByCode(_characterDataFromServer[2].JobCode);
-
-			_user.ConnectCharacters(p1);
-			_user.ConnectCharacters(p2);
-			_user.ConnectCharacters(p3);
-
-			// 글로벌 강화 보너스 적용
-			if (StatEnhanceManager.Instance != null)
-				StatEnhanceManager.Instance.ApplyToAllPlayers();
-
-			ChangeJob.RefreshPartyAura();
-            foreach (var p in _user._players) p.RefillHP();
-            EquipmentManager.Instance.RestoreEquipment();
-
-
             bool imported = LocalProgression.Execute("inventory-mage-import-once", state => {
                 if (state.Modules.ContainsKey("inventory-imported") && state.Modules.ContainsKey("mage-imported")) return false;
                 if (!state.Modules.ContainsKey("inventory-imported"))
@@ -959,7 +958,11 @@ obj1.GetComponent<ChangeJob>().ChangeJobByCode(_characterDataFromServer[0].JobCo
                 KingdomIdle.UGUI.UIManager.Instance?.ShowToast("기존 장비·마법 데이터를 이관하지 못했습니다. 원본은 보존되어 있습니다. 재접속 후 다시 시도해 주세요.");
                 throw new InvalidOperationException("Progression migration incomplete; battle start withheld.");
             }
-            EquipmentManager.Instance.RestoreEquipment();
+            _user.ConnectCharacters(p1);
+            _user.ConnectCharacters(p2);
+            _user.ConnectCharacters(p3);
+            using (PartyPassiveEffectController.BeginChange()) RestorePartyInputs();
+            foreach (var player in _user._players) player.RefillHP();
             KingdomIdle.MageTower.MageTowerManager.Instance?.NotifyCommitted();
 
 		}

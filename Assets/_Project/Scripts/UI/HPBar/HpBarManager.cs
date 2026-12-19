@@ -99,7 +99,7 @@ public sealed class HpBarManager : MonoBehaviour
 
         if (_bindings.TryGetValue(monster, out Binding existing))
         {
-            existing.Slider.SetValueWithoutNotify(monster.GetHpRatio());
+            existing.Slider.SetValueWithoutNotify(monster.Combatant.Health.Ratio);
             return;
         }
 
@@ -132,7 +132,7 @@ public sealed class HpBarManager : MonoBehaviour
             binding.Slider.SetValueWithoutNotify(Mathf.Clamp01(ratio));
 
         monster.OnHpChanged += binding.HpChangedHandler;
-        slider.SetValueWithoutNotify(monster.GetHpRatio());
+        slider.SetValueWithoutNotify(monster.Combatant.Health.Ratio);
         rectTransform.anchoredPosition = Vector2.zero;
         rectTransform.localScale = Vector3.one;
 

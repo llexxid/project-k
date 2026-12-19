@@ -1,108 +1,63 @@
-using System.Collections.Generic;
-using UnityEngine;
-using Scripts.Core;
 using Scripts.Monster;
+using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
     public enum CrowdControlKind { None = 0, Stun = 1, Slow = 2 }
     public enum SlowVisualKind { Generic, Venom, Void, Molten }
 
-    /// <summary>Independent control clocks; the strongest live slow wins without stacking.</summary>
+    /// <summary>효과 적용과 연출 연결만 담당한다. 강도와 잔여 시간은 전투원의 효과 목록에서 읽는다.</summary>
     [DisallowMultipleComponent]
     public sealed class MonsterCCState : MonoBehaviour
     {
-        private struct Slow { public float Amount, Until; public SlowVisualKind Style; }
-        private readonly List<Slow> _slows = new(4);
         private Monster _monster;
-        private int _allocGen;
-        private float _stunUntil;
-        private bool _active, _stunned;
         private PooledSpellVfx _statusVfx;
         private int _statusVfxGen;
-        public bool IsStunned => _active && _stunned;
-        public float SlowFraction { get; private set; }
-        public SlowVisualKind SlowStyle { get; private set; }
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-        public string DiagnosticKind => _stunned ? "Stun" : _active ? "Slow" : "None";
-        public float DiagnosticRemaining
+
+        private void Awake()
         {
-            get
-            {
-                float end = _stunUntil;
-                foreach (var slow in _slows) end = Mathf.Max(end, slow.Until);
-                return _active ? Mathf.Max(0, end - Time.time) : 0;
-            }
+            _monster = GetComponent<Monster>();
+            _monster.Combatant.Effects.Changed += Refresh;
         }
-#endif
-        public static void Apply(Monster monster, CrowdControlKind kind, float duration, float slowPercent,
-            GameObject statusVfxPrefab = null, Vector3 statusVfxOffset = default, SlowVisualKind slowStyle = SlowVisualKind.Generic)
+
+        private void OnDestroy()
         {
-            if (monster == null || !monster.isActiveAndEnabled || monster.MonAction == eMonsterAction.Dead ||
-                kind == CrowdControlKind.None || duration <= 0) return;
-            var state = monster.GetComponent<MonsterCCState>() ?? monster.gameObject.AddComponent<MonsterCCState>();
-            if (state._active && state._allocGen != monster.AllocGen) state.Release();
-            state._monster = monster; state._allocGen = monster.AllocGen;
-            state._active = true; state.enabled = true;
-            if (kind == CrowdControlKind.Stun)
-                state._stunUntil = Mathf.Max(state._stunUntil, Time.time + duration);
-            else
-            {
-                float amount = Mathf.Clamp(slowPercent, 0, .8f);
-                bool found = false;
-                for (int i = 0; i < state._slows.Count; i++)
-                {
-                    var slow = state._slows[i];
-                    if (!Mathf.Approximately(slow.Amount, amount) || slow.Style != slowStyle) continue;
-                    slow.Until = Mathf.Max(slow.Until, Time.time + duration);
-                    state._slows[i] = slow; found = true; break;
-                }
-                if (!found && amount > 0) state._slows.Add(new Slow { Amount = amount, Until = Time.time + duration, Style = slowStyle });
-            }
-            state.Refresh();
-            CombatStatusVisuals.Ensure(monster);
+            if (_monster != null) _monster.Combatant.Effects.Changed -= Refresh;
+        }
+
+        public static void Apply(Monster monster, CrowdControlKind kind, float duration, float slowPercent,
+            GameObject statusVfxPrefab = null, Vector3 statusVfxOffset = default, SlowVisualKind slowStyle = SlowVisualKind.Generic,
+            EffectSource sourceKind = EffectSource.MageTower, int skillId = 0, long sourceId = 0)
+        {
+            if (monster == null || kind == CrowdControlKind.None || duration <= 0 ||
+                (kind == CrowdControlKind.Slow && slowPercent <= 0)) return;
+            var set = CombatSet.Capture();
+            if (!monster.AdvanceCombat() || !set.IsCurrent) return;
+            int life = monster.AllocGen;
+            var view = monster.GetComponent<MonsterCCState>() ?? monster.gameObject.AddComponent<MonsterCCState>();
+            bool stun = kind == CrowdControlKind.Stun;
+            monster.Combatant.Effects.ApplyControl(stun ? StatusType.Stun : StatusType.Slow,
+                CombatMotion.DurationUs(duration), stun ? 0 : (decimal)slowPercent, (int)slowStyle, sourceKind, skillId, sourceId);
+            if (!monster.isActiveAndEnabled || life != monster.AllocGen || monster.Combatant.Health.IsDead || !set.IsCurrent) return;
             if (statusVfxPrefab != null)
             {
-                if (state._statusVfx != null) state._statusVfx.Release(state._statusVfxGen);
-                state._statusVfx = PooledSpellVfx.Spawn(statusVfxPrefab, monster.transform.position + statusVfxOffset,
+                if (view._statusVfx != null) view._statusVfx.Release(view._statusVfxGen);
+                view._statusVfx = PooledSpellVfx.Spawn(statusVfxPrefab, monster.transform.position + statusVfxOffset,
                     duration, monster.transform, statusVfxOffset);
-                state._statusVfxGen = state._statusVfx != null ? state._statusVfx.SpawnGen : 0;
+                view._statusVfxGen = view._statusVfx != null ? view._statusVfx.SpawnGen : 0;
             }
         }
+
         private void Refresh()
         {
-            float strongest = 0;
-            SlowStyle = SlowVisualKind.Generic;
-            for (int i = _slows.Count - 1; i >= 0; i--)
-                if (_slows[i].Until <= Time.time) _slows.RemoveAt(i);
-                else if (_slows[i].Amount > strongest) { strongest = _slows[i].Amount; SlowStyle = _slows[i].Style; }
-            SlowFraction = strongest;
-            _monster.SpeedMultiplier = 1 - strongest;
-            bool stun = Time.time < _stunUntil;
-            if (stun && !_stunned) _monster.InterruptBehaviourTree();
-            else if (!stun && _stunned) _monster.RestartBehaviourTree();
-            _stunned = stun;
-            if (!stun && _slows.Count == 0) Release();
+            enabled = (_monster.Combatant.Effects.State & (CombatState.Stun | CombatState.Slow)) != 0;
         }
-        private void Update()
+
+        private void OnDisable()
         {
-            if (_monster == null || _monster.AllocGen != _allocGen || _monster.MonAction == eMonsterAction.Dead)
-                Release();
-            else Refresh();
-        }
-        private void OnDisable() { if (_active) Release(); }
-        private void Release()
-        {
-            _active = false;
-            if (_monster != null && _monster.AllocGen == _allocGen && _monster.MonAction != eMonsterAction.Dead)
-            {
-                _monster.SpeedMultiplier = 1;
-                if (_stunned) _monster.RestartBehaviourTree();
-            }
-            _stunned = false; _stunUntil = 0; _slows.Clear();
-            SlowFraction = 0; SlowStyle = SlowVisualKind.Generic;
-            if (_statusVfx != null) { _statusVfx.Release(_statusVfxGen); _statusVfx = null; }
-            enabled = false;
+            if (_statusVfx == null) return;
+            _statusVfx.Release(_statusVfxGen);
+            _statusVfx = null;
         }
     }
 }

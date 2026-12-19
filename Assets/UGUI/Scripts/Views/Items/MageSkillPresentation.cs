@@ -56,7 +56,7 @@ namespace KingdomIdle.UGUI
         {
             if (awakening >= skill.maxAwakeningLevel) return "최대 각성입니다.";
             int next = awakening + 1;
-            long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PartyAttack : 0;
+            long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PermanentPartyAttack : 0;
             long before = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack);
             long after = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, next, partyAttack);
             float factor = bloom ? skill.bloomCooldownMultiplier : 1;

@@ -1,4 +1,5 @@
 using UnityEngine;
+using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 using KingdomIdle.Balance;
 
@@ -15,6 +16,7 @@ namespace KingdomIdle.UGUI
         private static MageTowerDetailPopupView _view;
         private static int _skillId;
         private static MageTowerManager _subscribedManager;
+        private static long _displayedPartyAttack;
 
         public static bool IsOpen => _view != null && _view.gameObject.activeSelf;
 
@@ -107,28 +109,24 @@ namespace KingdomIdle.UGUI
                 }
             }
 
-            int eLv = mgr.GetEnhanceLevel(_skillId);
             int aLv = mgr.GetAwakeningLevel(_skillId);
-            long effDmg = mgr.GetEffectiveDamage(_skillId);
+            bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
+            RefreshPower(mgr, so);
             float effCd = mgr.GetEffectiveCooldown(_skillId);
 
             string powerLabel = so.IsHealing ? "회복" : "피해";
             if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 1회 {powerLabel}: {NumberNotation.Format(so.BaseDamage)}";
             if (_view.lblBaseCd != null) _view.lblBaseCd.text = $"기본 재사용 대기시간: {so.baseCooldown:0.##}초";
-            if (_view.lblEffDmg != null) _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, effDmg, mgr.IsBloomEnabled(_skillId)) +
-                $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영";
             if (_view.lblEffCd != null) _view.lblEffCd.text = $"적용 재사용 대기시간: {effCd:0.##}초";
 
             RefreshEnhancement(mgr, so);
 
             if (_view.awakeningEffects != null) _view.awakeningEffects.text = MageSkillPresentation.AwakeningEffects(so, aLv, mgr.IsBloomEnabled(_skillId));
-            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, mgr.IsBloomEnabled(_skillId));
             // awaken
             if (_view.lblAwkLevel != null) _view.lblAwkLevel.text = $"각성 레벨: {aLv} / {so.maxAwakeningLevel}";
             RefreshAwakening(mgr, so);
 
             bool bloomUnlocked = mgr.IsBloomUnlocked(_skillId);
-            bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
             if (_view.bloomTitle != null) _view.bloomTitle.text = $"개화: {so.bloomName}";
             if (_view.bloomDescription != null) _view.bloomDescription.text = so.bloomDescription;
             if (_view.bloomStatus != null) _view.bloomStatus.text = bloomUnlocked
@@ -142,6 +140,31 @@ namespace KingdomIdle.UGUI
             if (_view.lblResetRefund != null) _view.lblResetRefund.text = mgr.CanReset(_skillId)
                 ? $"강화 초기화 시 지식 {NumberNotation.Format(refund)} 반환 (80%)" : "강화한 스킬만 초기화할 수 있습니다.";
             if (mgr.IsBusy) SetPending();
+        }
+
+        private static void OnPermanentInputsChanged()
+        {
+            var mgr = MageTowerManager.Instance;
+            if (!IsOpen || mgr == null || _displayedPartyAttack == mgr.PermanentPartyAttack) return;
+            var so = mgr.GetSkillById(_skillId);
+            if (so != null) RefreshPower(mgr, so);
+        }
+
+        private static void RefreshPower(MageTowerManager mgr, MageTowerSkillSO so)
+        {
+            _displayedPartyAttack = mgr.PermanentPartyAttack;
+            int eLv = mgr.GetEnhanceLevel(_skillId);
+            int aLv = mgr.GetAwakeningLevel(_skillId);
+            bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
+            long effDmg = mgr.GetEffectiveDamage(_skillId);
+            if (_view.lblEffDmg != null)
+            {
+                string critical = so.IsHealing ? "" :
+                    $"\n치명타 확률 {so.CriticalChanceFor(bloomEnabled):0.##}% · 치명타 피해 {so.criticalDamage:0.##}%";
+                _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, effDmg, bloomEnabled) +
+                    $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영" + critical;
+            }
+            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, mgr.IsBloomEnabled(_skillId));
         }
 
         private static void RefreshEnhancement(MageTowerManager mgr, MageTowerSkillSO so)
@@ -254,6 +277,7 @@ namespace KingdomIdle.UGUI
             Unsubscribe();
             if (mgr == null) return;
             _subscribedManager = mgr;
+            PartyPassiveEffectController.PermanentInputsChanged += OnPermanentInputsChanged;
             mgr.OnActionCompleted += OnActionCompleted;
             mgr.OnStateChanged += RefreshContent;
             EconomyBatchProgression.Changed += OnProjectionChanged;
@@ -262,6 +286,7 @@ namespace KingdomIdle.UGUI
 
         private static void Unsubscribe()
         {
+            PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
             if (_subscribedManager != null)
             {
                 _subscribedManager.OnActionCompleted -= OnActionCompleted;

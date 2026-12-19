@@ -133,7 +133,12 @@ namespace Scripts.Core.Parser
             var ruby = UniqueRows(book, "RubyBalance", "Difficulty", "EnemyIndex");
             var rubyRewards = UniqueRows(book, "RubyRewards", "Difficulty");
             var definitions = Rows(book, "StageDefinitions").ToArray();
-            var entries = Rows(book, "StageMonsters").ToArray();
+            var entries = Rows(book, "StageMonsters").Select(x =>
+            {
+                long defense = x.row.Table.Columns.Contains("Defense") && ReadOptionalString(x.row, "Defense").Length > 0
+                    ? Whole(x.row, "Defense", "StageMonsters", x.n) : 0;
+                return (x.row, x.n, defense);
+            }).ToArray();
             foreach (var stage in stages)
             {
                 var (row, n) = definitions.Single(x => ReadEnum<eStageType>(x.row, "StageType", "StageDefinitions", x.n) == stage.StageType &&
@@ -163,7 +168,7 @@ namespace Scripts.Core.Parser
                     long money = sheet == "RubyBalance" ? 0 : Whole(stat.row, "GoldEach", sheet, stat.n);
                     long exp = sheet == "RubyBalance" ? 0 : Whole(stat.row, "ExpEach", sheet, stat.n);
                     float interval = sheet == "RubyBalance" ? ReadFloat(stat.row, "AttackIntervalSec", sheet, stat.n) : info.AttackIntervalSec;
-                    var combat = new StageEnemyData(hp, attack, money, exp, info.MoveSpeed, interval);
+                    var combat = new StageEnemyData(hp, attack, money, exp, info.MoveSpeed, interval, source.defense);
                     if (!combat.IsValid) throw RowError(sheet, stat.n, "HP·공격력·이동·공격 간격은 양수, 보상은 0 이상이어야 합니다.");
                     stage.Monsters[i] = entry.WithCombat(combat);
                     if (sheet == "RubyBalance" && (ReadRequiredString(stat.row, "MonsterName", sheet, stat.n) != entry.MonsterType.ToString() || !entry.IsBoss || entry.Count != 1))

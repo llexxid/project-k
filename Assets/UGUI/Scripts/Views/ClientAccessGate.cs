@@ -150,6 +150,10 @@ namespace KingdomIdle.UGUI
                 await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
                 return true;
             }
+            catch (OperationCanceledException) when (!IsCurrent || _lifetime.IsCancellationRequested)
+            {
+                return false;
+            }
             catch (Exception ex)
             {
                 if (!IsCurrent) return false;
@@ -158,9 +162,9 @@ namespace KingdomIdle.UGUI
                 _panel.gameObject.SetActive(true);
                 _dim.color = UguiTheme.DimHeavy;
                 _title.text = Localize("리소스 준비 실패", "Resources unavailable");
-                _message.text = ex is RemoteContentStartupException { CheckingRelease: true }
-                    ? Localize("리소스 릴리스를 확인하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
-                        "Could not verify the resource release.\nCheck your internet connection and try again.")
+                _message.text = ex is RemoteContentStartupException { CheckingCatalog: true }
+                    ? Localize("리소스 업데이트를 확인하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+                        "Could not check for resource updates.\nCheck your internet connection and try again.")
                     : Localize("리소스를 다운로드하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
                         "Could not download resources.\nCheck your internet connection and try again.");
                 _retryLabel.text = Localize("다시 시도", "Retry");

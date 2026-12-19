@@ -1,6 +1,7 @@
 using System.Collections;
 using Scripts.Core.Manager;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -122,6 +123,29 @@ namespace KingdomIdle.MageTower
         /// <summary>화면(뷰포트) 안에 살아있는 몬스터가 하나라도 있는지 — AutoCastAll 프레임 프리체크.</summary>
         private bool AnyMonsterOnScreen() => MageTowerSpellCast.TryFindTarget(out _);
 
+        // 피해 콜백에서 편성이 바뀌더라도 같은 전투원을 건너뛰거나 두 번 진행하지 않는다.
+        internal static bool AdvanceParty(CombatSet set)
+        {
+            if (!set.IsCurrent) return false;
+            var players = UserManager.Instance?.GetPlayers();
+            if (players == null) return true;
+            using var lease = UnityEngine.Pool.ListPool<(Player player, int life)>.Get(out var party);
+            for (int i = 0; i < players.Count; i++)
+            {
+                var player = players[i];
+                if (player != null) party.Add((player, player.LifeGeneration));
+            }
+            long now = CombatMotion.NowUs;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var (player, life) = party[i];
+                if (player == null || player.LifeGeneration != life || player.Combatant.Health.IsDead) continue;
+                player.Combatant.Tick(now);
+                if (!set.IsCurrent) return false;
+            }
+            return true;
+        }
+
         public bool IsAutoEnabled() => _autoEnabled;
         public void SetAutoEnabled(bool enabled) { if (_autoEnabled == enabled) return; _autoEnabled = enabled; OnStateChanged?.Invoke(); }
 
@@ -181,25 +205,29 @@ namespace KingdomIdle.MageTower
         // ===== 스탯 계산 =====
         public long GetEffectiveDamage(int skillId)
         {
-            var so = GetSkillById(skillId);
-            if (so == null) return 0;
-            int eLv = GetEnhanceLevel(skillId);
-            int aLv = GetAwakeningLevel(skillId);
-            return BalanceMath.MageDamage((long)so.BaseDamage, eLv, aLv, PartyAttack);
+            var skill = GetSkillById(skillId);
+            return skill == null ? 0 : Power(skill, GetAwakeningLevel(skillId), PermanentPartyAttack);
         }
 
-        // Include every equipped party member, even while down: a death must not shrink
-        // the tower's progression bonus. Casts snapshot the value once at their start.
-        public long PartyAttack
+        private long Power(MageTowerSkillSO skill, int awakening, long partyAttack) =>
+            BalanceMath.MageDamage((long)skill.BaseDamage, GetEnhanceLevel(skill.id), awakening, partyAttack);
+
+        public long PermanentPartyAttack => SumPartyAttack(false);
+
+        // 전투 중 쓰러진 파티원도 기존 편성의 공격력 합에 포함한다.
+        private static long SumPartyAttack(bool casting)
         {
-            get
+            var players = UserManager.Instance?.GetPlayers();
+            if (players == null) return 0;
+            long total = 0;
+            for (int i = 0; i < players.Count; i++)
             {
-                long total = 0;
-                var players = Scripts.Core.UserManager.Instance?.GetPlayers();
-                if (players != null) foreach (var player in players)
-                    if (player != null && player.playerStatus != null) total = checked(total + player.playerStatus.Atk);
-                return total;
+                var player = players[i];
+                if (player == null || player.playerStatus == null) continue;
+                var stats = player.Combatant.Stats;
+                total = checked(total + (casting ? stats.Final.Attack : stats.Permanent.Attack));
             }
+            return total;
         }
 
         public float GetEffectiveCooldown(int skillId)
@@ -418,6 +446,10 @@ namespace KingdomIdle.MageTower
             int skillId = _equipped[slotIndex];
             var skill = GetSkillById(skillId);
             if (skill == null || skill.prefab == null || !IsOwned(skillId)) return false;
+            var set = CombatSet.Capture();
+            string battle = LocalProgression.State.ActiveBattleId;
+            if (!AdvanceParty(set)) return false;
+            bool bloom = IsBloomEnabled(skillId);
             Scripts.Monster.Monster target = null;
             if (skill.IsHealing)
             {
@@ -427,18 +459,24 @@ namespace KingdomIdle.MageTower
                     position = healPoint;
                 }
             }
-            else if (skill.spellKind == MageSpellKind.ArcaneVolley && !IsBloomEnabled(skillId))
+            else if (skill.spellKind == MageSpellKind.ArcaneVolley && !bloom)
             {
                 if (!MageTowerSpellCast.TryFindTarget(out _)) return false;
                 position = MageTowerTargeting.BattleCenter();
             }
-            else if (!position.HasValue && !MageTowerSpellCast.TryFindTarget(skill, out target, IsBloomEnabled(skillId))) return false;
+            else if (!position.HasValue && !MageTowerSpellCast.TryFindTarget(skill, out target, bloom)) return false;
+            // 후보의 만료 피해로 세트가 끝났거나 같은 슬롯을 먼저 사용했으면 기록도 남기지 않는다.
+            if (!set.IsCurrent || StageManager.Instance?.CurrentRunState != eStageRunState.Running ||
+                LocalProgression.State.ActiveBattleId != battle || _equipped[slotIndex] != skillId ||
+                IsOnCooldown(slotIndex) || _casting[slotIndex] || !IsOwned(skillId) || bloom != IsBloomEnabled(skillId)) return false;
+            int awakening = GetAwakeningLevel(skillId);
+            long power = Power(skill, awakening, SumPartyAttack(true));
             // 기간 경계 저장이 거절되면 미집계 시전이나 쿨다운 소비 없이 다시 시도할 수 있다.
             if (!LocalProgression.RecordSkillCast(skillId)) return false;
             _casting[slotIndex] = true;
             _cooldowns[slotIndex] = _cooldownTimers[slotIndex] = GetEffectiveCooldown(skillId);
             _skillCooldowns[skillId] = _skillCooldownTimers[skillId] = _cooldownTimers[slotIndex];
-            var cast = new MageTowerSpellCast(this, skill, GetEffectiveDamage(skillId), GetAwakeningLevel(skillId), IsBloomEnabled(skillId), target, position);
+            var cast = new MageTowerSpellCast(this, skill, power, awakening, bloom, set, target, position);
             _activeSpells[slotIndex] = cast;
             OnCastingChanged?.Invoke(slotIndex, true);
             StartCoroutine(RunCast(slotIndex, cast));
@@ -490,10 +528,11 @@ namespace KingdomIdle.MageTower
                 e => RejectServerResult(info, "bloom", e));
             return MageActionResult.Pending;
         }
-        public decimal SingleTargetDps(int id)
+        public decimal SingleTargetDps(int id, long permanentPartyAttack)
         {
             var skill = GetSkillById(id); if (skill == null) return 0;
-            return GetEffectiveDamage(id) * MageSkillRules.SingleTargetPowerUnits(skill, GetAwakeningLevel(id), IsBloomEnabled(id)) / (decimal)GetEffectiveCooldown(id);
+            int awakening = GetAwakeningLevel(id);
+            return Power(skill, awakening, permanentPartyAttack) * MageSkillRules.SingleTargetPowerUnits(skill, awakening, IsBloomEnabled(id)) / (decimal)GetEffectiveCooldown(id);
         }
 
         public bool CanReset(int id) => IsOwned(id) && GetEnhanceLevel(id) > 0;
