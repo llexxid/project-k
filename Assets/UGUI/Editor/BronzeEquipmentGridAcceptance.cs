@@ -139,7 +139,9 @@ namespace KingdomIdle.UGUI.Editor
             var equipment = catalogEquipment.Where(data => data.CanBeRewarded).ToArray();
             check(equipment.Length == 12 && equipment.Select(data => data.rarity).Distinct().Count() == 3,
                 "Name fixture reads all twelve active normal, rare and epic catalog assets without changing them");
-            foreach (float width in new[] { 210f, 225f })
+            check(card.nameLabel.enableAutoSizing && card.nameLabel.fontSizeMin == 32f && card.nameLabel.fontSizeMax == 36f,
+                "The equipment name retains 36pt where it fits and can shrink to 32pt");
+            foreach (float width in new[] { 225f, 220f, 210f })
                 foreach (var data in catalogEquipment)
                     foreach (string name in new[] { data.DisplayName, data.DisplayName + " +" + data.maxEnhancementLevel })
                     {
@@ -148,14 +150,18 @@ namespace KingdomIdle.UGUI.Editor
                         LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
                         var label = card.nameLabel;
                         label.ForceMeshUpdate(true, true);
-                        check(label.GetParsedText() == name && !label.isTextTruncated && label.textInfo.lineCount <= 2 &&
-                            label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity).y <= label.rectTransform.rect.height + 1,
-                            width + "px " + name + " keeps the complete name and enhancement within two lines at the authored font size");
+                        var nameRect = label.rectTransform.rect;
+                        var textInfo = label.textInfo;
+                        check(label.GetParsedText() == name && !label.isTextTruncated && textInfo.lineCount is > 0 and <= 2 &&
+                            label.fontSize >= 32f && label.fontSize <= 36f &&
+                            textInfo.lineInfo[0].ascender <= nameRect.yMax + 1 &&
+                            textInfo.lineInfo[textInfo.lineCount - 1].descender >= nameRect.yMin - 1,
+                            width + "px " + name + " keeps the complete name and enhancement within two lines at 32–36pt");
                         int start = 0;
                         foreach (string word in name.Split(' '))
                         {
-                            int line = label.textInfo.characterInfo[start].lineNumber;
-                            check(Enumerable.Range(start, word.Length).All(index => label.textInfo.characterInfo[index].lineNumber == line),
+                            int line = textInfo.characterInfo[start].lineNumber;
+                            check(Enumerable.Range(start, word.Length).All(index => textInfo.characterInfo[index].lineNumber == line),
                                 width + "px " + name + " keeps the word " + word + " on one line");
                             start += word.Length + 1;
                         }

@@ -254,10 +254,16 @@ namespace KingdomIdle.UGUI.Editor
                     {
                         var name = feed.rows[0].name;
                         string previousName = name.text;
-                        name.text = "보석 지팡이"; name.ForceMeshUpdate(true, true);
-                        Check(!name.isTextTruncated && name.textInfo.characterCount >= 9 &&
-                            name.textBounds.size.x <= name.rectTransform.rect.width + 1,
-                            "Long equipment names remain readable inside simulated horizontal safe-area insets");
+                        foreach (string itemName in fixture.RewardNames)
+                        {
+                            name.text = itemName;
+                            name.ForceMeshUpdate(true, true);
+                            Check(!string.IsNullOrWhiteSpace(itemName) && !name.isTextTruncated &&
+                                name.GetParsedText() == itemName && name.textInfo.characterCount == itemName.Length &&
+                                name.textBounds.size.x <= name.rectTransform.rect.width + 1 &&
+                                name.textBounds.size.y <= name.rectTransform.rect.height + 1,
+                                "Reward fits the tablet safe area: " + itemName);
+                        }
                         name.text = previousName; name.ForceMeshUpdate(true, true);
                     }
                     fixture.Capture(System.IO.Path.Combine(output, "loot-" + spec.name + ".png"));
@@ -372,6 +378,7 @@ namespace KingdomIdle.UGUI.Editor
             public LootFeedView Feed;
             public MainScreenView Main;
             public EquipmentData[] Items;
+            public string[] RewardNames;
             public MageTowerSkillSO Skill;
             public readonly float Started = Time.realtimeSinceStartup;
 
@@ -388,6 +395,8 @@ namespace KingdomIdle.UGUI.Editor
                     var equipment = _managers.AddComponent<EquipmentManager>();
                     var database = Load<EquipmentDatabase>();
                     Set(equipment, "_database", database); EquipmentManager.Instance = equipment;
+                    RewardNames = database.equipmentList.Where(d => d != null && d.CanBeRewarded)
+                        .Select(d => d.DisplayName).Distinct().ToArray();
                     Items = Enumerable.Range(0, 3).Select(r => database.equipmentList.First(d => d != null && (int)d.rarity == r && d.icon != null && d.CanBeRewarded)).ToArray();
                     var mage = _managers.AddComponent<MageTowerManager>();
                     var registry = Load<MageTowerSkillRegistrySO>(); Set(mage, "skillRegistry", registry);

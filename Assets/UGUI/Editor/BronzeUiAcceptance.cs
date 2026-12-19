@@ -115,9 +115,19 @@ namespace KingdomIdle.UGUI.Editor
                 LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
                 rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, LayoutUtility.GetPreferredHeight(rect));
                 LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
+                // Equipment v2 moves dismantling below the upgrade details to avoid accidental taps.
                 foreach (var button in new[] { detail.detailButton, detail.enhanceButton })
-                    check(((RectTransform)button.transform).rect.height >= 132,
-                        "Inventory " + button.name + " keeps a visible label and at least 132px touch height inside its action row");
+                {
+                    bool dismantle = button == detail.detailButton;
+                    var bounds = ((RectTransform)button.transform).rect;
+                    var row = (RectTransform)button.transform.parent;
+                    var label = button.GetComponentInChildren<TMPro.TMP_Text>();
+                    check(row.name == (dismantle ? "SecondaryActions" : "ActionRow") &&
+                        bounds.height >= (dismantle ? 100 : 144) && bounds.height <= row.rect.height + 1 &&
+                        bounds.width >= 180 && label != null && !string.IsNullOrEmpty(label.text) &&
+                        label.GetPreferredValues(label.text, bounds.width, float.PositiveInfinity).y <= bounds.height + 1,
+                        "Inventory " + button.name + " retains its own row, touch target and full label");
+                }
                 var card = Object.Instantiate(catalog.itemEquipCell, fixture.transform, false).GetComponent<EquipCellView>();
                 var cardRect = (RectTransform)card.transform;
                 cardRect.sizeDelta = new Vector2(225, 284);

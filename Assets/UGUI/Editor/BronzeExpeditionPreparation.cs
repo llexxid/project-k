@@ -261,6 +261,8 @@ namespace KingdomIdle.UGUI.Editor
             Height(root.transform.Find("IconWrap"), 96);
             cell.icon.rectTransform.sizeDelta = new Vector2(96, 96);
             Type(cell.nameLabel, 36, 92);
+            cell.nameLabel.enableAutoSizing = true;
+            cell.nameLabel.fontSizeMin = 32;
             cell.nameLabel.textWrappingMode = TextWrappingModes.Normal;
             cell.nameLabel.overflowMode = TextOverflowModes.Ellipsis;
             Type(cell.subLabel, 32, 40);
