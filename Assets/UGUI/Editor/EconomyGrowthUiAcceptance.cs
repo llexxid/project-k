@@ -46,16 +46,19 @@ namespace KingdomIdle.UGUI.Editor
             {
                 fixture = new RapidTapFixture(false);
                 yield return WaitFor(fixture, () => EconomyBatchProgression.RecoveryComplete, "initial recovery");
+                yield return MageSkillAcceptance.CheckPhoenix(
+                    AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>("Assets/MageTower/SO/FireTornado/MageTowerSkill_FireTornado.asset"),
+                    AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Monster/Goblins/GoblinWorker.prefab"));
                 fixture.BuildPanel();
                 yield return null;
                 typeof(EconomyBatchProgression).GetField("_recovered", Static).SetValue(null, false);
-                fixture.CheckRecoveryLabels("결과 확인", "확인 후 육성", false);
+                fixture.CheckRecoveryLabels("결과 확인", "이전 강화", false);
                 typeof(EconomyBatchProgression).GetField("_recovered", Static).SetValue(null, true);
                 fixture.Check(EconomyBatchProgression.TryQueueGold(true, 1, null, out _) == EconomyInputStatus.PendingSave &&
                     EconomyBatchProgression.RecoverPending(_ => { }, true), "A real saved growth input enters the existing held recovery path");
                 yield return WaitFor(fixture, () => EconomyBatchProgression.RecoveryComplete && !EconomyBatchProgression.HasPendingWork, "held input persistence");
                 fixture.Check(EconomyBatchProgression.HasHeldSpending, "The unsent input stays held before explicit confirmation");
-                fixture.CheckRecoveryLabels("입력 확인", "수량·비용 확인", true);
+                fixture.CheckRecoveryLabels("내역 확인", "수량과 비용", true);
                 fixture.Check(fixture.Transport.Calls == 0 && fixture.Transport.Unexpected == 0,
                     "Recovery labels and cancelled confirmations never send HTTP");
                 LastRecoveryLabelReport = fixture.Report(true);
@@ -747,13 +750,13 @@ namespace KingdomIdle.UGUI.Editor
                                 float t = bloom ? i/16f + (reel.StartsWith("Sanctuary") ? 13 : 0) : film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
                                 battle.PreviewAt(t);
                                 if (bloom && ((reel == "Sanctuary-on" && i == 22) ||
-                                    (reel == "FireTornado-on" && i == 112) || (reel == "VoidRift-on" && i == 77)))
+                                    (reel == "FireTornado-on" && (i == 11 || i == 107))))
                                 {
                                     var sprites = battle.GetComponentsInChildren<Image>().Where(item =>
                                         item.enabled && item.sprite && item.color.a > 0 && item.rectTransform.rect.width > 12);
                                     bool visible = reel == "Sanctuary-on"
                                         ? sprites.Count(item => item.sprite.name.StartsWith("DawnPulse_")) == 2
-                                        : sprites.Any(item => item.sprite.name.StartsWith(reel == "FireTornado-on" ? "PhoenixBurst_" : "AbyssBurst_"));
+                                        : sprites.Any(item => item.sprite.name.StartsWith("PhoenixBurst_"));
                                     Check(visible, reel + " active animated impact sprites at contact");
                                 }
                                 Canvas.ForceUpdateCanvases();
@@ -962,7 +965,7 @@ namespace KingdomIdle.UGUI.Editor
                 tabs[2].Button.onClick.Invoke();
                 Capture(output,"relics");
                 var collection = _canvas.GetComponentInChildren<RelicCollection>();
-                for (int i=0;i<8;i++)
+                for (int i=0;i<16;i++)
                 {
                     collection.SetFrame(i);
                     Capture(output,"collection-"+i);
@@ -994,7 +997,7 @@ namespace KingdomIdle.UGUI.Editor
                         {
                             s.MageSkills[id]=new MageSave{Awaken=10, BloomEnabled=active};
                             return true;
-                        }) && _mage.IsBloomEnabled(id)==active,"Ten awakenings can switch bloom "+id);
+                        }) && _mage.IsBloomEnabled(id)==(active && skill.SupportsBloom) && _mage.CanSetBloom(id)==skill.SupportsBloom,"Ten awakenings respect available blooms "+id);
                         MageTowerDetailPopupController.Show(id);
                         Capture(output,"skill-"+id+(active?"-on":"-off"));
                         MageTowerDetailPopupController.Hide();
@@ -1037,6 +1040,8 @@ namespace KingdomIdle.UGUI.Editor
                 bool exited = false, recorded = false;
                 var battle=KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,
                     _=>recorded=true,()=>exited=true);
+                Check(battle.GetComponent<RectMask2D>()?.isActiveAndEnabled == true,
+                    "Raid visuals clip to the safe-area root");
                 CaptureRaid(output,battle);
                 battle.PreviewAt(5.8f);
                 battle.RequestExit();

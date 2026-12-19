@@ -35,13 +35,15 @@ namespace KingdomIdle.MageTower
             return skills[ticket];
         }
 
-        public static int HitCount(MageTowerSkillSO skill, int awakening) =>
+        // Six wingbeats replace 14 ticks × 1.12 + a 1.6 finisher at full awakening.
+        public const int PhoenixBeats = 6;
+        public const float PhoenixWindup = .4f;
+        public const float DawnWindup = .3f;
+        public static int HitCount(MageTowerSkillSO skill, int awakening, bool bloom = false) =>
+            bloom && skill.spellKind == MageSpellKind.FireTornado ? PhoenixBeats :
             BalanceMath.MageHits(skill.baseHits, awakening, skill.spellKind == MageSpellKind.FireTornado);
 
         // Combat power remains a single-target damage estimate; healing/control utility is separate.
-        public static decimal CollapseMultiplier(MageTowerSkillSO skill, bool bloom) =>
-            (decimal)skill.secondaryPowerRatio * (bloom ? (decimal)skill.bloomAreaPowerMultiplier : 1m);
-
         public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom)
         {
             if (skill.IsHealing) return 0;
@@ -49,15 +51,12 @@ namespace KingdomIdle.MageTower
                 return (decimal)skill.bloomPowerMultiplier +
                     (decimal)Math.Ceiling(skill.bloomDuration / skill.bloomTickInterval) * (decimal)skill.bloomAreaPowerMultiplier;
             if (bloom && (skill.spellKind == MageSpellKind.Lightning || skill.spellKind == MageSpellKind.IceSpike)) return (decimal)skill.bloomPowerMultiplier;
-            if (bloom && skill.spellKind == MageSpellKind.FireTornado)
-                return HitCount(skill,awakening) * (decimal)skill.bloomPowerMultiplier + (decimal)skill.bloomAreaPowerMultiplier;
             decimal units;
             switch (skill.spellKind)
             {
                 case MageSpellKind.Meteor: units = 1m + 2m * (decimal)skill.secondaryPowerRatio; break;
-                case MageSpellKind.VoidRift: return HitCount(skill, awakening) * (bloom ? (decimal)skill.bloomPowerMultiplier : 1m) +
-                    CollapseMultiplier(skill,bloom);
-                default: units = HitCount(skill, awakening); break;
+                case MageSpellKind.VoidRift: return HitCount(skill, awakening) + (decimal)skill.secondaryPowerRatio;
+                default: units = HitCount(skill, awakening, bloom); break;
             }
             return units * (bloom ? (decimal)skill.bloomPowerMultiplier : 1m);
         }

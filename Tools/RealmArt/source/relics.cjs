@@ -6,16 +6,17 @@ const { PNG } = require('pngjs'), fs = require('node:fs'), assert = require('nod
 process.chdir(require('node:path').dirname(__dirname));
 const trim = ['000000','2c2226','784027','c47b31','f2bd5c','fff2bd','46596e','839fb5','d9eaed','203f66','337eab','91dfe6'];
 const ramps = {
+ silk:['862637','da4032','ff8953','55add0'],
  ruby:['862637','da4032','ff8953','4a2432'],
  jade:['195354','3da18a','a6e4cb','192f42'],
  hide:['55242a','89362a','c05c32','f09b54'],
  flame:['983125','eb552b','ffad47','59293a'],
  dusk:['4f386f','9561c7','eabfff','211e39'],
  paper:['a96634','d79b55','ffe09a','932b22'],
- brick:['1d1b25','34303a','4d383b','693432','914137','b65839','d27648','d3371b','ff681c','ffc13c','ffe37f','72261f','391f29','b5281d','211c26']
+ brick:['1e1b24','302d36','46434b','626169','83838a','a3a5ac','c6c6c5','d51f22','f62f24','ff583a','ff9265','842028','4a1c24','b31b21']
 };
-const names = ['선왕의 검집','그을린 벽돌','용이빨','선봉기','깨진 수정구','은종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','시간의 티끌'];
-const palettes = ['hide','brick','flame','ruby','dusk','jade','ruby','jade','ruby','paper','jade','hide','ruby'];
+const names = ['선왕의 검집','그을린 벽돌','용이빨','선봉기','깨진 수정구','순은 경종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','시간의 티끌'];
+const palettes = ['hide','brick','flame','silk','dusk','jade','ruby','jade','ruby','paper','jade','hide','ruby'];
 const round = Math.round;
 const P = (id,f) => {
  const p = pixel(), { b, dot, box, oval, line, outline } = p;
@@ -23,7 +24,6 @@ const P = (id,f) => {
  const palette = colors.map(v=>v.match(/../g).map(k=>parseInt(k,16)));
  // Bias circles by a fraction of a pixel to keep their four poles flat at icon sizes.
  const disc = (c,x,y,r) => oval(c,x,y,r+.39,r+.39);
- const off = [0,1,2,1,0,-1,-2,-1][f];
  const lozenge = (c,x,y,w,h=w) => poly(c,x,y-h,x+w,y,x,y+h,x-w,y);
  const stud = (x,y,ink=4) => {
    box(1,x-1,y-1,3,3);box(ink,x-1,y-1,2,2);dot(x-1,y-1,5);
@@ -58,80 +58,79 @@ const P = (id,f) => {
    p.poly(c,...points);
  }
 
- // A hollow throat, oxblood leather, a double knotted cord and a closed gilt shoe.
+ // An empty sword sheath. Flat gilt chape, royal blue leather and a knotted sash.
  if(id===0){
-   poly(12,4,38,28,6,39,14,10,43,5,43);
-   poly(13,5,38,28,7,35,13,9,41,5,41);
-   poly(14,6,37,28,8,30,10,8,39);
-   line(15,10,33,24,15);
-   line(2,13,35,28,19);line(12,14,35,29,19);
-   for(const [x,y] of [[13,29],[18,23]]){
-     line(12,x,y,x+7,y+6);line(3,x+1,y-1,x+8,y+5);line(4,x+1,y-1,x+4,y+1);
-     line(12,x+1,y,x+6,y-1);line(12,x+6,y+4,x+7,y);
-   }
-   poly(2,4,38,8,33,14,38,10,43,5,43,4,42);
-   poly(3,4,38,8,33,12,37,8,42,5,42);
-   poly(4,4,38,8,33,9,35,5,41);
-   line(5,5,38,8,34);line(1,8,33,14,38);line(4,9,32,15,37);
-   line(2,10,33,15,37);line(4,10,32,13,34);
-   // Flattened oval seen from above. Two dark rows remain visible at the narrow ends.
-   poly(2,22,14,28,6,42,13,33,22,29,19);
-   poly(3,23,13,28,7,37,13,32,20);
-   poly(4,23,13,28,7,31,10,27,16);
-   line(1,25,12,35,20);line(4,26,11,36,19);
-   poly(2,24,7,27,4,32,4,39,7,43,11,43,15,40,17,35,16,27,12,24,10);
-   poly(3,24,7,27,4,32,4,39,7,43,11,42,14,38,15,31,12);
-   poly(4,24,7,27,4,32,4,39,7,42,11,41,14,37,14,28,10);
-   poly(1,27,7,29,6,33,6,39,9,41,12,39,13,35,12,30,10);
-   line(12,31,9,35,11,39,12);line(2,32,10,35,11);line(5,25,7,27,5,32,5);
-   line(5,28,11,34,14);
-   // Two bound loops and the hanging ends of a blue silk knot.
-   poly(9,33,20,38,22,40,28,39,34,36,31,37,27);
-   poly(9,33,21,36,26,34,33,31,35,31,31,33,27);
-   line(10,34,21,38,25,38,31);line(10,34,24,34,28,32,32);
-   line(11,37,24,38,26);line(11,34,28,33,30);
-   line(4,36,31,39,32);line(4,31,32,34,31);
-   line(9,23,14,33,22,37,19,40,19,42,21,41,23,37,23,33,21);
-   line(10,23,13,33,21,37,18,41,18,42,20);line(11,24,14,28,17);
-   line(10,34,21,38,22,41,22);line(9,34,23,36,27,36,29);line(11,36,19,38,18);
-   lozenge(1,33,21,3);lozenge(10,33,21,2);line(11,32,20,33,19);
-   sheen({3:[4,4],4:[4,5],14:[14,15],10:[10,11]},2,-.64,52,10);
+   // Side view with the chape tapered to match the tip of the blade
+   poly(1,3,41,36,5,42,11,7,44,3,44);
+   poly(9,4,41,36,6,41,11,7,43,4,43);
+   poly(10,5,40,36,7,38,9,7,41);
+   line(3,9,40,35,14);
+   line(11,9,37,30,15);
+   poly(2,3,40,8,34,9,37,13,39,7,44,4,44,3,43);
+   poly(3,3,40,7,36,8,39,11,39,6,43,4,43,3,42);
+   line(4,3,40,7,36,8,39,11,39,8,41);
+   line(5,4,40,7,37);
+   line(1,8,34,9,37,11,39,13,39);line(4,9,34,10,37,12,38);
+   line(9,5,41,7,39,8,40,6,42);
+   dot(4,42,5);
+   poly(2,33,8,37,4,43,10,39,14,39,11,36,8);
+   line(3,34,8,37,5,42,10,40,12);
+   line(4,34,8,37,5,42,10);
+   line(5,37,4,41,8);line(1,33,10,37,14);
+   line(4,32,10,32,13,34,15,37,15);dot(33,13,5);dot(34,12,14);
+   // Wrapped suspension belts and a short trailing tie
+   poly(12,32,21,37,21,41,24,42,29,38,27,36,28,36,24,32,23);
+   line(14,33,22,37,22,40,24,41,27);
+   poly(12,30,22,34,23,34,26,31,32,27,33,27,31,25,31,30,26);
+   line(13,31,23,33,24,33,26,30,31,28,32);
+   line(14,31,23,32,25,29,30,27,30);
+   line(1,23,18,29,24);line(13,24,17,30,23);line(14,25,16,31,22);
+   line(12,26,15,32,21);line(4,26,14,33,21);
+   line(15,25,16,27,18);lozenge(1,32,21,3);lozenge(4,32,21,2);dot(32,20,5);
+   line(3,14,28,19,33);line(4,15,27,20,32);line(5,15,27,16,28);
+   sheen({3:[3,4],4:[4,5],10:[10,11]},2,-.64,64,7);
  }
 
- // Spalled firebrick. Orange exists only inside the two branching fractures.
+ // Stone and char use a cool grey ramp. Only the cracks carry heat.
  if(id===1){
-   poly(1,4,17,25,7,29,7,42,13,44,16,44,29,41,31,39,31,37,34,21,41,17,41,4,34,3,31,3,20);
-   poly(4,4,20,19,27,19,40,6,34,4,31);
-   poly(5,5,22,17,28,17,37,14,37,5,32);
-   poly(3,20,27,43,16,43,28,39,30,36,33,21,40);
-   poly(4,21,27,43,17,43,23,41,27,37,29,35,32,21,38);
-   poly(5,21,27,42,17,42,21,36,24,36,27,30,28,28,32,21,35);
-   poly(6,4,18,25,8,29,8,42,14,43,16,20,27,16,26);
-   line(7,5,18,26,8,29,8,36,11);line(7,4,19,18,26,20,26,42,15);
-   poly(5,8,18,19,13,27,12,31,14,35,14,31,17,23,20,17,20,13,19);
-   line(4,10,18,20,14,25,14);line(4,21,21,30,17,34,17);
-   // Thick char accumulates on the face furthest from the exposed clay.
-   poly(3,15,13,25,8,29,8,41,14,37,16,32,15,28,17,25,16,26,14,19,15);
-   poly(2,19,12,25,8,29,8,38,13,34,14,30,12,26,13);
-   line(1,25,10,28,9,32,11);line(4,28,15,31,14,35,15);
+   poly(1,4,17,26,6,29,6,43,13,44,16,44,28,42,30,39,30,37,33,20,41,17,41,4,34,3,31,3,20);
+   // Fractured end and long face
+   poly(3,4,19,19,26,19,40,6,34,4,31);
+   poly(4,5,21,17,27,17,36,14,36,5,31);
+   poly(4,20,26,43,15,43,27,39,29,36,32,21,39);
+   poly(5,21,26,42,16,42,21,38,23,37,26,32,27,29,31,21,34);
+   line(3,20,38,27,35,30,35,35,32);
+   line(6,20,27,20,33);line(6,32,22,37,20);
+   line(3,39,25,42,24);line(4,33,25,35,24);
+   // Bevel and freshly exposed stone
+   poly(6,4,18,26,7,29,7,42,13,43,15,20,26,16,25);
+   poly(5,10,18,24,11,30,11,35,14,35,16,24,21,22,21,20,23,17,23);
+   line(7,5,18,26,7,29,7,36,10);line(7,4,19,18,26,20,26,42,15);
+   line(5,12,18,17,16,21,16);line(6,10,18,13,19,19,18);
+   line(7,17,20,20,19);line(5,31,18,35,16);
+   line(5,13,26,17,28);line(3,12,32,16,34,17,37);
+   // Soot collects along two chipped corners and thins towards the centre.
+   poly(4,13,13,26,7,29,7,42,13,41,15,36,16,32,15,28,17,24,16,25,14,19,15,19,13);
+   poly(3,16,12,26,7,29,7,41,13,36,14,31,13,28,15,24,13,20,13);
+   poly(2,20,10,26,7,29,7,38,12,33,13,28,11,25,12);
+   line(1,25,9,28,8,33,11);line(2,34,14,38,14);
    poly(2,4,20,8,22,9,25,13,28,11,31,13,35,6,32,4,30);
    poly(3,5,22,8,24,8,26,11,29,9,29,6,27);
-   line(1,5,28,8,30,9,32);line(6,13,27,17,29);line(3,15,34,17,35,17,38);
-   line(2,23,37,29,34,31,34);line(3,36,29,38,26,41,25);
-   line(6,33,23,37,21);line(6,23,28,25,27);line(4,13,22,17,22);
+   line(1,5,28,8,30,9,32);line(5,14,27,17,29);
+   poly(2,36,32,38,27,43,22,43,27,39,29);
+   line(3,40,26,42,24);line(3,30,33,34,31);
    const heat=[14,8,9,10,11,10,9,8];
    const fissure=(delay,...path)=>{
-     const border=1;
      for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1]])
-       line(border,...path.map((v,k)=>v+(k%2?dy:dx)));
+       line(13,...path.map((v,k)=>v+(k%2?dy:dx)));
      line(heat[(f+8-delay)%8],...path);
    };
-   fissure(0,21,13,22,16,19,18,24,19,24,22,28,22);
-   fissure(2,28,22,27,26,30,27,29,31,31,32);
-   fissure(4,29,31,25,32,24,34);
-   fissure(5,28,22,33,18,36,18);
-   fissure(3,19,18,16,17,13,19,13,21);
-   for(const [x,y,t] of [[28,22,2],[29,31,3],[19,18,1]])
+   fissure(0,22,10,23,14,19,17,25,18,24,21,29,22);
+   fissure(2,29,22,27,27,30,29,28,34);
+   fissure(4,27,27,24,28,23,30);
+   fissure(5,29,22,33,17,37,16);
+   fissure(3,19,17,15,16,11,20,9,20);
+   for(const [x,y,t] of [[29,22,2],[27,27,3],[19,17,1]])
      dot(x,y,heat[(f+8-t)%8]);
  }
 
@@ -159,29 +158,40 @@ const P = (id,f) => {
    sheen({7:[7,8],8:[8,5]},3,-.25,34,6);
 
  }
- // Folds cross the blue silk behind a fixed gold crown and stitched hems.
+ // A travelling fold lifts the free edge. The crest and hems share its cloth coordinates.
  if(id===3){
+   poly(9,15,14,20,17,23,11,27,17,32,14,29,25,17,25);
+   poly(4,16,15,20,19,23,12,26,19,31,15,28,23,18,23);
+   line(5,16,15,19,19);line(5,20,18,23,12);line(5,27,18,30,16);
+   line(3,18,23,28,23);line(4,18,24,28,24);
+   lozenge(12,23,21,2);lozenge(13,23,21,1);dot(23,20,14);
+   const crest=b.slice();
+   b.fill(0);
    poly(2,8,11,12,11,12,42,10,44,8,43);line(4,9,11,9,42);line(3,10,11,10,43);
    lozenge(2,10,7,4,5);lozenge(4,10,6,3,4);line(5,9,5,10,3);poly(3,10,7,13,6,10,10);
    box(2,7,11,7,3);box(4,7,11,6,1);
-   poly(9,12,11,19,8,25,8,34,12,43,11,37,21,44,31,35,32,28,29,20,29,12,32);
-   poly(10,13,12,19,9,24,9,32,13,41,12,35,21,41,30,34,30,27,27,19,27,13,30);
-   for(let y=8;y<=31;y++)for(let x=13;x<=43;x++) {
-     if(b[y*48+x]!==10) continue;
-     const phase=(x-2*f+round(2*Math.sin((y-10)*.23))+32)%16;
-     if(phase<4)dot(x,y,9);
-     if(phase===7||phase===8)dot(x,y,11);
+   const edge=43-round(1.5*Math.sin(f*Math.PI/4));
+   for(let x=12;x<=edge;x++) {
+     const u=(x-12)/32;
+     const phase=Math.PI*2*(u-f/8);
+     const rise=round(1-1.3*Math.sin(u*Math.PI*1.4)+4*u*u*Math.sin(phase));
+     const light=Math.cos(phase);
+     const cut=round((edge-x)*1.4);
+     for(let y=10;y<=30;y++){
+       const dy=Math.min(y-10,30-y);
+       if(dy>cut) continue;
+       const shade=Math.cos(phase+(y-20)*.035);
+       const fold=x<15||shade<-.80?9:shade>.93?15:10;
+       let ink=crest[48*y+x]||fold;
+       if(ink===5&&light<-.6)ink=4;
+       if(!dy) ink=x>14&&light<-.45?3:4;
+       else if(dy===cut) ink=9;
+       dot(x,y+rise,ink);
+     }
    }
-   line(4,13,30,19,28,26,28,35,31,42,30);
-   line(4,13,12,19,9,24,9,34,13,40,12);
-   line(3,14,31,20,29,26,29,35,32);
-   poly(9,15,14,20,16,23,11,27,16,32,14,29,25,17,25);
-   poly(4,16,15,21,19,23,12,26,19,31,15,28,23,18,23);
-   line(5,16,15,19,19);line(5,21,18,23,12);line(5,27,18,30,16);
-   line(3,18,23,28,23);line(4,18,24,28,24);
-   lozenge(12,23,21,2);lozenge(13,23,21,1);dot(23,20,14);
    for(const y of [14,26]){box(2,9,y,6,3);box(4,9,y,6,1);dot(10,y,5)}
  }
+
  // The chipped rim stays still. A violet glint divides at each fork.
  if(id===4){
    oval(1,23,40,15,3);oval(2,23,39,14,3);oval(4,23,38,13,2);box(3,17,32,13,7);box(2,24,33,6,6);box(5,18,35,2,4);
@@ -209,7 +219,7 @@ const P = (id,f) => {
  // Bell: the silver casting stays suspended. The clapper swings inside the lip.
  if(id===5){
    oval(2,23,9,5,6);oval(4,22,8,4,5);oval(0,23,8,3,3);line(5,19,7,21,4,23,4);
-   const o=23,clapper=o+off*2;
+   const o=23;
    poly(6,17,11,29,11,34,16,35,22,36,28,41,34,39,37,9,37,6,34,11,28,12,19,14,15);
    poly(7,17,12,28,12,32,17,32,27,37,33,8,34,13,26,14,17);
    poly(8,17,12,24,12,27,17,25,25,28,32,10,34,15,25,15,17);
@@ -219,13 +229,21 @@ const P = (id,f) => {
    line(6,13,27,21,25,34,27);
    line(6,12,29,21,27,35,29);line(8,13,28,21,26,34,28);
    lozenge(6,22,26,4,5);lozenge(2,22,26,3,4);lozenge(4,22,26,2,3);lozenge(10,22,26,1,2);
-   oval(6,o,35,17,4);oval(8,o,34,17,4);oval(1,o,35,16,3);oval(7,o,36,11,1);
-   // The ball travels behind the rim so the lower edge of the bell is stationary.
-   line(3,23,32,clapper,36);oval(2,clapper,35,3);oval(3,clapper,35,2);
-   box(4,clapper-1,34,2,2);dot(clapper-1,34,5);
-   line(6,9,37,17,39,29,39,37,37);line(8,11,37,17,38,29,38,35,37);
-   sheen({6:[6,7],7:[7,8],8:[8,5]},4,.2,36,7);
+   sheen({7:[7,8],8:[8,5]},4,.2,36,5);
+   oval(6,o,36,18.3,6.4);oval(8,o,35,18.3,6.4);
+   oval(1,o,36,16.4,4.3);line(7,10,39,15,41,30,41,36,39);
+   // Suspended from the shoulder. The ball rises two pixels at either end of its arc.
+   const angle=.48*Math.sin(f*Math.PI/4);
+   const x=o+round(16*Math.sin(angle)),y=21+round(16*Math.cos(angle));
+   const neck=o+round(9*Math.sin(angle));
+   disc(1,x,y,5);
+   line(2,neck,31,x,y);line(4,neck-1,31,x-1,y);
+   disc(2,x,y,4);disc(3,x,y-1,3);disc(4,x-1,y-1,2);
+   box(5,x-2,y-3,2,2);line(3,x,y+3,x+2,y+2);
+   // The clapper recedes behind the silver lip at either end of the swing.
+   line(8,10,32,15,30,31,30,36,32);line(6,10,33,15,31,31,31,36,33);
  }
+
  // A trail of warm light crosses the scales and pivot.
  if(id===6){
    oval(2,23,41,11,2);oval(3,23,40,10,2);oval(4,23,39,8,1);

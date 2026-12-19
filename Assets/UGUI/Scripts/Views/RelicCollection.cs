@@ -37,7 +37,7 @@ namespace KingdomIdle.UGUI
 
         private void Update()
         {
-            int frame = GamePresentationSettings.LowSpec ? 0 : (int)(Time.unscaledTime * 8) % 8;
+            int frame = GamePresentationSettings.LowSpec ? 0 : (int)(Time.unscaledTime * 8) % 16;
             SetFrame(frame);
         }
 
@@ -46,7 +46,7 @@ namespace KingdomIdle.UGUI
             if (_frame == frame) return;
             _frame = frame;
             for (int i = 0; i < _icons.Length; i++)
-                if (_icons[i] != null) _icons[i].uvRect = Cell(_rows[i],frame);
+                if (_icons[i] != null) _icons[i].uvRect = Cell(_rows[i], _rows[i] == 5 ? frame / 2 : frame % 8);
         }
 
         private static Rect Cell(int row, int frame) => new(frame / 8f, (11-row) / 12f, .125f, 1/12f);
@@ -89,7 +89,7 @@ namespace KingdomIdle.UGUI
             int remaining = 12 - Enumerable.Range(0,12).Count(i => (r.DrawnMask & (1 << i)) != 0);
             TimeMoteIcon.Attach(Box(root,"Essence",.024f,.006f,.096f,.065f,Color.clear));
             Label(root,$"시간의 티끌  {r.Essence:N0}",.13f,.005f,.48f,.068f,35,ActionGold,TextAlignmentOptions.Left);
-            Label(root,$"이번 묶음   {12-remaining} / 12",.62f,.005f,.35f,.068f,30,Parchment,TextAlignmentOptions.Right);
+            Label(root,$"획득   {12-remaining} / 12",.62f,.005f,.35f,.068f,30,Parchment,TextAlignmentOptions.Right);
             var info = Frame(root,"Description",.027f,.638f,.946f,.187f,Bronze,InfoSurface,3);
             var name = Label(info,"",.032f,.029f,.51f,.283f,36,InfoInk,TextAlignmentOptions.Left);
             var chance = Label(info,"",.53f,.029f,.435f,.283f,26,InfoMuted,TextAlignmentOptions.Right);
@@ -120,7 +120,7 @@ namespace KingdomIdle.UGUI
                     _selectedBorder.color = BronzeLight;
                     select.targetGraphic.color = RoyalBlue;
                     name.text = $"{RealmProgression.RelicNames[id]}   ×{owned:N0}";
-                    chance.text = available ? $"다음 뽑기 확률   1/{remaining}" : "이번 묶음에서 획득";
+                    chance.text = available ? $"다음 뽑기 확률   1/{remaining}" : "이미 뽑은 유물";
                     string effect = id switch
                     {
                         8 => "직전 최고 지점까지 사냥 골드",
@@ -133,7 +133,7 @@ namespace KingdomIdle.UGUI
                 select.onClick.AddListener(Select);
                 if (_selected == id) Select();
             }
-            Label(root,"12종을 모두 뽑으면 다시 섞습니다. 효과는 환생해도 유지됩니다.",.027f,.827f,.946f,.049f,26,NavMuted);
+            Label(root,"12종을 모을 때까지 중복 없이 나옵니다. 환생해도 효과가 남습니다.",.027f,.827f,.946f,.049f,26,NavMuted);
             var pending = s.PendingRealm;
             for (int i=0; i<2; i++)
             {
@@ -160,7 +160,7 @@ namespace KingdomIdle.UGUI
                 if (result == null) ui.ShowToast(message);
             }
             if (!RealmProgression.Begin(RealmProgression.Draw,0,count,Finish))
-                Finish(null,"메인 전장에서 정산과 이전 요청을 확인한 후 다시 시도해 주세요.");
+                Finish(null,"지금은 뽑을 수 없습니다. 메인에서 다시 시도해 주세요.");
         }
 
         internal static GameObject Result(RealmStateDTO r, Action closed)
@@ -172,7 +172,7 @@ namespace KingdomIdle.UGUI
             var view = panel.gameObject.AddComponent<RelicCollection>();
             var sheet = Resources.Load<Texture2D>("Realm/KingdomRelics");
             var root = panel.Body;
-            Label(root,single ? RealmProgression.Lore[ids[0]] : "획득한 유물의 효과가 영구 적용됩니다.",.03f,.087f,.94f,.07f,31,Parchment);
+            Label(root,single ? RealmProgression.Lore[ids[0]] : "환생해도 유물의 효과는 남습니다.",.03f,.087f,.94f,.07f,31,Parchment);
             for (int i = 0; i < ids.Length; i++)
             {
                 int id = ids[i], n = r.LastDraw.Count(x => x == id), total = r.Relics[id];

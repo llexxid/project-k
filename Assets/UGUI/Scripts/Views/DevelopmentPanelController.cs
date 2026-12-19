@@ -147,10 +147,10 @@ namespace KingdomIdle.UGUI
             bool held = EconomyBatchProgression.HasHeldSpending;
             bool waiting = EconomyBatchProgression.IsStorageRetryWaiting;
             bool recovering = EconomyBatchProgression.Available && (!EconomyBatchProgression.RecoveryComplete || EconomyBatchProgression.HasUnknownResult && !waiting);
-            string description = recovering ? "저장된 서버 결과를 확인해야 육성을 계속할 수 있습니다." :
+            string description = recovering ? "이전 강화 결과를 확인해 주세요." :
                 waiting ? $"서버 확인 중 · 대기 {EconomyBatchProgression.PendingSpendingCount}건" :
-                held ? "보류된 육성 입력이 있습니다 · 버튼을 눌러 재개 확인" :
-                _rubyTab ? RealmProgression.Current?.Version == 2 ? "환생하면 보유 루비와 두 강화가 초기화됩니다" : "사냥 골드와 경험치 획득량이 증가합니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
+                held ? "대기 중인 강화를 확인하고 이어서 진행하세요." :
+                _rubyTab ? RealmProgression.Current?.Version == 2 ? "환생하면 루비와 루비 강화가 모두 초기화됩니다" : "사냥 골드와 경험치 획득량이 증가합니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
             if (body.descLabel != null && body.descLabel.text != description) body.descLabel.text = description;
 
             var mgr = StatEnhanceManager.Instance;
@@ -181,9 +181,9 @@ namespace KingdomIdle.UGUI
                 if (card.View.levelLabel?.text != levelText || card.View.bonusLabel?.text != detail)
                     card.View.Set(StatEnhanceManager.GetTypeName(card.Type), levelText, detail, UguiTheme.RoyalBlue);
                 bool maxed = level >= BalanceMath.GoldCap;
-                string title = recovering ? "결과 확인" : held ? "입력 확인" : mgr.IsEnhancing ? "강화 중…" : maxed ? "최대 단계" :
+                string title = recovering ? "결과 확인" : held ? "내역 확인" : mgr.IsEnhancing ? "강화 중…" : maxed ? "최대 단계" :
                     _selectedCount < 0 ? $"최대 {actual}회" : $"{actual}회 강화";
-                string price = recovering ? "확인 후 육성" : held ? "수량·비용 확인" : maxed ? "강화 완료" : cost < 0 ? "골드 부족" : $"{NumberNotation.Format(cost)} 골드";
+                string price = recovering ? "이전 강화" : held ? "수량과 비용" : maxed ? "강화 완료" : cost < 0 ? "골드 부족" : $"{NumberNotation.Format(cost)} 골드";
                 bool ready = recovering || held || (!mgr.IsEnhancing && cost >= 0 && actual > 0 && gold >= cost &&
                     (!EconomyBatchProgression.Available || EconomyBatchProgression.CanAcceptGrowth));
                 card.Button?.Set(title, price, ready);
@@ -408,16 +408,16 @@ namespace KingdomIdle.UGUI
                 out int claims, out long fragments))
             {
                 if (EconomyBatchProgression.HasHeldSpending && !EconomyBatchProgression.HasPendingFailureNotice)
-                    ShowToast("보류 입력의 재화 조건과 서버 결과를 확인한 뒤 다시 시도해 주세요.");
+                    ShowToast("대기 중인 강화 비용을 확인하지 못했습니다. 다시 시도해 주세요.");
                 return true;
             }
             long generation = LocalProgression.AccountGeneration;
             string knowledgeCost = knowledge > 0 ? $" · {NumberNotation.Exact(knowledge)} 비전 지식" : "";
             if (stones > 0) knowledgeCost += $" · 강화석 {NumberNotation.Exact(stones)}개";
             if (fragments > 0) knowledgeCost += $" · 스킬 파편 {NumberNotation.Exact(fragments)}개";
-            string summary = claims > 0 ? $"보상 수령 {claims:N0}건 · 성장 입력 {count - claims:N0}건" : $"육성 입력 {count:N0}건";
-            bool shown = EquipmentActionDialog.ShowConfirmation(claims > 0 ? "보류된 입력 재개" : "보류된 육성 재개",
-                $"{summary}\n예상 비용: {NumberNotation.Exact(gold)} 골드 · {NumberNotation.Exact(ruby)} 루비{knowledgeCost}\n\n확인한 입력만 이어서 처리합니다.\n취소하면 보류 상태를 유지합니다.", "재개하기", () =>
+            string summary = claims > 0 ? $"보상 수령 {claims:N0}건 · 강화 {count - claims:N0}건" : $"강화 {count:N0}건";
+            bool shown = EquipmentActionDialog.ShowConfirmation(claims > 0 ? "보상과 강화 확인" : "대기 중인 강화",
+                $"{summary}\n예상 비용  {NumberNotation.Exact(gold)} 골드 · {NumberNotation.Exact(ruby)} 루비{knowledgeCost}\n\n이대로 진행할까요?\n취소해도 나중에 이어서 할 수 있습니다.", "이어서 진행", () =>
                 {
                     if (generation != LocalProgression.AccountGeneration) return;
                     if (!EconomyBatchProgression.TryGetHeldPreview(out int nextCount, out long nextGold, out long nextRuby, out long nextKnowledge,
@@ -426,7 +426,7 @@ namespace KingdomIdle.UGUI
                         (nextCount, nextGold, nextRuby, nextKnowledge, nextStones, nextClaims, nextFragments) || !EconomyBatchProgression.ResumeHeldInputs())
                     {
                         if (EconomyBatchProgression.HasHeldSpending && !EconomyBatchProgression.HasPendingFailureNotice)
-                            ShowToast("재개 조건이 변경되었습니다. 수량과 비용을 다시 확인해 주세요.");
+                            ShowToast("수량이나 비용이 달라졌습니다. 내역을 다시 확인해 주세요.");
                     }
                     Refresh();
                 });

@@ -32,7 +32,7 @@ namespace KingdomIdle.UGUI
                     bool ok = RubyProgression.HasPendingRequest
                         ? LocalProgression.State.PendingRubyRequestIsReset ? RubyProgression.RefreshPending() : RubyProgression.RetryPending()
                         : RubyProgression.Enhance(index==1);
-                    if (!ok) UIManager.Instance.ShowToast("루비 조건과 전투 보상 정산 상태를 확인해 주세요.");
+                    if (!ok) UIManager.Instance.ShowToast("강화할 수 없습니다. 루비와 전투 보상을 확인해 주세요.");
                 });
             }
             _sources = RealmPanel.Box(parent,"RubySources",0,0,1,1,UguiTheme.RusticPanel);
@@ -46,7 +46,7 @@ namespace KingdomIdle.UGUI
             }
             RealmPanel.Box(_sources,"Rule",.035f,.06f,.93f,.012f,UguiTheme.Bronze);
             Source("메인 2-5 최초 클리어","20 루비",.1f);
-            Source("해금 후 매 회차 각 장 보스","첫 승리 10 루비",.375f);
+            Source("해금 후 각 장 보스","회차 첫 승리 10 루비",.375f);
             Source("루비 던전 1~5단계","20~50 루비",.65f);
             Refresh();
         }
@@ -75,8 +75,8 @@ namespace KingdomIdle.UGUI
                 string multiplier = Bonus(level);
                 string preview = level == confirmedLevel ? "" : "예상 ";
                 string detail = busy ? "서버 확인 중" :
-                    pending ? "이전 요청 확인 필요" : recovering ? "저장된 결과 확인 필요" :
-                    held ? "보류한 강화 확인 필요" : queued ? "이전 강화 처리 대기" :
+                    pending ? "이전 강화 확인 필요" : recovering ? "저장된 결과 확인 필요" :
+                    held ? "보류한 강화 확인 필요" : queued ? "강화 대기 중" :
                     !unlocked ? "메인 2-5 클리어 후 해금" :
                     !cost.HasValue || capped ? $"{preview}{multiplier}" :
                     $"{preview}{multiplier} → {Bonus(level+1)}";
@@ -86,12 +86,12 @@ namespace KingdomIdle.UGUI
                 if (pending && state.PendingRubyRequestExperience == (i==1))
                 {
                     _buy[i].Set(state.PendingRubyRequestIsReset ? "요청 확인" : "요청 재시도",
-                        state.PendingRubyRequestIsReset ? "서버 결과" : "기존 요청 ID",available && !busy);
+                        state.PendingRubyRequestIsReset ? "초기화 결과" : "강화 결과",available && !busy);
                 }
                 else if (!pending && (recovering || held))
                 {
-                    _buy[i].Set(recovering ? "결과 확인" : "입력 확인",
-                        recovering ? "확인 후 육성" : "수량·비용 확인", true);
+                    _buy[i].Set(recovering ? "결과 확인" : "내역 확인",
+                        recovering ? "이전 강화" : "수량과 비용", true);
                 }
                 else
                 {

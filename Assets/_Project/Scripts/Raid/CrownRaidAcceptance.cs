@@ -207,6 +207,14 @@ namespace KingdomIdle.Raid
                 var practice = Preview(true,id);
                 var spell = practice.Spells[0];
                 var skill = spell.Data;
+                if (id == "VoidRift")
+                {
+                    Check(!spell.Bloom && !skill.SupportsBloom && !skill.bloomPrefab && !skill.bloomSecondaryPrefab &&
+                        skill.DisplayName(true) == skill.nameKor && skill.DisplayIcon(true) == skill.icon &&
+                        MageSkillRules.SingleTargetPowerUnits(skill, 10, true) == MageSkillRules.SingleTargetPowerUnits(skill, 10, false),
+                        "retired rift bloom cannot affect combat or visuals");
+                    continue;
+                }
                 Check(skill.bloomName!="미정" && skill.bloomIcon!=null && skill.bloomPrefab!=null &&
                     skill.bloomPrefab.GetComponentsInChildren<SpriteRenderer>().Length > skill.prefab.GetComponentsInChildren<SpriteRenderer>().Length &&
                     !string.IsNullOrWhiteSpace(skill.bloomDescription),id+" bloom catalog");
@@ -218,8 +226,8 @@ namespace KingdomIdle.Raid
                         var keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
                         Check(clip.isLooping && keys.Length > 1 && keys[0].value != keys[keys.Length-1].value,
                             id + " seamless loop " + clip.name);
-                        if (skill.IsHealing)
-                            Check(Mathf.Abs(clip.length - skill.tickInterval) < .001f, "sanctuary pulse period " + clip.name);
+                        float cycle = skill.IsHealing ? skill.tickInterval : skill.bloomTickInterval;
+                        Check(Mathf.Abs(clip.length - (keys.Length == 28 ? 2 : 1) * cycle) < .001f, "wingbeat period " + clip.name);
                     }
                 }
                 var test = new RaidRun(practice);
@@ -253,13 +261,17 @@ namespace KingdomIdle.Raid
                     continue;
                 }
                 Check(skill.bloomSecondaryPrefab!=null && skill.bloomRadius>skill.radius,id+" enlarged impact");
-                test.Advance(.2);
-                while(cast.Active) test.Advance(1d/60);
-                decimal primary=id=="FireTornado" ? 1.12m : 1.1m;
-                decimal finish=id=="FireTornado" ? 1.6m : (decimal)skill.secondaryPowerRatio*1.6m;
-                Check(test.Result.TowerDamage==spell.Hits*BalanceMath.Damage(spell.Power,primary)+BalanceMath.Damage(spell.Power,finish),
-                    id+" includes one finisher and all regular hits");
-                Check(MageSkillRules.SingleTargetPowerUnits(skill,10,true)==spell.Hits*primary+finish,id+" power and combat agree");
+                Check(skill.TargetRadius(true) == 2 * skill.radius && spell.Hits == 6, "phoenix range and beats");
+                for (int i = 0; i < spell.Hits; i++)
+                {
+                    test.Advance(i == 0 ? .4 : 71d / 60);
+                    Check(cast.Strike == i, "no early wingbeat");
+                    test.Advance(1d/60);
+                    Check(cast.Strike == i + 1, "wingbeat connects");
+                }
+                Check(!cast.Active && test.Result.TowerDamage == 6 * BalanceMath.Damage(spell.Power, 2.88m),
+                    "no phantom finisher after final wingbeat");
+                Check(MageSkillRules.SingleTargetPowerUnits(skill,10,true) == 17.28m, "phoenix power budget");
             }
 
             var iceParty = Preview();

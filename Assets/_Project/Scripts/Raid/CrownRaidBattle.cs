@@ -29,7 +29,8 @@ namespace KingdomIdle.Raid
         {
             if (parent == null || catalog == null || catalog.defaultFont == null)
                 throw new InvalidOperationException("레이드 화면에 필요한 UI가 없습니다.");
-            var root = new GameObject("CrownRaidBattle", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            // Overshooting trails must not reappear above the HUD in an inset phone's safe-area margin.
+            var root = new GameObject("CrownRaidBattle", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(RectMask2D));
             var battle = root.AddComponent<CrownRaidBattle>();
             try
             {

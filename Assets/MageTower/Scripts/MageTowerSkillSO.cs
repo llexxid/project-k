@@ -14,15 +14,16 @@ namespace KingdomIdle.MageTower
         public string nameKor;
         public Sprite icon;
         public Sprite bloomIcon;
-        public Sprite DisplayIcon(bool bloom) => bloom && bloomIcon != null ? bloomIcon : icon;
-        public string DisplayName(bool bloom) => bloom && bloomName != "미정" ? bloomName : nameKor;
+        public bool SupportsBloom => spellKind != MageSpellKind.VoidRift;
+        public Sprite DisplayIcon(bool bloom) => bloom && SupportsBloom && bloomIcon != null ? bloomIcon : icon;
+        public string DisplayName(bool bloom) => bloom && SupportsBloom && bloomName != "미정" ? bloomName : nameKor;
         public bool CanAim => spellKind != MageSpellKind.IceSpike && spellKind != MageSpellKind.ArcaneVolley;
         public bool CanAimWithBloom(bool bloom) => CanAim || (spellKind == MageSpellKind.ArcaneVolley && bloom);
         public const float VoidPullRadiusMultiplier = 1.5f;
         public float PullRadius => radius * VoidPullRadiusMultiplier;
         public float TargetRadius(bool bloom) => spellKind == MageSpellKind.Lightning
             ? bloom ? bloomRadius : radius + MageSkillRules.LightningScatterRadius
-            : spellKind == MageSpellKind.ArcaneVolley && bloom ? bloomRadius
+            : (spellKind == MageSpellKind.ArcaneVolley || spellKind == MageSpellKind.FireTornado) && bloom ? bloomRadius
             : spellKind == MageSpellKind.VoidRift ? PullRadius : radius;
         public float baseCooldown;
         public int maxEnhanceLevel = 100;

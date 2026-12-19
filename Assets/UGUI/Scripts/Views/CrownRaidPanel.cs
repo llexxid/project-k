@@ -104,12 +104,12 @@ namespace KingdomIdle.UGUI
             Label(paper,"직전 피해",.5f,.065f,.5f,.23f,29,InfoMuted);
             Label(paper,record.week == Week ? $"{record.best:N0}" : "—",0,.29f,.5f,.34f,47,RoyalBlue);
             Label(paper,record.runs > 0 ? $"{record.last:N0}" : "—",.5f,.29f,.5f,.34f,47,InfoInk);
-            Label(paper,"기기별 기록  ·  매주 월요일 0시 갱신 (한국 시간)",.02f,.69f,.96f,.22f,26,InfoMuted);
+            Label(paper,"이 기기의 기록 · 월요일 0시 갱신 (한국 시간)",.02f,.69f,.96f,.22f,26,InfoMuted);
             long power = CombatPowerCalculator.CalculatePartyPowerV1(UserManager.Instance?.GetPlayers());
             Label(root,$"전투력    {NumberNotation.Format(power)}",.05f,.594f,.9f,.064f,35,ActionGold,TextAlignmentOptions.Left);
             Label(root,$"왕국군    {string.Join("  /  ",names)}",.05f,.661f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
-            Label(root,"마탑        " + (skills.Count == 0 ? "장착한 마법 없음" : string.Join("  /  ",skills)),.05f,.718f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
-            Label(root,"자동 전투에서 60초 동안 또는 전멸할 때까지 준 피해를 기록합니다.",.05f,.787f,.90f,.052f,26,NavMuted,TextAlignmentOptions.Left);
+            Label(root,"마탑        " + (skills.Count == 0 ? "장착 스킬 없음" : string.Join("  /  ",skills)),.05f,.718f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
+            Label(root,"제한 시간 60초 · 왕국군이 전멸하면 전투가 끝납니다.",.05f,.787f,.90f,.052f,26,NavMuted,TextAlignmentOptions.Left);
             ButtonAt(root,"편성 변경",.04f,.866f,.34f,.098f,()=>Change(panel));
             ButtonAt(root,"측정 시작",.4f,.866f,.56f,.098f,()=>Enter(panel),true);
         }
@@ -188,13 +188,13 @@ namespace KingdomIdle.UGUI
             }
             Label(root,$"{result.Damage:N0}",.04f,.107f,.92f,.09f,67,ActionGold);
             Label(root,saved ? change : "기기에 기록을 저장하지 못했습니다.",.035f,.202f,.93f,.055f,31,Parchment);
-            Label(root,$"{(result.Wiped ? "전멸" : "시간 종료")}   ·   {result.Elapsed:0.0}초   ·   60초 기준 초당 {result.Dps:N0}",.025f,.266f,.95f,.061f,29,NavMuted);
+            Label(root,$"{(result.Wiped ? "전멸" : "시간 종료")}   ·   {result.Elapsed:0.0}초   ·   DPS {result.Dps:N0}",.025f,.266f,.95f,.061f,29,NavMuted);
             var paper = Frame(root,"Breakdown",.037f,.35f,.926f,.405f,Bronze,InfoSurface);
             for (int i=0;i<4;i++)
             {
                 long damage = i==3 ? result.TowerDamage : result.MemberDamage[i];
                 string title = i==3 ? "마탑" : $"{i+1}  {names[i]}";
-                string state = i==3 ? "자동 시전" : result.DownAt[i]<0 ? "생존" : $"{result.DownAt[i]:0.0}초 전사";
+                string state = i==3 ? "" : result.DownAt[i]<0 ? "생존" : $"{result.DownAt[i]:0.0}초 전사";
                 float y = .025f+i*.244f;
                 Label(paper,title,.04f,y,.37f,.15f,30,InfoInk,TextAlignmentOptions.Left);
                 Label(paper,state,.41f,y,.24f,.15f,26,InfoMuted);

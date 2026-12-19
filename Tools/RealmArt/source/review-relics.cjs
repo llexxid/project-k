@@ -32,6 +32,7 @@ function board(w,h){
 }
 (async()=>{
  const sheet=await loadImage('deliver/KingdomRelics.png'),clock=await loadImage('deliver/RebirthEssence.png');
+ const frame=(id,f)=>id===5?Math.floor(f/2):f%8;
  for(let f=0;f<16;f++){
    const c=board(896,858);
    c.label('왕국의 유물',28,66,35,gold,'left');
@@ -40,21 +41,20 @@ function board(w,h){
    c.rect(26,105,844,2,bronze);
    for(let n=0;n<12;n++){
      const x=32+n%4*214,y=129+Math.floor(n/4)*241;
-     c.tile(sheet,n,f%8,x,y,4);
+     c.tile(sheet,n,frame(n,f),x,y,4);
      c.label(names[n].name,x+96,y+222,19);
    }
    c.save('catalog-'+f);
    const watch=board(320,320);
    watch.tile(clock,0,f,16,16,6);
    watch.save('watch-'+f);
-   const trio=board(960,369);
-   for(const [i,n] of [0,1,12].entries()){
-     const x=16+320*i;
-     if(n===12)trio.tile(clock,0,f,x,16,6);
-     else trio.tile(sheet,n,f%8,x,16,6);
-     trio.label(names[n].name,x+144,349,24,gold);
+   const focus=board(1152,336);
+   for(const [i,n] of [0,1,3,5].entries()){
+     const x=24+288*i;
+     focus.tile(sheet,n,frame(n,f),x,16,5);
+     focus.label(names[n].name,x+120,304,24,gold);
    }
-   trio.save('focus-'+f);
+   focus.save('focus-'+f);
  }
  const tiles=board(1152,1728);
  for(let x=0;x<8;x++)for(let y=0;y<12;y++){
@@ -78,12 +78,12 @@ function board(w,h){
      pair.label('왕국의 유물',36,52,32,gold,'left');
      pair.label('왼쪽은 기존 원화, 오른쪽은 수정 원화입니다.',36,93,19,paper,'left');
      pair.label('시간의 티끌',791,67,23,gold,'right');
-     pair.tile(essence,0,0,823,14,2);pair.tile(clock,0,f,961,14,2);
+     pair.tile(essence,0,essence.width===768?f:0,823,14,2);pair.tile(clock,0,f,961,14,2);
      pair.rect(28,129,1060,2,bronze);
      for(let i=0;i<12;i++){
        const x=43+i%3*360,y=158+Math.floor(i/3)*214;
        pair.tile(old,i,f%8,x,y,3);
-       pair.tile(sheet,i,f%8,x+165,y,3);
+       pair.tile(sheet,i,frame(i,f),x+165,y,3);
        pair.label(names[i].name,x+155,y+183,19);
      }
      pair.save('compare-'+f);

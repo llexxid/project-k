@@ -50,7 +50,7 @@ namespace KingdomIdle.MageTower
 
         public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening, bool bloom, Monster target, Vector3? position = null)
         {
-            _owner = owner; _skill = skill; _power = power; _awakening = awakening; _bloom = bloom;
+            _owner = owner; _skill = skill; _power = power; _awakening = awakening; _bloom = bloom && skill.SupportsBloom;
             _battle = LocalProgression.State.ActiveBattleId; _initial = position ?? target.FootPosition;
             // Broad effects may centre just inside the arena edge; their visible boundary
             // and actual hit centre stay together. Small targeted strikes remain exact.
@@ -105,7 +105,7 @@ namespace KingdomIdle.MageTower
             float distance = float.MaxValue; int cluster = -1;
             bool area = skill != null && (skill.spellKind == MageSpellKind.Meteor || skill.spellKind == MageSpellKind.VoidRift ||
                 skill.spellKind == MageSpellKind.VenomMist || skill.spellKind == MageSpellKind.StoneSeal || skill.spellKind == MageSpellKind.Lightning ||
-                (skill.spellKind == MageSpellKind.ArcaneVolley && bloom));
+                ((skill.spellKind == MageSpellKind.ArcaneVolley || skill.spellKind == MageSpellKind.FireTornado) && bloom));
             foreach (var candidate in Candidates)
             {
                 float next = (candidate.FootPosition - center).sqrMagnitude;
@@ -184,6 +184,7 @@ namespace KingdomIdle.MageTower
                 case MageSpellKind.IceSpike: yield return Ice(); break;
                 case MageSpellKind.ArcaneVolley: yield return _bloom ? Meteor() : Volley(); break;
                 case MageSpellKind.StoneSeal: yield return Stone(); break;
+                case MageSpellKind.FireTornado when _bloom: yield return Phoenix(); break;
                 case MageSpellKind.Sanctuary: yield return Sanctuary(); break;
                 case MageSpellKind.VoidRift: yield return Void(); break;
                 default: yield return Persistent(); break;
@@ -204,7 +205,7 @@ namespace KingdomIdle.MageTower
 
         private GameObject FieldPrefab => _bloom && _skill.bloomPrefab ? _skill.bloomPrefab : _skill.prefab;
         private decimal NormalMultiplier => _bloom ? (decimal)_skill.bloomPowerMultiplier : 1m;
-        private int Hits => MageSkillRules.HitCount(_skill, _awakening);
+        private int Hits => MageSkillRules.HitCount(_skill, _awakening, _bloom);
 
         private void ImpactShake(float pixels, float duration)
         {
@@ -386,6 +387,54 @@ namespace KingdomIdle.MageTower
             yield return Delay(.42f);
         }
 
+        private IEnumerator Phoenix()
+        {
+            var centre = _initial;
+            var velocity = Vector3.zero;
+            var prey = default(Target);
+            var camera = MageTowerTargeting.ResolveCamera();
+            var bird = Visual(FieldPrefab, centre, _skill.bloomDuration);
+            var wings = bird ? bird.transform.GetChild(1).GetComponent<SpriteRenderer>() : null;
+            if (wings) wings.flipX = false;
+            int beat = 0;
+            float age = 0;
+            while (Valid && age < _skill.bloomDuration)
+            {
+                // Stay on the same living target. Pooled monsters may respawn with a new generation.
+                if (!prey.Alive || !MageTowerTargeting.IsOnScreen(camera, prey.Monster.transform.position))
+                {
+                    prey = default;
+                    float nearest = float.MaxValue;
+                    foreach (var monster in CombatMotion.Monsters)
+                    {
+                        if (!IsAlive(monster)) continue;
+                        float distance = (monster.FootPosition - centre).sqrMagnitude;
+                        if (distance >= nearest || !MageTowerTargeting.IsOnScreen(camera, monster.transform.position)) continue;
+                        prey = new Target(monster);
+                        nearest = distance;
+                    }
+                }
+                if (prey.Alive)
+                {
+                    centre = Vector3.SmoothDamp(centre, prey.Monster.FootPosition, ref velocity, .18f, 3.2f);
+                    if (wings && Mathf.Abs(velocity.x) > .42f) wings.flipX = velocity.x < 0;
+                }
+                else velocity = Vector3.zero;
+                if (bird) bird.transform.position = centre;
+                if (beat < Hits && age + .00001f >= MageSkillRules.PhoenixWindup + beat * _skill.bloomTickInterval)
+                {
+                    Visual(_skill.bloomSecondaryPrefab, centre, .52f);
+                    Area(centre, _skill.bloomRadius, NormalMultiplier);
+                    beat++;
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+                    MageSkillDiagnostics.Record(_skill.id, "wingbeat", "phoenix", beat, true, centre);
+#endif
+                }
+                yield return null;
+                age += Time.deltaTime;
+            }
+        }
+
         private IEnumerator Persistent()
         {
             bool moving = _skill.spellKind == MageSpellKind.FireTornado;
@@ -400,11 +449,6 @@ namespace KingdomIdle.MageTower
                 if (tick <= 0)
                 {
                     Area(center, _skill.radius, NormalMultiplier, slow: moving ? 0 : _skill.slowFraction);
-                    if (_bloom && moving && emitted + 1 == Hits)
-                    {
-                        Visual(_skill.bloomSecondaryPrefab, center, .45f, _skill.bloomRadius);
-                        Area(center, _skill.bloomRadius, (decimal)_skill.bloomAreaPowerMultiplier);
-                    }
                     emitted++; tick += _skill.tickInterval;
                 }
                 yield return null; tick -= Time.deltaTime;
@@ -478,15 +522,19 @@ namespace KingdomIdle.MageTower
 
         private IEnumerator Sanctuary()
         {
-            Visual(FieldPrefab, _initial, Hits * _skill.tickInterval + .64f);
-            yield return Delay(.32f);
+            float duration = Hits * _skill.tickInterval + (_bloom ? 0 : .64f);
+            Visual(FieldPrefab, _initial, duration);
+            float start = Time.time;
+            float first = _bloom ? MageSkillRules.DawnWindup : .32f;
             for (int i = 0; i < Hits && Valid; i++)
             {
+                // Schedule against the clip origin so dropped frames never accumulate a phase offset.
+                yield return Delay(Mathf.Max(0, start + first + i * _skill.tickInterval - Time.time));
+                if (!Valid) yield break;
                 var primary = HealLowest(null);
                 if (_bloom && primary != null) HealLowest(primary);
-                yield return Delay(_skill.tickInterval);
             }
-            yield return Delay(.32f);
+            yield return Delay(Mathf.Max(0, start + duration - Time.time));
 
             Player HealLowest(Player exclude)
             {
@@ -542,9 +590,8 @@ namespace KingdomIdle.MageTower
             }
             if (!Valid) yield break;
             yield return Delay(Mathf.Max(0,tickTimer));
-            Visual(_bloom && _skill.bloomSecondaryPrefab ? _skill.bloomSecondaryPrefab : _skill.secondaryPrefab,
-                center + Vector3.up*.5f, .6f, _bloom ? _skill.bloomRadius / _skill.radius : 1);
-            Area(center, _bloom ? _skill.bloomRadius : _skill.radius, MageSkillRules.CollapseMultiplier(_skill,_bloom));
+            Visual(_skill.secondaryPrefab, center + Vector3.up*.5f, .6f);
+            Area(center, _skill.radius, (decimal)_skill.secondaryPowerRatio);
             yield return Delay(.6f);
         }
 

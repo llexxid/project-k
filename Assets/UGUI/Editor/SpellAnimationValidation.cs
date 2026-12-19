@@ -123,6 +123,7 @@ namespace KingdomIdle.UGUI.Editor
             foreach (var skill in mage.GetAllSkills())
             {
                 LocalProgression.Execute("all-blooms",s=>{s.MageSkills[skill.id]=new MageSave{Awaken=10};return true;});
+                if (!skill.SupportsBloom) continue;
                 float cd=mage.GetEffectiveCooldown(skill.id);
                 if(!mage.SetBloomEnabled(skill.id,true) || !mage.IsBloomEnabled(skill.id) || skill.DisplayIcon(true)==skill.DisplayIcon(false) ||
                     Mathf.Abs(mage.GetEffectiveCooldown(skill.id)-cd*skill.bloomCooldownMultiplier)>.001f) throw new Exception("Bloom toggle mismatch "+skill.id);
@@ -130,7 +131,7 @@ namespace KingdomIdle.UGUI.Editor
             }
             foreach (var variant in new[] { (0,0,false,true), (0,8,false,true), (0,10,true,true), (1,10,true,true),
                 (3,0,false,true), (3,10,true,true), (3,10,true,false), (0,0,false,false), (0,10,true,false),
-                (2,10,true,true), (4,10,true,true), (5,10,true,true), (7,10,true,true), (9,10,true,true) })
+                (2,10,true,true), (4,10,true,true), (5,10,true,true), (7,10,true,true), (9,10,false,true) })
             {
                 if (MeteorOnly && (variant.Item1 != 3 || !variant.Item3)) continue;
                 int id = variant.Item1, awaken = variant.Item2; bool bloom = variant.Item3;
@@ -161,6 +162,8 @@ namespace KingdomIdle.UGUI.Editor
                     mage.SetBloomEnabled(id,false);
                     if(Mathf.Abs(timer-mage.GetCooldownRemaining(0))>.001f || !mage.IsCasting(0))throw new Exception("Mode switch reset active cast/cooldown");
                 }
+                var data = mage.GetSkillById(id);
+                string visualName = (bloom && data.bloomPrefab ? data.bloomPrefab : data.prefab).name + "(";
                 while (mage.IsCasting(0))
                 {
                     if(id==3 && !bloom && Time.time-start<.5f)
@@ -179,7 +182,7 @@ namespace KingdomIdle.UGUI.Editor
                     var shaker=Camera.main?.GetComponent<CameraShaker>();
                     if(shaker!=null)peakOffset=Mathf.Max(peakOffset,shaker.DiagnosticOffset.magnitude);
                     foreach (var effect in Object.FindObjectsByType<PooledSpellVfx>(FindObjectsSortMode.None))
-                        if (effect.name.StartsWith(meteor ? "Meteor(" : id == 3 ? "ArcaneVolley(" : id == 2 ? "FireTornado(" : "Lightning("))
+                        if (effect.name.StartsWith(visualName, StringComparison.Ordinal))
                             foreach (var renderer in effect.GetComponentsInChildren<SpriteRenderer>())
                                 if (renderer.sprite != null) frames.Add(renderer.sprite.name);
                     var damage = MageSkillDiagnostics.Events.FirstOrDefault(e => e.skill == id && e.kind == (id==7?"heal":"damage"));

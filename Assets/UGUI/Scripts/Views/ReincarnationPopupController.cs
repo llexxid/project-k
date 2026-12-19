@@ -134,10 +134,10 @@ namespace KingdomIdle.UGUI
                     $"경험치 +{reward.Gain:N0}  ·  {reward.Remainder:N0}/{RealmProgression.NextExp((int)next):N0}";
                 SetText(target.infoLabel,
                     $"환생 레벨  {level} → <color={GainColor}>{next}</color>   {exp}\n" +
-                    $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>   (10개당 1회 뽑기)\n" +
+                    $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>   (유물 1개당 10개)\n" +
                     ResetSummary());
                 target.confirmButton.interactable = state.PendingRealm == null || state.PendingRealm.Kind == RealmProgression.Rebirth;
-                if (!target.confirmButton.interactable) SetText(target.statusLabel, "이전 요청 결과를 먼저 확인해 주세요.");
+                if (!target.confirmButton.interactable) SetText(target.statusLabel, "진행 중인 유물 뽑기를 먼저 확인해 주세요.");
                 return;
             }
             SetText(target.infoLabel,
@@ -163,7 +163,7 @@ namespace KingdomIdle.UGUI
                 // 서버 응답까지 버튼을 잠근다. 결과는 OnReincarnationCompleted로 온다.
                 service.OnReincarnationCompleted -= OnCompleted;
                 service.OnReincarnationCompleted += OnCompleted;
-                SetUnavailable("전투 정산과 환생 결과를 확인하고 있습니다.", "환생 요청 중");
+                SetUnavailable("전투 보상과 환생 결과를 확인 중입니다.", "환생 요청 중");
                 return;
             }
 
@@ -262,7 +262,7 @@ namespace KingdomIdle.UGUI
                     long remaining = System.Math.Max(0,600 - (KingdomIdle.Balance.LocalProgression.UtcNow - s.LastReincarnationUtc));
                     return $"다음 환생까지 {remaining / 60}분 {remaining % 60:00}초";
                 case eReincarnationFailureReason.DailyLimit: return "오늘 환생 3회를 모두 사용했습니다.\n한국 시간 자정부터 다시 가능합니다.";
-                case eReincarnationFailureReason.RequestDuplication: return "전투 정산과 환생 결과를 확인하고 있습니다.";
+                case eReincarnationFailureReason.RequestDuplication: return "전투 보상과 환생 결과를 확인 중입니다.";
                 case eReincarnationFailureReason.NumericOverflow:
                     return "환생 수치를 계산할 수 없습니다.";
                 default:

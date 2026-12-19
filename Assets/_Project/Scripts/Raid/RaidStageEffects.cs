@@ -13,7 +13,7 @@ namespace KingdomIdle.Raid
     {
         // All procedural marks share one point-filtered texture. A layer reuses the high-water
         // number of graphics rather than allocating and destroying them during every attack.
-        private enum Stamp { Solid, Disc, Ring, Point, Spark, Cut, Ember, Cracks, Boulders, Crown, Count }
+        private enum Stamp { Solid, Disc, Ring, Point, Spark, Cut, Ember, Cracks, Boulders, Crown, Flame, Count = Flame + 8 }
         private readonly Sprite[] _shapes = new Sprite[(int)Stamp.Count];
         private Texture2D _pixels;
         private readonly Layer _ground, _front;
@@ -127,6 +127,27 @@ namespace KingdomIdle.Raid
                     _ => new Color32(0, 0, 0, 0)
                 };
             }
+            // One eight-frame strip shared by the landing, falling trails and the distant impacts.
+            for (int frame = 0; frame < 8; frame++)
+            for (int y = 0; y < side; y += 2)
+            for (int x = 0; x < side; x += 2)
+            {
+                float phase = frame * Mathf.PI / 4;
+                float h = y / 46f;
+                float sx = (x - 23) / 23f + h * (.13f * Mathf.Sin(h * 7 - phase) + .08f * Mathf.Sin(phase * 2 - h * 14));
+                float foot = 1 - Mathf.Abs(sx);
+                float flicker = .16f * Mathf.Sin(sx * 10 + phase - h * 4)
+                    + .105f * Mathf.Sin(sx * 17 + h * 5 - phase * 2) + .065f * Mathf.Cos(23 * sx + phase);
+                float heat = .82f * foot - h + flicker * Mathf.Min(1, h * 5);
+                if (heat < 0 || foot < .04f || h < .04f + .31f * sx * sx + .06f * Mathf.Sin(phase + sx * 8)) continue;
+                Color32 ink = heat < .09f ? new Color32(185, 43, 25, 218) :
+                    heat < .24f ? new Color32(242, 71, 20, 252) :
+                    heat < .4f ? new Color32(255, 140, 27, 255) :
+                    heat < .54f ? new Color32(255, 208, 66, 255) : new Color32(255, 245, 172, 255);
+                int pixel = y * width + ((int)Stamp.Flame + frame) * stride + x;
+                if (h < .16f) ink.a = (byte)(ink.a * Mathf.Clamp01(.15f + h * 5));
+                buffer[pixel] = buffer[pixel+1] = buffer[pixel+width] = buffer[pixel+width+1] = ink;
+            }
             _pixels.SetPixels32(buffer);
             _pixels.Apply(false, true);
             for (int i = 0; i < _shapes.Length; i++)
@@ -224,6 +245,13 @@ namespace KingdomIdle.Raid
                 var wh = Vector2.Scale(sprite.rect.size, factor);
                 var d = Vector2.Scale(sprite.rect.size * .5f - sprite.pivot, factor);
                 d += new Vector2(sheet.Offset.x, sheet.Offset.y) * (RaidRun.Unit * size);
+                // Keep the hovering summon above the left front rank, clear of the dragon's eye.
+                if (prefab.name == "FireBloomField" && sheet.Target == _front)
+                {
+                    d.x -= 30 + 6 * Mathf.Cos(elapsed * 1.7f);
+                    d.y += 71 + 5 * Mathf.Sin(elapsed * 1.7f);
+                    wh *= .82f;
+                }
                 if (sheet.Crest) d.y -= .45f * (1 - Mathf.SmoothStep(0, 1, opacity)) * RaidRun.Unit * size;
                 sheet.Target.Add(sprite, at + new Vector2(d.x, -d.y), wh.x, wh.y, Fade(sheet.Tint, opacity), angle);
                 displayed = true;
@@ -233,13 +261,15 @@ namespace KingdomIdle.Raid
 
         private void DrawHazards(RaidRun run, float intro, float outro)
         {
-            string status = null;
+            if (intro < 0)
+            {
+                Landing(intro + .55f);
+                return;
+            }
             float t = run.Clock / 60f;
-            if (intro < 0) status = "왕성 폐허  ·  고룡 강림";
             foreach (int start in RaidRun.Claws)
             {
                 if (t < start - .6f || t > start + .37f) continue;
-                status = "발톱 강타  ·  한 명 공격";
                 if (run.Target < 0) continue;
                 Vector2 target = run.Party[run.Target].Position;
                 float ready = Mathf.Clamp01((start - t) / .6f);
@@ -250,7 +280,6 @@ namespace KingdomIdle.Raid
             foreach (int start in RaidRun.Breaths)
             {
                 if (t < start - 1.5f || t > start + 2.2f) continue;
-                status = "화염 숨결  ·  전원 3회 공격";
                 // Breath affects every living soldier. A closed ring would imply a safe edge.
                 float windup = Mathf.Clamp01(1f - (start - t) / 1.5f);
                 float elapsed = t - start;
@@ -267,12 +296,81 @@ namespace KingdomIdle.Raid
             float age = (run.Clock - run.LavaAt) / 60f + outro;
             if (age < 1.15f && run.LavaAt > 0)
             {
-                if (age < .45f) status = "용암 분출  ·  위험 지대 4곳";
+                Rain(age, run.LavaAt / RaidRun.Rate);
                 for (int i = 0; i < run.Pools.Length; i++) Volcano(run.Pools[i], i, age);
             }
-            if (run.Over) status = run.Result.Wiped ? "왕국군 전멸" : "측정 종료";
-            _alert.transform.parent.gameObject.SetActive(status != null);
-            if (status != null) _alert.text = status;
+        }
+
+        private static Stamp Fire(float age, int seed) =>
+            (Stamp)((int)Stamp.Flame + ((Mathf.FloorToInt(age * 21) + seed) & 7));
+
+        private void Landing(float age)
+        {
+            if (age < 0) return;
+            float t = Mathf.Clamp01(age / .55f);
+            float advance = 1 - (1 - t) * (1 - t);
+            float fade = Mathf.Clamp01((1 - t) * 3.3f);
+            // The wave breaks away from the front claws. Its nearest edge passes in front of the soldiers.
+            for (int i = 0; i < 24; i++)
+            {
+                float angle = (i - 5) * .152f + .023f * Mathf.Sin(i * 5);
+                float reach = 14 + (218 + 18 * Mathf.Sin(i * 2.25f)) * advance;
+                var direction = new Vector2(-Mathf.Cos(angle), .47f * Mathf.Sin(angle));
+                var foot = new Vector2(191, 411) + direction * reach;
+                float height = (30 + 15 * Mathf.Sin(i * 4.1f + age * 14) + 24 * Mathf.Sin(t * Mathf.PI)) * fade;
+                Layer plane = angle < .28f ? _ground : _front;
+                Mark(plane, Fire(age, i * 3), foot - new Vector2(0, height * .46f), 57, height,
+                    Fade(Color.white, fade), -Mathf.Cos(angle) * 30);
+                if (_low) continue;
+                float spark = Mathf.Repeat(t + .34f * i, 1);
+                Vector2 drift = direction * (30 - 72 * spark) - new Vector2(0, 17 + spark * (43 + i % 5 * 14));
+                Mark(plane, Stamp.Solid, foot + drift, 2, 4, Fade(Gold, fade * (1 - spark)), 34);
+                Mark(_ground, Fire(age, i), foot - direction * 34 - Vector2.up * 10, 33, 23, Fade(Color.white, .8f * fade));
+            }
+        }
+
+        // Small fragments travel behind the dragon and break outside the playable lanes.
+        // Only the six locked circles can damage the party.
+        private void Rain(float age, int wave)
+        {
+            for (int i = 0; i < (_low ? 8 : 16); i++)
+            {
+                int seed = i * 47 + wave * 31;
+                float local = age + .78f - (seed % 17) * .074f;
+                float size = .4f + (seed % 7) * .052f;
+                if (local < -.87f || local > .31f) continue;
+                bool near = i % 3 == 1;
+                Vector2 at = near
+                    ? new Vector2(188 + seed % 156, 465 + seed % 47)
+                    : new Vector2(8 + seed % 336, 245 + seed % 78);
+                if (local < 0) FallingRock(at, 1 + local / .87f, size, seed);
+                else
+                {
+                    float p = local / .31f;
+                    float rise = Mathf.Sin(Mathf.Sqrt(p) * Mathf.PI) * size;
+                    Mark(_ground, Fire(local, seed), at - Vector2.up * (21 * rise), 53 * size, 49 * rise, Fade(Color.white, 1 - p));
+                    Mark(_ground, Stamp.Spark, at, 29 * size, 46 * size, Fade(Gold, 1 - 3 * p));
+                }
+            }
+        }
+
+        private void FallingRock(Vector2 target, float t, float size, int seed)
+        {
+            float altitude = (target.y + 24) * (1 - .48f * t - .52f * t * t);
+            float slope = size == 1 ? .12f + (seed % 3) * .075f : .26f;
+            Vector2 rock = target + new Vector2(slope * altitude, -altitude);
+            Vector2 tail = new Vector2(slope, -1) * size;
+            Mark(_ground, Fire(t, seed), rock + tail * 36, size * 24, size * 81, Color.white, -Mathf.Atan(slope) * Mathf.Rad2Deg);
+            if (!_low)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    float f = Mathf.Repeat(t * 3 + j * .39f, 1);
+                    var trail = rock + tail * (10 + 53 * f) + Vector2.right * ((j % 2 == 0 ? -1 : 1) * (6 + 6 * f) * size);
+                    Mark(_ground, Stamp.Solid, trail, 2 * size, (3 + j) * size, Fade(Gold, 1 - f), -17);
+                }
+            }
+            Mark(_ground, Stamp.Boulders, rock, 21 * size, 21 * size, Color.white, seed * 53 + t * 150);
         }
 
         private void Volcano(Vector2 point, int index, float age)
@@ -288,27 +386,8 @@ namespace KingdomIdle.Raid
                 Mark(_ground, Stamp.Ring, point, span, depth, Blood);
                 Mark(_ground, Stamp.Ring, point, span * full, depth * full, Gold);
                 Mark(_ground, Stamp.Cracks, point, span * .7f, depth * .7f, Fade(Gold, full));
-                float flight = 1 + age / (.54f + index * .06f);
-                if (flight < 0) return;
-                Vector2 rock = point + new Vector2(78, -209) * (1 - flight * flight);
-                if (!_low)
-                    for (int j = 1; j <= 3; j++)
-                        Mark(_front, Stamp.Disc, rock + new Vector2(5 * j, -11 * j), 15 - 3 * j, 19 - 3 * j,
-                            Fade(Blood, .72f - j * .16f));
-                Mark(_front, Stamp.Ember, rock + new Vector2(6, -16), 29, 60, new Color32(255, 116, 44, 249), -21);
-                Mark(_front, Stamp.Ember, rock + new Vector2(4, -10), 22, 40, Gold, -21);
-                if (!_low)
-                {
-                    Mark(_front, Stamp.Ember, rock + new Vector2(10, -15), 9, 34, Blood, -28);
-                    Mark(_front, Stamp.Ember, rock + new Vector2(-1, -13), 8, 23, Gold, -18);
-                    for (int k = 0; k < 5; k++)
-                    {
-                        float f = Mathf.Repeat(flight * 2 + k * .39f, 1);
-                        var spur = new Vector2(13 * f + (k % 2 == 0 ? 1 : -1) * (9 + k), -9 - f * 40);
-                        Mark(_front, Stamp.Solid, rock + spur, 2, 3 + k % 3, Fade(Gold, 1 - f), -20);
-                    }
-                }
-                Mark(_front, Stamp.Boulders, rock, 20, 20, Color.white, flight * 150 + index * 53);
+                float flight = 1 + age / (.57f + index * .106f);
+                if (flight >= 0) FallingRock(point, flight, 1, index);
                 return;
             }
 
@@ -345,6 +424,9 @@ namespace KingdomIdle.Raid
 
         private static Vector2 Bolt(int i) => RaidRun.Chest + new Vector2((i % 3 - 1) * 11, -(i % 2) * 13);
 
+        // Hover along the leading edge of the dragon's hit area, clear of its glowing chest.
+        private static readonly Vector2 PhoenixFoot = new(111, 399);
+
         private void DrawSpells(RaidRun run, float outro)
         {
             foreach (var cast in run.Tower)
@@ -375,8 +457,17 @@ namespace KingdomIdle.Raid
                         if (cast.Active && windup <= .17f)
                             Animate(prefab, ground, .17f - windup, spell.Bloom ? 1.35f : 1);
                         break;
+                    case MageSpellKind.FireTornado when spell.Bloom:
+                        if (age < data.bloomDuration)
+                            Animate(prefab, PhoenixFoot, age, 1, Mathf.Clamp01(Mathf.Min(age, data.bloomDuration - age) * 5));
+                        break;
                     case MageSpellKind.Sanctuary:
-                        if (age < duration + .64f)
+                        if (spell.Bloom)
+                        {
+                            if (age < duration)
+                                Animate(prefab, cast.Centre, age, 1, Mathf.Clamp01(Mathf.Min(age, duration - age) * 4));
+                        }
+                        else if (age < duration + .64f)
                             Animate(prefab, cast.Centre, age, 1,
                                 Mathf.Clamp01(Mathf.Min(age, duration + .64f - age) / .32f));
                         break;
@@ -416,13 +507,10 @@ namespace KingdomIdle.Raid
                     if (!spell.Bloom) Animate(data.secondaryPrefab, at, age, 1);
                     break;
                 case MageSpellKind.FireTornado:
-                    if (spell.Bloom && !cast.Active)
-                        Animate(data.bloomSecondaryPrefab, foot, age, data.bloomRadius, Mathf.Clamp01((.45f - age) / .15f));
+                    if (spell.Bloom) Animate(data.bloomSecondaryPrefab, PhoenixFoot, age, 1, Mathf.Clamp01((.45f - age) / .15f));
                     break;
                 case MageSpellKind.VoidRift:
-                    if (!cast.Active)
-                        Animate(spell.Bloom && data.bloomSecondaryPrefab ? data.bloomSecondaryPrefab : data.secondaryPrefab,
-                            foot, age, spell.Bloom ? data.bloomRadius / data.radius : 1);
+                    if (!cast.Active) Animate(data.secondaryPrefab, foot, age, 1);
                     break;
             }
             if (!hit) return;
@@ -525,7 +613,7 @@ namespace KingdomIdle.Raid
                         Animate(pulse, at, age, wave, fade);
                     }
                     Mark(_ground, Stamp.Ring, at, (20 + p * 33) * wave, (12 + p * 15) * wave, Fade(Life, 1 - p));
-                    Float(fx.Amount, at - new Vector2(-7, 40), p, Life, "+");
+                    Float(fx.Amount, at + new Vector2(fx.Cue == RaidCue.HealSecondary ? -34 : 34, -30), p, Life, "+");
                     return;
             }
             var impact = new Vector2(170 + (fx.Source % 3) * 43, 275 + fx.Time % 3 * 14);

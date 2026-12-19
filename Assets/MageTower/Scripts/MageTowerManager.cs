@@ -475,7 +475,7 @@ namespace KingdomIdle.MageTower
         }
         private void OnDestroy() { OnDisable(); if (Instance == this) Instance = null; }
 
-        public bool IsBloomUnlocked(int id) => IsOwned(id) && GetAwakeningLevel(id) >= MageSkillRules.BloomAwakening;
+        public bool IsBloomUnlocked(int id) => GetSkillById(id) is { SupportsBloom: true } && IsOwned(id) && GetAwakeningLevel(id) >= MageSkillRules.BloomAwakening;
         public bool IsBloomEnabled(int id) => IsBloomUnlocked(id) && Saved(id).BloomEnabled;
         // A cast snapshots its mode and cooldown. Switching affects the next cast only.
         public bool CanSetBloom(int id) => IsBloomUnlocked(id);

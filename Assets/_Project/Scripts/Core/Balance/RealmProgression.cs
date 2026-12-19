@@ -25,7 +25,7 @@ namespace KingdomIdle.Balance
     public static class RealmProgression
     {
         public const int Rebirth = 0, Draw = 1, Train = 2;
-        public static readonly string[] RelicNames = { "선왕의 검집", "그을린 벽돌", "용이빨", "선봉기", "깨진 수정구", "은종",
+        public static readonly string[] RelicNames = { "선왕의 검집", "그을린 벽돌", "용이빨", "선봉기", "깨진 수정구", "순은 경종",
             "금빛 저울", "잉크병", "귀환 나침반", "낡은 지도", "청동 방패", "경비대 나팔" };
         public static readonly string[] Effects = { "왕국군 공격력", "왕국군 최대 체력", "보스에게 주는 피해", "일반 적에게 주는 피해",
             "마탑 피해", "성역 회복량", "사냥·재접속 골드", "사냥·재접속 경험치", "복귀 구간 골드", "복귀 구간 경험치",

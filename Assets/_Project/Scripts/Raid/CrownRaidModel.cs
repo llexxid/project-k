@@ -49,9 +49,9 @@ namespace KingdomIdle.Raid
             {
                 Data = data;
                 Interval = RaidRun.Ticks(cooldown);
-                Hits = MageSkillRules.HitCount(data, awaken);
+                Bloom = bloom && data.SupportsBloom;
+                Hits = MageSkillRules.HitCount(data, awaken, Bloom);
                 Power = power;
-                Bloom = bloom;
             }
         }
 
@@ -198,7 +198,7 @@ namespace KingdomIdle.Raid
 
         public readonly Soldier[] Party = new Soldier[3];
         public readonly Cast[] Tower;
-        public readonly Vector2[] Pools = new Vector2[4];
+        public readonly Vector2[] Pools = new Vector2[6];
         public readonly CrownRaidResult Result = new();
         public readonly List<Effect> Effects = new(48);
         public int Clock { get; private set; }
@@ -312,6 +312,10 @@ namespace KingdomIdle.Raid
                     for (int i = 0; i < Party.Length; i++)
                         Pools[i] = Party[i].Alive ? Party[i].Position : new Vector2(35 + i * 37, 380 + 40 * i);
                     Pools[3] = new Vector2(86 + 19 * (time % 3), 390 + 20 * (time % 5));
+                    // Two outlying strikes close alternate escape routes, leaving the opposite side open.
+                    bool left = (time & 1) == 0;
+                    Pools[4] = new Vector2(left ? 26 : 132, 370);
+                    Pools[5] = new Vector2(left ? 141 : 32, 489);
                     foreach (var soldier in Party) if (soldier.Alive) Evade(soldier);
                     Cue(RaidCue.Warning, -2, Pools[3], LavaWarning);
                 }
@@ -511,7 +515,8 @@ namespace KingdomIdle.Raid
                             windup = spell.Bloom ? 95 : 29;
                             if (spell.Bloom) cast.Total = 1 + Mathf.CeilToInt(data.bloomDuration / data.bloomTickInterval);
                             break;
-                        case MageSpellKind.Sanctuary: windup = 19; break;
+                        case MageSpellKind.FireTornado when spell.Bloom: windup = Ticks(MageSkillRules.PhoenixWindup); break;
+                        case MageSpellKind.Sanctuary: windup = spell.Bloom ? Ticks(MageSkillRules.DawnWindup) : 19; break;
                         case MageSpellKind.StoneSeal: windup = 34; break;
                         case MageSpellKind.VoidRift: cast.Total++; windup = 9; break;
                     }
@@ -541,6 +546,7 @@ namespace KingdomIdle.Raid
                 int period = data.spellKind switch
                 {
                     MageSpellKind.StoneSeal => Ticks(.45f),
+                    MageSpellKind.FireTornado when spell.Bloom => Ticks(data.bloomTickInterval),
                     _ => Ticks(data.tickInterval)
                 };
                 decimal ratio = spell.Bloom ? (decimal)data.bloomPowerMultiplier : 1m;
@@ -586,7 +592,7 @@ namespace KingdomIdle.Raid
                             }
                             break;
                         case MageSpellKind.VoidRift:
-                            if (cast.Remaining == 0) ratio = MageSkillRules.CollapseMultiplier(data,spell.Bloom);
+                            if (cast.Remaining == 0) ratio = (decimal)data.secondaryPowerRatio;
                             break;
                         case MageSpellKind.Lightning:
                             ShakeAt = Clock;
@@ -603,8 +609,6 @@ namespace KingdomIdle.Raid
                             cast.Remaining--;
                             cast.Strike++;
                         }
-                        if (spell.Bloom && data.spellKind == MageSpellKind.FireTornado && cast.Remaining == 0)
-                            damage += BalanceMath.Damage(spell.Power, (decimal)data.bloomAreaPowerMultiplier);
                         Deal(-1, damage, RaidCue.Spell, at, i);
                     }
                     else Cue(RaidCue.Spell, i, at, 20);

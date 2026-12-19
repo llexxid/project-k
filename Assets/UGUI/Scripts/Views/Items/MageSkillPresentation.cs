@@ -23,6 +23,8 @@ namespace KingdomIdle.UGUI
                 MageSpellKind.Lightning => "뇌운을 모아 넓은 범위에 거대한 벼락을 내립니다.",
                 MageSpellKind.IceSpike => "적이 하나면 거대한 빙정으로 타격하고, 여러 적이면 얼음 송곳을 두 차례 생성합니다.",
                 MageSpellKind.ArcaneVolley => "거대한 운석으로 타격한 뒤 붉은 균열 장판으로 지속 피해를 주고 적을 감속합니다.",
+                MageSpellKind.FireTornado => "불새를 불러 가까운 적을 추적합니다.",
+                MageSpellKind.Sanctuary => "성역 안에서 체력 비율이 낮은 두 명을 회복합니다.",
                 _ => skill.description
             };
         }
@@ -30,43 +32,48 @@ namespace KingdomIdle.UGUI
         public static string EffectivePower(MageTowerSkillSO skill, long power, bool bloom)
         {
             string unit=skill.IsHealing ? "회복" : "피해";
-            if (!bloom) return $"최종 1회 {unit}: {NumberNotation.Format(power)}";
+            if (skill.spellKind == MageSpellKind.VoidRift)
+                return $"지속 피해 {NumberNotation.Format(power)}\n붕괴 피해 {NumberNotation.Format(BalanceMath.Damage(power, (decimal)skill.secondaryPowerRatio))}";
+            if (!bloom) return $"1회 {unit} {NumberNotation.Format(power)}";
             string primary=NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomPowerMultiplier));
             if (skill.spellKind==MageSpellKind.ArcaneVolley)
-                return $"충돌 피해: {primary}\n장판 1틱: {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+                return $"충돌 피해: {primary}\n0.5초마다 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
             if (skill.spellKind==MageSpellKind.IceSpike)
-                return $"단일 적 피해: {primary}\n다수 적 1회: {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+                return $"적 한 명 {primary}\n송곳 하나당 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
             if (skill.spellKind==MageSpellKind.Sanctuary)
                 return $"주 대상 회복 {primary}\n추가 회복 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
-            if (skill.spellKind is MageSpellKind.FireTornado or MageSpellKind.VoidRift)
-            {
-                decimal final=skill.spellKind==MageSpellKind.VoidRift ? MageSkillRules.CollapseMultiplier(skill,true) : (decimal)skill.bloomAreaPowerMultiplier;
-                return $"지속 피해 {primary}\n마무리 피해 {NumberNotation.Format(BalanceMath.Damage(power,final))}";
-            }
-            return $"최종 1회 {unit}: {primary}";
+            if (skill.spellKind == MageSpellKind.FireTornado)
+                return $"날갯짓당 피해 {primary} · {MageSkillRules.PhoenixBeats}회";
+            return $"1회 {unit} {primary}";
         }
 
         public static string AwakeningEffects(MageTowerSkillSO skill, int awakening, bool bloom)
         {
             string unit = skill.IsHealing ? "회복" : "공격";
-            string count = skill.spellKind == MageSpellKind.Meteor
-                ? "운석 1회 + 잔열 2회 (각성으로 횟수 증가 없음)"
-                : $"기본 {unit} {skill.baseHits}회 → 4각성 {MageSkillRules.HitCount(skill, 4)}회 → 8각성 {MageSkillRules.HitCount(skill, 8)}회";
-            string current = skill.spellKind == MageSpellKind.Meteor ? "" : $"\n현재 기본 시전: {MageSkillRules.HitCount(skill, awakening)}회";
-            if (skill.spellKind == MageSpellKind.FireTornado || skill.spellKind == MageSpellKind.VenomMist || skill.spellKind == MageSpellKind.Sanctuary || skill.spellKind == MageSpellKind.VoidRift)
-                current += $" · 지속 {MageSkillRules.HitCount(skill, awakening) * skill.tickInterval:0.0}초";
-            if (bloom && (skill.spellKind == MageSpellKind.Lightning || skill.spellKind == MageSpellKind.IceSpike || skill.spellKind == MageSpellKind.ArcaneVolley))
-                current = "\n개화 사용 중: 아래 개화 전용 횟수·효과 적용";
-            return $"각성마다 기본 {unit}량 +5%, 공격력 반영 배율 +2.5%, 기본 쿨타임 -2% (합산)\n{count}{current}\n10각성: 개화 전환 해금";
+            int hits = MageSkillRules.HitCount(skill, awakening, bloom);
+            string count = bloom ? skill.spellKind switch
+            {
+                MageSpellKind.Lightning => "벼락 1회 · 준비 시간 2초",
+                MageSpellKind.IceSpike => "빙정 1개 또는 얼음 송곳 8개씩 2회",
+                MageSpellKind.ArcaneVolley => "운석 1회 · 균열 3.5초",
+                MageSpellKind.FireTornado => $"날갯짓 {hits}회 · {skill.bloomDuration:0.#}초",
+                MageSpellKind.Sanctuary => $"회복 {hits}회 · {skill.tickInterval:0.#}초마다",
+                _ => $"{unit} {hits}회"
+            } : $"{unit} {hits}회";
+            if (!bloom && skill.spellKind is MageSpellKind.FireTornado or MageSpellKind.VenomMist or MageSpellKind.Sanctuary or MageSpellKind.VoidRift)
+                count += $" · {skill.tickInterval:0.##}초마다";
+            if (skill.spellKind == MageSpellKind.VoidRift) count += " · 마지막에 붕괴";
+            string unlock = skill.SupportsBloom && awakening < MageSkillRules.BloomAwakening ? "\n10각성 시 개화" : "";
+            return $"각성마다 기본 {(skill.IsHealing ? "회복량" : "피해")} +5% · 공격력 반영 비율 +2.5% · 쿨타임 -2%\n{count}{unlock}";
         }
         public static string NextAwakening(MageTowerSkillSO skill, int enhance, int awakening, bool bloom)
         {
-            if (awakening >= skill.maxAwakeningLevel) return "최대 각성입니다.";
+            if (awakening >= skill.maxAwakeningLevel) return "";
             int next = awakening + 1;
             long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PartyAttack : 0;
             long before = MageTowerManager.EffectivePower(skill, enhance, awakening, partyAttack);
             long after = MageTowerManager.EffectivePower(skill, enhance, next, partyAttack);
-            bool activates = next == MageSkillRules.BloomAwakening;
+            bool activates = skill.SupportsBloom && next == MageSkillRules.BloomAwakening;
             float factor = bloom ? skill.bloomCooldownMultiplier : 1;
             if (activates) after = BalanceMath.Damage(after, (decimal)skill.bloomPowerMultiplier);
             float beforeCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening) * factor;

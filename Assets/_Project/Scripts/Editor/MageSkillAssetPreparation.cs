@@ -152,10 +152,10 @@ public static class MageSkillAssetPreparation
             foreach(var pair in new[]{(10,30f),(20,15f),(50,5f)})table.rewards.Add(new GachaRewardEntry{nameKor="비전 지식 "+pair.Item1+"개",rewardType=eGachaRewardType.Currency,currency=eCurrency.ArcaneKnowledge,amount=pair.Item1,weight=pair.Item2});
             EditorUtility.SetDirty(table);
         }
-        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 6 distinct blooms, 2 provisional blooms; existing IDs and icon GUIDs preserved.");
+        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 5 distinct blooms, 2 provisional blooms, 1 base only; existing IDs and icon GUIDs preserved.");
     }
 
-    // Refresh only the three new blooms without rebuilding the roster, icons or gacha tables.
+    // Refresh the two summons and retire the experimental rift variation without rebuilding the roster, icons or gacha tables.
     public static void RefreshBlooms()
     {
         var registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
@@ -165,6 +165,7 @@ public static class MageSkillAssetPreparation
         {
             var skill = registry.skills.Single(s => s != null && s.spellKind == kind && s.id == (int)kind);
             ConfigureBloom(skill);
+            if (skill.SupportsBloom) skill.bloomIcon = InstallBloomIcon(kind.ToString());
             EditorUtility.SetDirty(skill);
         }
         AssetDatabase.SaveAssets();
@@ -179,31 +180,31 @@ public static class MageSkillAssetPreparation
         switch (skill.spellKind)
         {
             case MageSpellKind.FireTornado:
-                skill.bloomName = "불새의 소용돌이";
-                skill.bloomDescription = "지속 피해가 12% 증가합니다. 마지막 타격과 동시에 중심에서 불꽃이 폭발해 20% 넓어진 반경에 기본 타격의 160%만큼 추가 피해를 줍니다.";
-                skill.bloomPowerMultiplier = 1.12f;
-                skill.bloomAreaPowerMultiplier = 1.6f;
-                skill.bloomRadius = skill.radius * 1.2f;
-                // The burst is authored at unit radius and scaled to the final hit in both battles.
+                skill.bloomName = "불새의 부름";
+                skill.bloomDescription = "1.2초마다 주변 적을 최대 3명까지 불태웁니다.\n공격 반경 2배 · 총 6회";
+                skill.bloomPowerMultiplier = 2.88f;
+                skill.bloomAreaPowerMultiplier = 0;
+                skill.bloomRadius = skill.radius * 2;
+                skill.bloomTickInterval = 1.2f;
+                skill.bloomDuration = MageSkillRules.PhoenixBeats * skill.bloomTickInterval;
                 skill.bloomPrefab = Vfx("FireBloomField", BloomLayer(Bloom.Pyre), BloomLayer(Bloom.Bird));
                 skill.bloomSecondaryPrefab = Vfx("FireBloomBurst", BloomLayer(Bloom.Flare), BloomLayer(Bloom.Plumes));
                 break;
             case MageSpellKind.Sanctuary:
                 skill.bloomName = "새벽의 성역";
-                skill.bloomDescription = "파동마다 성역 안에서 체력 비율이 가장 낮은 아군에게 기본 회복량의 110%를, 다른 부상자 한 명에게 55%를 회복합니다.";
+                skill.bloomDescription = "날갯짓마다 기본 회복량의 110%와 55%를 각각 회복합니다.";
                 skill.bloomPowerMultiplier = 1.1f;
                 skill.bloomAreaPowerMultiplier = .55f;
                 skill.bloomPrefab = BuildSanctuary(true);
                 skill.bloomSecondaryPrefab = Vfx("DawnBloomPulse", BloomLayer(Bloom.Heal));
                 break;
             case MageSpellKind.VoidRift:
-                skill.bloomName = "붕괴의 심연";
-                skill.bloomDescription = "지속 피해가 10% 증가합니다. 마지막 붕괴의 피해가 60% 증가하고 반경이 25% 넓어집니다.";
-                skill.bloomPowerMultiplier = 1.1f;
-                skill.bloomAreaPowerMultiplier = 1.6f;
-                skill.bloomRadius = skill.radius * 1.25f;
-                skill.bloomPrefab = Vfx("VoidBloomField", BloomLayer(Bloom.Hole), BloomLayer(Bloom.Shards));
-                skill.bloomSecondaryPrefab = Vfx("VoidBloomCollapse", BloomLayer(Bloom.Shock), BloomLayer(Bloom.Cracks));
+                skill.bloomName = "";
+                skill.bloomDescription = "";
+                skill.bloomPowerMultiplier = 1;
+                skill.bloomAreaPowerMultiplier = 0;
+                skill.bloomRadius = skill.radius;
+                skill.bloomPrefab = skill.bloomSecondaryPrefab = null;
                 break;
         }
     }
@@ -353,9 +354,13 @@ public static class MageSkillAssetPreparation
     static Sprite InstallBloomIcon(string key)
     {
         string target=Art+"/Icons/MageTower/"+key+"_Bloom.png";
-        string source="AI/comfyui/mage-vfx/revision6/icons/"+key+"_Bloom.png";
-        if(!File.Exists(source))throw new FileNotFoundException("Bloom icon missing",source);
-        CopyChanged(source,target);AssetDatabase.ImportAsset(target,ImportAssetOptions.ForceSynchronousImport);
+        if (!Bloom.WriteIcon(key,target))
+        {
+            string source="AI/comfyui/mage-vfx/revision6/icons/"+key+"_Bloom.png";
+            if(!File.Exists(source))throw new FileNotFoundException("Bloom icon missing",source);
+            CopyChanged(source,target);
+        }
+        AssetDatabase.ImportAsset(target,ImportAssetOptions.ForceSynchronousImport);
         var importer=(TextureImporter)AssetImporter.GetAtPath(target);
         importer.textureType=TextureImporterType.Sprite;importer.spriteImportMode=SpriteImportMode.Single;importer.spritePixelsPerUnit=48;
         importer.filterMode=FilterMode.Point;importer.mipmapEnabled=false;importer.isReadable=false;importer.npotScale=TextureImporterNPOTScale.None;

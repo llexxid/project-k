@@ -85,7 +85,7 @@ namespace KingdomIdle.UGUI
             var so = mgr.GetSkillById(_skillId);
             if (so == null) { Hide(); return; }
 
-            if (_view.titleLabel != null) _view.titleLabel.text = so.DisplayName(mgr.IsBloomEnabled(_skillId)) + $"  ·  재사용 {mgr.GetEffectiveCooldown(_skillId):0.##}초";
+            if (_view.titleLabel != null) _view.titleLabel.text = so.DisplayName(mgr.IsBloomEnabled(_skillId));
             if (_view.stateLabel != null)
             {
                 _view.stateLabel.text = mgr.IsEquipped(_skillId) ? "장착 중" : mgr.IsOwned(_skillId) ? "보유" : "미보유";
@@ -113,50 +113,52 @@ namespace KingdomIdle.UGUI
             float effCd = mgr.GetEffectiveCooldown(_skillId);
 
             string powerLabel = so.IsHealing ? "회복" : "피해";
-            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 1회 {powerLabel}: {NumberNotation.Format(so.BaseDamage)}";
-            if (_view.lblBaseCd != null) _view.lblBaseCd.text = $"기본 재사용 대기시간: {so.baseCooldown:0.##}초";
+            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 {powerLabel} {NumberNotation.Format(so.BaseDamage)}";
+            if (_view.lblBaseCd != null) _view.lblBaseCd.text = $"기본 쿨타임 {so.baseCooldown:0.##}초";
             if (_view.lblEffDmg != null) _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, effDmg, mgr.IsBloomEnabled(_skillId)) +
                 $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영";
-            if (_view.lblEffCd != null) _view.lblEffCd.text = $"적용 재사용 대기시간: {effCd:0.##}초";
+            if (_view.lblEffCd != null) _view.lblEffCd.text = $"현재 쿨타임 {effCd:0.##}초";
 
             RefreshEnhancement(mgr, so);
 
             if (_view.awakeningEffects != null) _view.awakeningEffects.text = MageSkillPresentation.AwakeningEffects(so, aLv, mgr.IsBloomEnabled(_skillId));
             if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, mgr.IsBloomEnabled(_skillId));
             // awaken
-            if (_view.lblAwkLevel != null) _view.lblAwkLevel.text = $"각성 레벨: {aLv} / {so.maxAwakeningLevel}";
+            if (_view.lblAwkLevel != null) _view.lblAwkLevel.text = $"각성 {aLv} / {so.maxAwakeningLevel}";
             RefreshAwakening(mgr, so);
 
             bool bloomUnlocked = mgr.IsBloomUnlocked(_skillId);
             bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
-            bool basicBloom = so.bloomName == "미정";
-            if (_view.bloomTitle != null) _view.bloomTitle.text = basicBloom ? "기본 개화" : $"개화: {so.bloomName}";
-            if (_view.bloomDescription != null) _view.bloomDescription.text = basicBloom
-                ? $"공격 방식은 유지되고 피해량이 {so.bloomPowerMultiplier - 1:0%} 증가합니다." : so.bloomDescription;
-            if (_view.bloomStatus != null) _view.bloomStatus.text = bloomUnlocked
-                ? "다음 시전부터 적용됩니다."
-                : $"각성 {MageSkillRules.BloomAwakening}레벨에 개방 · 현재 {aLv}레벨";
-            if (_view.btnBloom != null) _view.btnBloom.interactable = bloomUnlocked;
-            if (_view.btnBloomLabel != null) _view.btnBloomLabel.text = !bloomUnlocked ? "각성 10레벨 필요" : bloomEnabled ? "개화 사용 중 · 끄기" : "개화 켜기";
+            if (_view.bloomTitle) _view.bloomTitle.transform.parent.gameObject.SetActive(so.SupportsBloom);
+            if (_view.bloomTitle) _view.bloomTitle.text = !so.SupportsBloom ? "" : so.bloomName == "미정" ? "개화" : so.bloomName;
+            if (_view.bloomDescription) _view.bloomDescription.text = !so.SupportsBloom ? "" : so.bloomName == "미정"
+                ? $"피해 +{so.bloomPowerMultiplier - 1:0%}" : so.bloomDescription;
+            if (_view.bloomStatus) _view.bloomStatus.text = bloomUnlocked && bloomEnabled ? "개화 중" : "";
+            if (_view.btnBloom)
+            {
+                _view.btnBloom.gameObject.SetActive(so.SupportsBloom);
+                _view.btnBloom.interactable = bloomUnlocked;
+            }
+            if (_view.btnBloomLabel) _view.btnBloomLabel.text = !bloomUnlocked ? "10각성 필요" : bloomEnabled ? "개화 끄기" : "개화 켜기";
 
             // reset
             long refund = mgr.GetResetRefund(_skillId);
             if (_view.lblResetRefund != null) _view.lblResetRefund.text = mgr.CanReset(_skillId)
-                ? $"강화 초기화 시 지식 {NumberNotation.Format(refund)} 반환 (80%)" : "강화한 스킬만 초기화할 수 있습니다.";
+                ? $"비전 지식 {NumberNotation.Format(refund)} 반환 (80%)" : "초기화하면 쓴 비전 지식의 80%를 돌려받습니다.";
             if (mgr.IsBusy) SetPending();
         }
 
         private static void RefreshEnhancement(MageTowerManager mgr, MageTowerSkillSO so)
         {
             bool canEnhance = mgr.CanEnhance(_skillId, out int level, out int cost, out long knowledge);
-            if (_view.lblEnhLevel != null) _view.lblEnhLevel.text = $"강화 레벨: {level} / {so.maxEnhanceLevel}";
-            if (_view.lblEnhCost != null) _view.lblEnhCost.text = cost < 0 ? "MAX · 다음 강화 없음" :
-                $"비전지식 · 보유 {NumberNotation.Format(knowledge)} · 필요 {NumberNotation.Format(cost)}";
+            if (_view.lblEnhLevel != null) _view.lblEnhLevel.text = $"강화 {level} / {so.maxEnhanceLevel}";
+            if (_view.lblEnhCost != null) _view.lblEnhCost.text = cost < 0 ? "" :
+                $"비전 지식 · 보유 {NumberNotation.Format(knowledge)} · 필요 {NumberNotation.Format(cost)}";
             bool recover = EconomyBatchProgression.Available && !EconomyBatchProgression.RecoveryComplete ||
                 EconomyBatchProgression.HasUnknownResult && !EconomyBatchProgression.IsStorageRetryWaiting;
             bool held = EconomyBatchProgression.HasHeldSpending;
             if (_view.btnEnhance != null) _view.btnEnhance.interactable = !mgr.IsBusy && (recover || held || canEnhance);
-            if (_view.btnEnhanceLabel != null) _view.btnEnhanceLabel.text = recover ? "저장 결과 확인" : held ? "보류 입력 확인" :
+            if (_view.btnEnhanceLabel != null) _view.btnEnhanceLabel.text = recover ? "저장 결과 확인" : held ? "강화 내역 확인" :
                 level >= so.maxEnhanceLevel ? "최대 레벨" : "강화하기";
             if (_view.btnReset != null) _view.btnReset.interactable = !mgr.IsBusy && mgr.CanReset(_skillId) && level == mgr.GetEnhanceLevel(_skillId);
         }
@@ -176,7 +178,7 @@ namespace KingdomIdle.UGUI
         private static void RefreshAwakening(MageTowerManager mgr, MageTowerSkillSO so)
         {
             bool canAwaken = mgr.CanAwaken(_skillId, out int level, out int cost, out int fragments);
-            if (_view.lblAwkCost != null) _view.lblAwkCost.text = level >= so.maxAwakeningLevel ? "MAX · 다음 각성 없음" :
+            if (_view.lblAwkCost != null) _view.lblAwkCost.text = level >= so.maxAwakeningLevel ? "" :
                 $"스킬 파편 · 보유 {NumberNotation.Format(fragments)} · 필요 {NumberNotation.Format(cost)}";
             if (_view.btnAwaken != null) _view.btnAwaken.interactable = !mgr.IsBusy && canAwaken;
             if (_view.btnAwakenLabel != null) _view.btnAwakenLabel.text = level >= so.maxAwakeningLevel ? "최대 각성" : "각성하기";

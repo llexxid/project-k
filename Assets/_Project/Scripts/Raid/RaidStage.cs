@@ -49,7 +49,7 @@ namespace KingdomIdle.Raid
         private readonly Profile[] _cards = new Profile[3];
         private readonly Image[] _towerShade;
         private readonly TextMeshProUGUI[] _towerTime;
-        private readonly TextMeshProUGUI _score, _timer, _alert, _dps;
+        private readonly TextMeshProUGUI _score, _timer, _dps;
         private readonly Image _bar;
         private Vector2 _size;
         private int _lastSecond = -1, _dpsTick = -1;
@@ -102,20 +102,15 @@ namespace KingdomIdle.Raid
             _score = Label(_header, "", 276, 120, 766, 92, 56, UguiTheme.InfoInk, TextAlignmentOptions.Right);
             Panel(_header, 0, 212, 1080, 20, Ink);
             _bar = Fill(_header, 0, 215, 1080, 12, Gold);
-            _alert = Label(Panel(_header, 161, 254, 758, 80, new Color32(38, 22, 24, 224)).rectTransform,
-                "", 9, 0, 740, 80, 40, Gold);
             _footer = Box(_root, "진형", 0, 0, 1080, 326);
             Panel(_footer, 0, 0, 1080, 326, UguiTheme.RusticBarDeep);
             Panel(_footer, 0, 0, 1080, 7, UguiTheme.BronzeLight);
-            Label(_footer, "마탑 자동", 26, 12, 174, 104, 34, UguiTheme.NavMuted, TextAlignmentOptions.Left);
             _towerShade = new Image[setup.Spells.Count];
             _towerTime = new TextMeshProUGUI[setup.Spells.Count];
-            if (_towerTime.Length == 0)
-                Label(_footer, "장착한 스킬 없음", 210, 12, 386, 104, 35, UguiTheme.NavMuted, TextAlignmentOptions.Left);
             for (int i = 0; i < setup.Spells.Count; i++)
             {
                 var spell = setup.Spells[i];
-                float x = 196 + i * 96;
+                float x = 24 + i * 103;
                 Panel(_footer, x, 22, 84, 84, spell.Bloom ? Gold : UguiTheme.Bronze);
                 Panel(_footer, x + 4, 26, 76, 76, UguiTheme.RusticPanelDeep);
                 Icon(_footer, spell.Data.DisplayIcon(spell.Bloom), x + 4, 26, 76, 76, Color.white);
@@ -125,8 +120,8 @@ namespace KingdomIdle.Raid
                 _towerTime[i] = Label(_footer, "", x, 22, 84, 84, 39, Color.white);
                 _towerTime[i].fontSharedMaterial = _digits;
             }
-            Label(_footer, "초당 피해 (60초 기준)", 712, 14, 328, 40, 30, UguiTheme.NavMuted, TextAlignmentOptions.Right);
-            _dps = Label(_footer, "", 701, 49, 339, 65, 45, Gold, TextAlignmentOptions.Right);
+            Label(_footer, "DPS", 658, 22, 108, 84, 37, UguiTheme.NavMuted, TextAlignmentOptions.Right);
+            _dps = Label(_footer, "", 777, 22, 264, 84, 48, Gold, TextAlignmentOptions.Right);
             for (int i = 0; i < 3; i++) _cards[i] = Card(setup.Party[i], i);
             _shade = Panel(_root, 0, 0, 0, 0, UguiTheme.DimHeavy).rectTransform;
             _shade.GetComponent<Image>().raycastTarget = true;
@@ -273,7 +268,7 @@ namespace KingdomIdle.Raid
             renderer.enabled = false;
             try
             {
-                int count = Mathf.Clamp(Mathf.CeilToInt(clip.length * clip.frameRate), 1, 180);
+                int count = Mathf.Clamp(Mathf.RoundToInt(clip.length * clip.frameRate), 1, 180);
                 var sprites = new Sprite[count];
                 for (int i = 0; i < count; i++)
                 {
@@ -301,7 +296,9 @@ namespace KingdomIdle.Raid
             float stage = Mathf.Min(w / 360, (h - 650 * scale) / 380);
             _world.localScale = Vector3.one * stage;
             float cover = Mathf.Max(w / 360, (h - 456 * scale) / 640);
-            Place(_map.rectTransform, (w - 360 * cover) / 2, (h - 640 * cover) / 2, 360 * cover, 640 * cover);
+            // Keep the distant spires below the header on tablets while still covering the arena.
+            float top = Mathf.Max((h - 640 * cover) / 2, 232 * scale - 114 * cover);
+            Place(_map.rectTransform, (w - 360 * cover) / 2, Mathf.Min(top, 216 * scale), 360 * cover, 640 * cover);
         }
 
         public void Draw(RaidRun run, float intro, float outro)
