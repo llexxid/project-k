@@ -25,7 +25,7 @@ namespace KingdomIdle.UGUI.Editor
             Prepare();
             var development = GetOrCreate("guide_development", new[] {
                 InteractiveStep("open", GameDirectTarget.Development, "육성", "육성 버튼을 눌러 왕국군의 성장 화면을 열어 보세요.", GuideContext.Main, GuideCompletion.Click, GuideContext.Development),
-                InteractiveStep("gold", GameDirectTarget.GoldGrowthTab, "골드 강화", "골드 강화는 모든 왕국군의 공격력과 체력을 높입니다. 루비 영구 성장은 별도 탭에서 관리합니다.", GuideContext.Development),
+                InteractiveStep("gold", GameDirectTarget.GoldGrowthTab, "골드 강화", "골드는 공격력과 체력을 높입니다. 옆 탭에서는 루비로 사냥 골드와 경험치 획득량을 높일 수 있습니다.", GuideContext.Development),
                 InteractiveStep("attack_once", GameDirectTarget.AttackOnce, "공격력 1회 강화", "공격력의 1회 강화 버튼을 눌러 보세요. 골드가 부족하면 전투로 모으거나 ‘나중에 계속’을 선택할 수 있습니다.", GuideContext.Development, GuideCompletion.Action, action: GuideAction.AttackOnce)
             });
             var army = GetOrCreate("guide_kingdom_army", new[] {
@@ -45,7 +45,7 @@ namespace KingdomIdle.UGUI.Editor
                 InteractiveStep("gold_open", GameDirectTarget.GoldDungeonCard, "골드 던전", "골드 던전을 눌러 상세 정보를 열어 보세요. 안내 중에는 입장하지 않습니다.", GuideContext.Dungeon, GuideCompletion.Click, GuideContext.GoldDungeonDetail),
                 InteractiveStep("gold_info", GameDirectTarget.DungeonDetail, "처치 수에 따른 골드", "골드 던전은 제한 시간 동안 몬스터를 처치한 수에 따라 골드를 얻습니다. 난이도와 보상 정보를 확인할 수 있습니다.", GuideContext.GoldDungeonDetail),
                 InteractiveStep("ruby_open", GameDirectTarget.RubyDungeonCard, "루비 던전", "루비 던전을 눌러 보세요. 메인 2-5를 처음 깨면 입장할 수 있고 루비 20개도 받습니다.", GuideContext.Dungeon, GuideCompletion.Click, GuideContext.RubyDungeonDetail),
-                InteractiveStep("ruby_info", GameDirectTarget.DungeonDetail, "루비로 직업 강화", "보스 세 명을 연속으로 쓰러뜨리면 루비를 받습니다. 육성에서 직업별로 강화하면 같은 계열의 정예 전직에도 적용되고 환생 뒤에도 남습니다.", GuideContext.RubyDungeonDetail),
+                InteractiveStep("ruby_info", GameDirectTarget.DungeonDetail, "루비로 사냥 보상 늘리기", "보스 셋을 쓰러뜨리면 루비를 받습니다. 육성의 루비 강화 탭에서 사냥 골드나 경험치를 늘려 보세요. 환생하면 남은 루비와 강화 단계가 초기화됩니다.", GuideContext.RubyDungeonDetail),
                 InteractiveStep("tickets", GameDirectTarget.GoldDungeonCard, "일일 입장 횟수", "각 던전의 입장권은 하루 {dailyTickets}회분입니다. 클리어가 아닌 입장 시 차감되며, 매일 00시에 충전됩니다.", GuideContext.Dungeon)
             });
             var gacha = GetOrCreate("guide_gacha", new[] {
@@ -110,14 +110,14 @@ namespace KingdomIdle.UGUI.Editor
             var catalog = PrefabGenUtil.GetOrCreateCatalog();
             var menus = GetOrCreate(MenusId, new[]
             {
-                Step("development", GameDirectTarget.Development, "육성", "골드 강화와 루비 영구 성장으로 왕국군을 강화합니다.", GuideCardPlacement.Above),
+                Step("development", GameDirectTarget.Development, "육성", "골드로 왕국군을 강화하고 루비로 사냥 보상을 늘립니다.", GuideCardPlacement.Above),
                 Step("kingdom_army", GameDirectTarget.KingdomArmy, "왕국군", "병사의 전직과 장비를 관리합니다.", GuideCardPlacement.Above),
                 Step("dungeon", GameDirectTarget.Dungeon, "던전", "던전에 도전해 성장에 필요한 재화를 획득합니다.", GuideCardPlacement.Above),
                 Step("gacha", GameDirectTarget.Gacha, "뽑기", "장비와 마탑 스킬을 획득합니다.", GuideCardPlacement.Above)
             });
             var reincarnation = GetOrCreate(ReincarnationId, new[]
             {
-                Step("reincarnation", GameDirectTarget.Reincarnation, "환생", "환생은 다시 도전하며 성장하는 기능입니다.\n환생 화면에서 현재 조건과 실행 후 변화를 확인하세요.", GuideCardPlacement.Below)
+                Step("reincarnation", GameDirectTarget.Reincarnation, "환생", "환생하면 왕국군은 레벨 1로 돌아가고 골드와 루비, 두 재화로 올린 강화 단계가 사라집니다.\n시간의 티끌 10개로 영구 효과를 주는 유물을 뽑을 수 있습니다.", GuideCardPlacement.Below)
             });
             var overlay = AssetDatabase.LoadAssetAtPath<GameObject>(OverlayPath);
             if (overlay == null) overlay = CreateOverlay(catalog);

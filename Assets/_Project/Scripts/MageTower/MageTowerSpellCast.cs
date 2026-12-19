@@ -507,7 +507,8 @@ namespace KingdomIdle.MageTower
                     MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.playerStatus.HP - hpBefore, _bloom);
 #endif
                     Vector3 foot = lowest.VfxFootPosition;
-                    Visual(_skill.secondaryPrefab, foot, .5f, secondary ? .72f : 1f, lowest.transform, foot - lowest.transform.position);
+                    var pulse = _bloom && _skill.bloomSecondaryPrefab ? _skill.bloomSecondaryPrefab : _skill.secondaryPrefab;
+                    Visual(pulse, foot, .5f, secondary ? .72f : 1f, lowest.transform, foot - lowest.transform.position);
                 }
                 return lowest;
             }

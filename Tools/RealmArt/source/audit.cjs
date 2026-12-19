@@ -43,11 +43,11 @@ for(const frame of data.frames.slice(idle.start,idle.start+idle.count))
  assert.equal(frame.fxSheet,-1,'idle loop contains a one-shot landing effect');
 assert.equal(require('../review/dragon-checks.json').checks,bodies+effects);
 const icons=require('../review/relics-checks.json');
-assert.equal(icons.length,12);icons.forEach((v,i)=>{assert.equal(v.id,i);assert.equal(v.unique,8)});
+assert.equal(icons.length,13);icons.forEach((v,i)=>{assert.equal(v.id,i);assert.equal(v.unique,i===12?16:8)});
 for(const name of ['AshenCourt','RebirthEssence','KingdomRelics']){
  const a=artifacts[name+'.png'];
- assert.deepEqual([a.width,a.height],{AshenCourt:[360,640],RebirthEssence:[48,48],KingdomRelics:[384,576]}[name]);
+ assert.deepEqual([a.width,a.height],{AshenCourt:[360,640],RebirthEssence:[768,48],KingdomRelics:[384,576]}[name]);
 }
-const summary={bodies,effects,relics:icons.length,iconFrames:icons.reduce((n,v)=>n+v.unique,0)};
+const summary={bodies,effects,relics:icons.length-1,iconFrames:icons.reduce((n,v)=>n+v.unique,0)};
 fs.writeFileSync('review/manifest.json',JSON.stringify({summary,artifacts},null,2));
 console.log('Verified',summary);

@@ -98,8 +98,8 @@ namespace KingdomIdle.UGUI.Editor
             typeof(DevelopmentPanelController).GetMethod("Refresh", Static).Invoke(null, null);
             var root = fixture.Body.rubyCardsRoot;
             var cards = root.GetComponentsInChildren<EnhanceCardView>();
-            var gold = cards.Single(card => card.nameLabel.text == "골드 획득");
-            var exp = cards.Single(card => card.nameLabel.text == "경험치 획득");
+            var gold = cards.Single(card => card.nameLabel.text == "사냥 골드");
+            var exp = cards.Single(card => card.nameLabel.text == "사냥 경험치");
             fixture.Capture(output, "ruby-preview");
             fixture.Check(gold.bonusLabel.text == "+0% → +2%" &&
                 exp.bonusLabel.text == "+2% → +4%", "Each ruby card previews its own next bonus");
@@ -752,8 +752,8 @@ namespace KingdomIdle.UGUI.Editor
                                     var sprites = battle.GetComponentsInChildren<Image>().Where(item =>
                                         item.enabled && item.sprite && item.color.a > 0 && item.rectTransform.rect.width > 12);
                                     bool visible = reel == "Sanctuary-on"
-                                        ? sprites.Count(item => item.sprite.name.StartsWith("HealingFeet_")) == 2
-                                        : sprites.Any(item => item.sprite.name.StartsWith(reel == "FireTornado-on" ? "FireExplosion1_" : "VoidExplosion2_"));
+                                        ? sprites.Count(item => item.sprite.name.StartsWith("DawnPulse_")) == 2
+                                        : sprites.Any(item => item.sprite.name.StartsWith(reel == "FireTornado-on" ? "PhoenixBurst_" : "AbyssBurst_"));
                                     Check(visible, reel + " active animated impact sprites at contact");
                                 }
                                 Canvas.ForceUpdateCanvases();
@@ -800,6 +800,16 @@ namespace KingdomIdle.UGUI.Editor
                     typeof(NetworkManager).GetMethod("ValidateResponse",Static).Invoke(null,new object[] {parsed});
                     return parsed;
                 }
+                var login = Response<UserInitResponseDTO>("RealmV2.Login");
+                var boss = Response<OnStageClearResponseDTO>("RealmV2.Boss");
+                var upgrade = Response<OnEnchantRubyResponseDTO>("RealmV2.Enchant");
+                var cycle = Response<OnReincarnationResponseDTO>("RealmV2.Reincarnation");
+                Check(login.Reincarnation.Realm.Version == 2 && login.Currency.Ruby == 0 &&
+                    !boss.IsFirstClear && boss.Currency.Ruby == 10 &&
+                    upgrade.SpentRuby == 2 && upgrade.CurrentRuby == 8 &&
+                    cycle.Reincarnation.Realm.Version == 2 && cycle.Currency is { Gold: 0, Ruby: 0, ClassFragment: 0, KingdomSupply: 0, TrainingTome: 0 } &&
+                    cycle.RubyGrowthState is { GoldLevel: 0, ExpLevel: 0, GoldSpent: 0, ExpSpent: 0 },
+                    "v2 HTTP contracts: migration, cycle-first boss, one-tap purchase and reset");
                 var rebirth = Response<OnReincarnationResponseDTO>("Realm.Reincarnation");
                 var draw = Response<OnRealmActionResponseDTO>("Realm.Draw");
                 Check(rebirth.Level == 1 && rebirth.Exp == 0 && rebirth.Reincarnation.Realm.Essence == 10 &&
@@ -809,7 +819,7 @@ namespace KingdomIdle.UGUI.Editor
                 var savedState=LocalProgression.State;
                 Check(LocalProgression.Execute("qa-first-cycle",s=>
                 {
-                    s.Realm=new RealmStateDTO{Version=1, BestArmyLevel=10, Relics=new int[12], Jobs=new int[6], NextSequence=1};
+                    s.Realm=new RealmStateDTO{Version=2, BestArmyLevel=10, Relics=new int[12], Jobs=new int[6], NextSequence=1};
                     s.AccountLevel=10;
                     s.ReincarnationLevel=s.ReincarnationCount=s.ReincarnationsToday=0;
                     s.CycleFrontierStage=s.MainStage=0x200020001;
@@ -876,34 +886,28 @@ namespace KingdomIdle.UGUI.Editor
                 Check(LocalProgression.Execute("qa-realm-preview", s =>
                 {
                     s.AccountLevel = 41;
+                    s.RubyGoldLevel = 5; s.RubyExpLevel = 4;
                     s.ReincarnationLevel = 16;
                     s.Realm = new RealmStateDTO
                     {
-                        Version=1, BestArmyLevel=41, Essence=124, RebirthExp=32, NextSequence=9,
-                        Relics=new[] {2,2,2,1,1,1,1,1,1,1,1,1}, DrawnMask=7, Jobs=new[] {1,2,3,4,1,5},
+                        Version=2, BestArmyLevel=41, Essence=124, RebirthExp=32, NextSequence=9,
+                        Relics=new[] {2,2,2,1,1,1,1,1,1,1,1,1}, DrawnMask=7, Jobs=new int[6],
                         LastDraw=new[] {5,6,7,8,9,10,11,1,2,0}
                     };
                     s.Jobs[0]="Spearman"; s.Jobs[1]="Elite_Knight"; s.Jobs[2]="Elite_Mage";
                     return true;
                 }),"Isolated current-cycle and permanent growth");
                 var cards = Body.rubyCardsRoot.GetComponent<RubyGrowthCards>();
-                string[] filters = { "사냥", "창병", "기사", "마법사" };
-                string[] captures = { "ruby-hunt", "ruby-spear", "ruby-knight", "ruby-training" };
-                for (int i=0; i<filters.Length; i++)
-                {
-                    var tab = cards.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name==filters[i]);
-                    tab.onClick.Invoke();
-                    Capture(output,captures[i]);
-                    if (i>0) Check(Body.rubyCardsRoot.GetComponentsInChildren<EnhanceCardView>().All(c=>
-                        c.bonusLabel.text.Contains("1명 적용") && !c.bonusLabel.isTextTruncated &&
-                        c.bonusLabel.preferredHeight <= c.bonusLabel.rectTransform.rect.height+1),
-                        filters[i]+" upgrades count the deployed family");
-                }
-                Check(Body.rubyCardsRoot.GetComponentsInChildren<EnhanceCardView>().Any(x=>x.bonusLabel.text.Contains("1명 적용")),
-                    "Elite mage inherits mage training");
-                Check(RealmProgression.Strike(100,"Elite_Mage",true,primary:true)==108 &&
-                    RealmProgression.Strike(100,"Elite_Mage",true,primary:false)==125 &&
-                    RealmProgression.Defend(100,"Elite_Knight",true)==93,"Primary, secondary and incoming damage use distinct branches");
+                Invoke(cards, "Refresh");
+                Capture(output,"ruby-hunt");
+                Check(cards.GetComponentsInChildren<EnhanceCardView>().Length == 2 &&
+                    cards.GetComponentsInChildren<Button>().Length == 2 &&
+                    BalanceMath.RubyCost(0,true)==2 && BalanceMath.RubyCost(5,true)==3 &&
+                    Enumerable.Range(0,50).Sum(i=>BalanceMath.RubyCost(i,true).Value)==325 &&
+                    !BalanceMath.RubyCost(50,true).HasValue, "Two cycle boosts, five-level bands and price cap");
+                Check(RealmProgression.Strike(100,"Elite_Mage",true,primary:true)==105 &&
+                    RealmProgression.Strike(100,"Elite_Mage",true,primary:false)==105 &&
+                    RealmProgression.Defend(100,"Elite_Knight",true)==99,"Only relics affect hits");
                 var soldier = new GameObject("Totem target",typeof(SpriteRenderer),typeof(Animator));
                 try
                 {
@@ -920,7 +924,7 @@ namespace KingdomIdle.UGUI.Editor
                     foreach (var name in new[]{"emerge","idle","crumble"}) Set(totem,name,Array.Empty<Sprite>());
                     long hp = target.playerStatus.HP;
                     Invoke(totem,"Update");
-                    Check(hp-target.playerStatus.HP==95,"Shaman totem accounts for horn and spearman defense at impact");
+                    Check(hp-target.playerStatus.HP==99,"Shaman totem applies horn defense at impact");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(soldier); }
                 foreach (var id in new[]{"Lightning","Sanctuary"})
@@ -937,7 +941,8 @@ namespace KingdomIdle.UGUI.Editor
                     currentState:new Reincarnation.ReincarnationState(16,23),
                     nextState:new Reincarnation.ReincarnationState(reward.Level,24),levelGain:reward.Level-16));
                 Capture(output,"rebirth-realm");
-                Check(popup.infoLabel.text.Contains("정수") && popup.infoLabel.text.Contains("41 → 1"),"Rebirth explicitly separates both levels");
+                Check(popup.infoLabel.text.Contains("시간의 티끌") && popup.infoLabel.text.Contains("전직 파편") && popup.infoLabel.text.Contains("뽑기권") &&
+                    !popup.infoLabel.isTextTruncated && popup.infoLabel.text.Contains("41 → 1"),"Rebirth explicitly separates both levels");
                 popup.gameObject.SetActive(false);
                 var gacha = _owner.AddComponent<GachaManager>();
                 Invoke(gacha,"Awake");
@@ -962,6 +967,9 @@ namespace KingdomIdle.UGUI.Editor
                     collection.SetFrame(i);
                     Capture(output,"collection-"+i);
                 }
+                collection.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name=="그을린 벽돌").onClick.Invoke();
+                Capture(output,"relic-brick");
+                Check(collection.GetComponentsInChildren<TMP_Text>().Any(t=>t.text==RealmProgression.Lore[1] && !t.isTextTruncated),"Scorched brick lore");
                 collection.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name=="귀환 나침반").onClick.Invoke();
                 Capture(output,"relic-return");
                 Check(_canvas.GetComponentsInChildren<RawImage>().Count(x=>x.texture!=null && x.texture.name=="KingdomRelics")==12,

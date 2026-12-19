@@ -41,7 +41,7 @@ function pack(items,name,tex){
  const {stage,read}=await setup();let bodies=[],effects=[];
  for(let frame=0;frame<192;frame++){
   const {q,body,fx}=read(frame*2),a=q.a;
-  if(frame===24)fs.writeFileSync('deliver/AshenCourt.png',stage.plate.toBuffer('image/png'));
+  if(frame===24)require('./court.cjs');
   const s=compact(body,false),e=compact(fx,true);
   if(s.x0<=0||s.y0<=0||s.x0+s.w*2>=512||s.y0+s.h*2>=512)throw Error('dragon clipped '+frame);
   const X=x=>x-270+a.flyX,Y=y=>425-y-a.flyY;

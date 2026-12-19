@@ -89,13 +89,30 @@ namespace KingdomIdle.Balance
             return true;
         }
 
+        // Called only after the full authenticated snapshot is validated. A matching
+        // sequence proves non-execution, and v2 cannot accept the old intent again.
+        internal static void ReconcileCycle(ProgressionState state)
+        {
+            if (state.Realm?.Version != 2) return;
+            state.PendingRubyReset = 0;
+            if (!NetworkManager.TryParseRubyRequestId(state.PendingRubyRequestId, out long sequence) ||
+                sequence != state.RubyNextRequestSequence ||
+                (!state.PendingRubyRequestIsReset && state.PendingRubyExpectedCycle == state.ReincarnationCount)) return;
+            state.Modules["retired-ruby-intent"] = JsonConvert.SerializeObject(new
+            {
+                state.PendingRubyRequestId, state.PendingRubyExpectedLevel, state.PendingRubyRequestExperience,
+                state.PendingRubyRequestIsReset, state.PendingRubyExpectedCycle
+            });
+            ClearRequest(state);
+        }
+
         public static bool Enhance(bool experience)
         {
             if (EconomyBatchProgression.Available)
                 return EconomyBatchProgression.TryQueueRuby(experience, out _) == EconomyInputStatus.PendingSave;
             if (!CanStart() || !Unlocked) return false;
             var s = LocalProgression.State;
-            long? cost = BalanceMath.RubyCost(experience ? s.RubyExpLevel : s.RubyGoldLevel);
+            long? cost = BalanceMath.RubyCost(experience ? s.RubyExpLevel : s.RubyGoldLevel, s.Realm?.Version == 2);
             if (!cost.HasValue || LocalProgression.Balance(eCurrency.Ruby) < cost.Value ||
                 (experience && s.AccountLevel >= BalanceMath.AccountCap)) return false;
             return BeginRequest(false, experience);
@@ -103,7 +120,7 @@ namespace KingdomIdle.Balance
 
         public static bool Reset(bool experience)
         {
-            if (!CanStart() || !ChangeJob.CanQueueChange) return false;
+            if (RealmProgression.Current?.Version == 2 || !CanStart() || !ChangeJob.CanQueueChange) return false;
             var state = LocalProgression.State;
             if (!QuestPeriod.IsLaterDay(LocalProgression.KstDay, state.RubyResetDay) ||
                 (experience ? state.RubyExpLevel : state.RubyGoldLevel) == 0) return false;
@@ -184,6 +201,7 @@ namespace KingdomIdle.Balance
                 else
                     NetworkManager.Instance.Call<OnEnchantRubyRequestDTO, OnEnchantRubyResponseDTO>(
                         new OnEnchantRubyRequestDTO { RequestId = requestId, ExpectedLevel = s.PendingRubyExpectedLevel,
+                            ExpectedCycle = s.PendingRubyExpectedCycle,
                             Type = s.PendingRubyRequestExperience ? RubyGrowthType.Exp : RubyGrowthType.Gold },
                         r => { if (IsCurrent()) ApplyResult(r, r.CurrentRuby, "루비 강화가 완료되었습니다."); },
                         e => { if (IsCurrent()) RejectResult(e); });
@@ -200,6 +218,7 @@ namespace KingdomIdle.Balance
             if (s.RubyNextRequestSequence < 1 || s.RubyNextRequestSequence == long.MaxValue) return false;
             s.PendingRubyRequestId = s.RubyNextRequestSequence.ToString(CultureInfo.InvariantCulture) + ":" + Guid.NewGuid().ToString("N");
             s.PendingRubyRequestIsReset = reset;
+            s.PendingRubyExpectedCycle = !reset && s.Realm?.Version == 2 ? s.ReincarnationCount : (long?)null;
             s.PendingRubyRequestExperience = experience;
             s.PendingRubyExpectedLevel = experience ? s.RubyExpLevel : s.RubyGoldLevel;
             s.PendingRubyReset = 0;
@@ -308,6 +327,7 @@ namespace KingdomIdle.Balance
             s.PendingRubyRequestId = null;
             s.PendingRubyRequestIsReset = s.PendingRubyRequestExperience = false;
             s.PendingRubyExpectedLevel = 0;
+            s.PendingRubyExpectedCycle = null;
             s.PendingRubyReset = 0;
         }
 

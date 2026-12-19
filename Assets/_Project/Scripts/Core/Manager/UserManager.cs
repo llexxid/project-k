@@ -247,6 +247,8 @@ namespace Scripts.Core
 			s.RubyDungeonClear = dungeon.RubyDungeonClear;
 			s.DungeonTicketResetUtc = dungeon.TicketResetUtc;
 			s.TicketDay = ticketDay;
+			if (dungeon.ActiveBattleId == null)
+				EconomyBatchProgression.CloseDungeonBoundaries(s.Economy, s.ActiveDungeon);
 			s.ActiveDungeon = dungeon.ActiveBattleId;
 			s.ServerDungeonId = dungeon.ActiveDungeonId ?? 0;
 			if (dungeon.ActiveBattleId == null) s.Economy.Dungeon = null;
@@ -737,6 +739,11 @@ namespace Scripts.Core
 				ApplyMageTower(s, response.MageTowerState);
 				ApplyJobs(s, response.CharacterDatas, response.JobTrees);
 				ApplyReincarnation(s, response.Reincarnation);
+				if (s.Realm?.Version == 2)
+				{
+					if (response.RubyGrowthState == null) return false;
+					RubyProgression.ReconcileCycle(s);
+				}
 				s.AccountLevel = BalanceMath.Clamp(response.Level, 1, BalanceMath.AccountCap);
 				s.Experience = Math.Max(0, response.Exp);
 				BalanceMath.GainExperience(ref s.AccountLevel, ref s.Experience, 0);

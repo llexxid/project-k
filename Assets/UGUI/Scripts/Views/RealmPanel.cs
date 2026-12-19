@@ -79,8 +79,13 @@ namespace KingdomIdle.UGUI
             panel.Body = Frame(wood, "Bronze", .007f,.005f,.986f,.99f,BronzeLight,RusticBar,4);
             var bar = Box(panel.Body,"Header",0,0,1,.082f,RusticSurface);
             Box(bar,"Rule",0,.97f,1,.03f,Bronze);
-            Label(bar,title,.04f,0,.81f,1,43,ActionGold,TextAlignmentOptions.Left);
-            if (close) ButtonAt(bar,"닫기",.84f,.14f,.14f,.69f,panel.Close);
+            Box(bar,"Accent",.017f,.28f,.005f,.44f,BronzeLight);
+            Label(bar,title,.043f,0,.79f,1,41,Parchment,TextAlignmentOptions.Left);
+            if (close)
+            {
+                var back = ButtonAt(bar,"닫기",.838f,.12f,.143f,.76f,panel.Close);
+                back.targetGraphic.color = RusticBar;
+            }
             ModalBackHandler.Bind(root.gameObject, () => { if (panel.Back != null) panel.Back(); else panel.Close(); });
             LocalProgression.AccountChanged += panel.Close;
             return panel;

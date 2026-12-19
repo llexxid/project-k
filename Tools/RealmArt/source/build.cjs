@@ -18,4 +18,6 @@ run('audit');
 if(film){
  gif(16,'dragon-%03d','AshenCrown');
  gif(8,'catalog-%d','KingdomRelics');
+ gif(8,'watch-%d','RebirthEssence');
+ gif(8,'focus-%d','RelicDetails');
 }

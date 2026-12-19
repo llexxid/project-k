@@ -518,7 +518,12 @@ namespace KingdomIdle.Raid
                     at = run.Party[fx.Source].Position;
                     float wave = fx.Cue == RaidCue.HealSecondary ? .72f : 1f;
                     foreach (var cast in run.Tower)
-                        if (cast.Spell.Data.IsHealing) Animate(cast.Spell.Data.secondaryPrefab, at, age, wave, fade);
+                    {
+                        var skill = cast.Spell.Data;
+                        if (!skill.IsHealing) continue;
+                        var pulse = cast.Spell.Bloom && skill.bloomSecondaryPrefab ? skill.bloomSecondaryPrefab : skill.secondaryPrefab;
+                        Animate(pulse, at, age, wave, fade);
+                    }
                     Mark(_ground, Stamp.Ring, at, (20 + p * 33) * wave, (12 + p * 15) * wave, Fade(Life, 1 - p));
                     Float(fx.Amount, at - new Vector2(-7, 40), p, Life, "+");
                     return;

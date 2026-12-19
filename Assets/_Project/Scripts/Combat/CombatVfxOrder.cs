@@ -23,7 +23,7 @@ namespace KingdomIdle.Combat
         {
             "GroundTelegraph" or "IceBloomWarning" or "SanctuaryHeal" or "Sanctuary" or
             "VenomMist" or "VoidRift" or "FireTornado" or
-            "DawnBloomField" or "FireBloomField" or "VoidBloomField" => true,
+            "DawnBloomField" or "DawnBloomPulse" or "FireBloomField" or "VoidBloomField" => true,
             "MeteorCrater" => layer != 1,
             "StarfallPulse" => true,
             _ => false
@@ -33,7 +33,7 @@ namespace KingdomIdle.Combat
         {
             bool ground = IsGround(prefab, layer);
             renderer.sortingLayerName = ground ? "Default" : "CombatVFX";
-            renderer.sortingOrder = (ground ? prefab == "SanctuaryHeal" ? FootStatus :
+            renderer.sortingOrder = (ground ? prefab == "SanctuaryHeal" || prefab == "DawnBloomPulse" ? FootStatus :
                 prefab == "MeteorCrater" || prefab == "StarfallPulse" || prefab == "GroundTelegraph" || prefab == "IceBloomWarning" ? Ground : Field : Impact) + layer;
         }
     }

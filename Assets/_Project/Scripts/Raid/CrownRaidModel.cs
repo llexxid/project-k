@@ -76,12 +76,9 @@ namespace KingdomIdle.Raid
                     setup.Missile = players[i].MageProjectilePrefab.gameObject;
                 if (setup.Pulse == null && players[i].EnergyPulseVFXPrefab != null)
                     setup.Pulse = players[i].EnergyPulseVFXPrefab.gameObject;
-                bool knight = status.JobName is "Knight" or "Elite_Knight";
-                int bonusIndex = knight ? 3 : status.JobName == "Spearman" ? 0 : 4;
                 // The dragon is always the sole primary target. Party stats already include gear, aura and permanent growth.
                 setup.Party[i] = new Member(jobs.GetJob(status.JobName), status.MaxHP, status.Atk,
-                    RealmProgression.Relic(2), RealmProgression.Job(bonusIndex),
-                    RealmProgression.Relic(10) + (knight ? RealmProgression.Job(2) : 0m));
+                    RealmProgression.Relic(2), 0m, RealmProgression.Relic(10));
             }
             var tower = MageTowerManager.Instance;
             if (tower == null) return setup;

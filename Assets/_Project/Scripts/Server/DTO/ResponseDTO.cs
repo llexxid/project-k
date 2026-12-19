@@ -377,6 +377,7 @@ public sealed class OnRealmActionResponseDTO : ApiResponseDTO
 }
 public sealed class OnReincarnationResponseDTO : ApiResponseDTO
 {
+    public RubyGrowthStateDTO RubyGrowthState { get; set; }
     public string RequestId { get; set; }
     public int Level { get; set; }
     public long Exp { get; set; }

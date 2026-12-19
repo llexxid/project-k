@@ -164,6 +164,7 @@ namespace KingdomIdle.UGUI
                 var tab = Object.Instantiate(prefab, _view.tabBar, false).GetComponent<NavTabButtonView>();
                 tab.SetLabel("유물");
                 tab.SetIcon(Resources.Load<Sprite>("Realm/RebirthEssence"));
+                if (tab.icon != null) TimeMoteIcon.Replace(tab.icon);
                 tab.Button.onClick.AddListener(RelicCollection.Show);
                 _tabButtons.Add(tab);
             }

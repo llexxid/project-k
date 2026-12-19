@@ -17,6 +17,7 @@ namespace KingdomIdle.Balance
         public long Balance(eCurrency currency) => _wallet?.GetValueOrDefault(currency) ?? 0;
         public readonly int AttackLevel, HealthLevel, RubyGoldLevel, RubyExpLevel;
         public readonly bool Valid;
+        internal readonly bool CycleRuby;
         private readonly Dictionary<eCurrency, long> _wallet;
         private readonly int[] _mageLevels, _awakeningLevels, _fragments;
         private readonly List<EquipmentSave> _inventory;
@@ -24,8 +25,9 @@ namespace KingdomIdle.Balance
         internal EquipmentSave FindEquipment(long? id) => id.HasValue ? _inventory?.Find(x => x.ServerInstanceId == id) : null;
         public int Fragments(int skillId) => _fragments != null && MageSkillRules.IsAvailable(skillId) ? _fragments[skillId] : 0;
         internal EconomyProjection(Dictionary<eCurrency, long> wallet, int attack, int health, int rubyGold, int rubyExp,
-            int[] mageLevels, int[] awakeningLevels, int[] fragments, bool valid, List<EquipmentSave> inventory, Dictionary<long,int> equipmentLevels)
+            int[] mageLevels, int[] awakeningLevels, int[] fragments, bool valid, List<EquipmentSave> inventory, Dictionary<long,int> equipmentLevels, bool cycleRuby)
         {
+            CycleRuby = cycleRuby;
             _wallet = wallet;
             AttackLevel = attack; HealthLevel = health; RubyGoldLevel = rubyGold; RubyExpLevel = rubyExp;
             _mageLevels = mageLevels; _awakeningLevels = awakeningLevels; _fragments = fragments;
@@ -71,7 +73,7 @@ namespace KingdomIdle.Balance
                 case EconomyCommandKind.GoldAttack:
                 case EconomyCommandKind.GoldHealth: cost = BalanceMath.GoldTotal(level, count); balance = p.Gold; break;
                 case EconomyCommandKind.RubyGold:
-                case EconomyCommandKind.RubyExperience: cost = BalanceMath.RubyCost(level); balance = p.Ruby; break;
+                case EconomyCommandKind.RubyExperience: cost = BalanceMath.RubyCost(level, p.CycleRuby); balance = p.Ruby; break;
                 case EconomyCommandKind.EquipmentEnhance:
                     var gear = p.FindEquipment(gearId);
                     if (gear == null) return null;
@@ -174,7 +176,7 @@ namespace KingdomIdle.Balance
                         if (!any && !allowUnavailable) { valid = false; break; }
                         continue;
                     }
-                    var p = new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, true, state.Equipment, equipmentLevels);
+                    var p = new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, true, state.Equipment, equipmentLevels, state.Realm?.Version == 2);
                     int level = p.Level(command.Kind, command.SkillId, command.EquipmentInstanceId);
                     bool isGold = command.Kind == EconomyCommandKind.GoldAttack || command.Kind == EconomyCommandKind.GoldHealth;
                     if (level < 0 || level != command.ExpectedLevel ||
@@ -184,7 +186,9 @@ namespace KingdomIdle.Balance
                     int count = isGold ? Math.Min(command.CountLimit, BalanceMath.GoldCap - level) : 1;
                     if (isGold && command.Mode == -1) count = Math.Min(count, BalanceMath.AffordableGoldLevels(level, Math.Min(p.Gold, command.SpendLimit)));
                     var cost = count > 0 ? AffordableCost(p, command.Kind, level, count, command.SkillId, command.EquipmentInstanceId) : null;
-                    if (!cost.HasValue || cost.Value > command.SpendLimit)
+                    if (!cost.HasValue || cost.Value > command.SpendLimit ||
+                        p.CycleRuby && command.Kind is (EconomyCommandKind.RubyGold or EconomyCommandKind.RubyExperience) &&
+                        cost.Value != command.SpendLimit)
                     { if (allowUnavailable) continue; valid = false; break; }
                     switch (command.Kind)
                     {
@@ -207,7 +211,7 @@ namespace KingdomIdle.Balance
                 }
             }
             catch (OverflowException) { valid = false; }
-            return new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, valid, state.Equipment, equipmentLevels);
+            return new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, valid, state.Equipment, equipmentLevels, state.Realm?.Version == 2);
         }
 
         private static bool TryProjectQuest(QuestRowDTO row, Dictionary<eCurrency, long> wallet, QuestGoldPreviewDTO gold,

@@ -31,13 +31,13 @@ namespace KingdomIdle.UGUI
             if (!LocalProgression.Execute("realm-review",s=>
             {
                 s.MainStage=0x200020006; s.CycleFrontierStage=s.MainStage; s.HighestMainClear=0x20003000B;
-                s.RubyTickets=2; s.DungeonTicketResetUtc=LocalProgression.UtcNow+3600;
+                s.Wallet[eCurrency.Ruby]=60; s.RubyTickets=2; s.DungeonTicketResetUtc=LocalProgression.UtcNow+3600;
                 s.ReincarnationCount=3; s.ReincarnationLevel=16; s.AccountLevel=41;
                 s.Jobs[0]="Spearman"; s.Jobs[1]="Elite_Knight"; s.Jobs[2]="Elite_Mage";
                 s.Realm=new RealmStateDTO
                 {
-                    Version=1, BestArmyLevel=41, RebirthExp=32, NextSequence=9, Relics=new[]{2,2,2,1,1,1,1,1,1,1,1,1},
-                    Jobs=new[]{1,2,3,4,1,5}, DrawnMask=7, LastDraw=new[]{5,6,7,8,9,10,11,1,2,0}
+                    Version=2, Essence=124, BestArmyLevel=41, RebirthExp=32, NextSequence=9, Relics=new[]{2,2,2,1,1,1,1,1,1,1,1,1},
+                    Jobs=new int[6], DrawnMask=7, LastDraw=new[]{5,6,7,8,9,10,11,1,2,0}
                 };
                 return true;
             })) throw new InvalidOperationException("Local review state unavailable");
@@ -48,7 +48,7 @@ namespace KingdomIdle.UGUI
             ButtonAt(panel.Body,"개화 3종",.52f,.21f,.36f,.126f,()=>{ _bloom=true; Fight(); },true);
             ButtonAt(panel.Body,"유물 도감",.06f,.36f,.42f,.118f,RelicCollection.Show);
             ButtonAt(panel.Body,"유물 결과 예시",.52f,.36f,.42f,.118f,()=>RelicCollection.Result(RealmProgression.Current,null));
-            ButtonAt(panel.Body,"직업별 루비 강화",.06f,.50f,.88f,.118f,Training);
+            ButtonAt(panel.Body,"루비 강화",.06f,.50f,.88f,.118f,Training);
             ButtonAt(panel.Body,"환생 미리보기",.06f,.64f,.88f,.118f,Offer);
             ButtonAt(panel.Body,"루비 던전",.06f,.82f,.42f,.10f,()=>
             {

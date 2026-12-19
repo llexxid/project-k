@@ -19,6 +19,14 @@ public static class RefinedMageSpritePreparation
     public static void Prepare()
     {
         var sheets = JsonConvert.DeserializeObject<Sheet[]>(File.ReadAllText(Folder + "sheets.json"));
+        Prepare(sheets);
+    }
+    internal static void PrepareSheet(string name, int width, int height, int count, int columns, float pivotY)
+    {
+        Prepare(new[] { new Sheet { name=name, width=width, height=height, count=count, columns=columns, pivot=new[] { .5f, pivotY } } });
+    }
+    static void Prepare(Sheet[] sheets)
+    {
         var factories = new SpriteDataProviderFactories(); factories.Init();
         foreach (var sheet in sheets)
         {

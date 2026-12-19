@@ -127,9 +127,9 @@ namespace KingdomIdle.UGUI
         {
             eCurrency.Gold => "왕국군의 공격력과 체력 강화에 사용합니다.",
             eCurrency.AncientCoin => "장비·마탑 뽑기에서 뽑기권이 부족한 횟수에 사용합니다.",
-            eCurrency.ClassFragment => "왕국군 전직에 사용합니다.",
+            eCurrency.ClassFragment => "새 직업을 여는 데 씁니다. 미사용 파편은 환생하면 사라지며, 이미 연 직업은 유지됩니다.",
             eCurrency.ArcaneKnowledge => "마탑 스킬 강화에 사용합니다.",
-            eCurrency.Ruby => "환생 후에도 유지되는 영구 성장에 사용합니다.",
+            eCurrency.Ruby => "육성에서 사냥 골드와 경험치 획득량을 높입니다. 환생하면 루비와 강화 단계가 사라집니다.",
             eCurrency.EquipmentStone => "장비 강화에 사용합니다.",
             eCurrency.KingdomSupply => "왕국 보급 재화입니다.",
             eCurrency.EquipmentTicket => "장비 뽑기에서 고대주화보다 먼저 사용합니다. 1장으로 1회 뽑습니다.",

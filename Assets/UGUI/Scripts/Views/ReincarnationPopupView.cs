@@ -8,6 +8,9 @@ namespace KingdomIdle.UGUI
     public sealed class ReincarnationPopupView : MonoBehaviour
     {
         [SerializeField] internal RectTransform panel;
+        [SerializeField] private Image clock;
+
+        private void Awake() => TimeMoteIcon.Replace(clock);
         [SerializeField] internal TMP_Text statusLabel;
         [SerializeField] internal TMP_Text infoLabel;
         [SerializeField] internal Button backdropButton;

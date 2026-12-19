@@ -28,6 +28,7 @@ namespace KingdomIdle.Balance
         public string PendingRubyRequestId;
         public bool PendingRubyRequestIsReset, PendingRubyRequestExperience;
         public int PendingRubyExpectedLevel;
+        public long? PendingRubyExpectedCycle;
         public int ReincarnationLevel, ReincarnationCount, CycleBossStage, ReincarnationsToday;
         public long LastReincarnationUtc, CycleStartedUtc, LastReincarnationHighestStage;
         public string ReincarnationDay;

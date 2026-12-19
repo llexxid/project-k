@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 3288610204256132050}
   - component: {fileID: 178616767225546841}
+  - component: {fileID: 1844502900006258053}
   m_Layer: 0
   m_Name: Layer1
   m_TagString: Untagged
@@ -81,16 +82,38 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: -29
   m_MaskInteraction: 0
-  m_Sprite: {fileID: -572576046, guid: 2852e55657770804fbcf463f8d62384e, type: 3}
+  m_Sprite: {fileID: -986210679, guid: 7f533a2daa16f4c47870be87426ddff2, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 2, y: 2}
+  m_Size: {x: 4, y: 2.5}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
   m_SpriteSortPoint: 0
+--- !u!95 &1844502900006258053
+Animator:
+  serializedVersion: 7
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851496909972495020}
+  m_Enabled: 1
+  m_Avatar: {fileID: 0}
+  m_Controller: {fileID: 9100000, guid: 11dcf248c59fc7243847658bd7bda971, type: 2}
+  m_CullingMode: 0
+  m_UpdateMode: 0
+  m_ApplyRootMotion: 0
+  m_LinearVelocityBlending: 0
+  m_StabilizeFeet: 0
+  m_AnimatePhysics: 0
+  m_WarningMessage:
+  m_HasTransformHierarchy: 1
+  m_AllowConstantClipSamplingOptimization: 1
+  m_KeepAnimatorStateOnDisable: 0
+  m_WriteDefaultValuesOnDisable: 0
 --- !u!1 &3793257141569064178
 GameObject:
   m_ObjectHideFlags: 0
@@ -101,7 +124,7 @@ GameObject:
   m_Component:
   - component: {fileID: 3636385332254636931}
   - component: {fileID: 7895507077120225030}
-  - component: {fileID: 5729308959731183799}
+  - component: {fileID: 1080536735456583526}
   m_Layer: 0
   m_Name: DawnBloomField
   m_TagString: Untagged
@@ -147,7 +170,7 @@ MonoBehaviour:
   fitPadding: 1.1
   followTarget: {fileID: 0}
   followOffset: {x: 0, y: 0, z: 0}
---- !u!114 &5729308959731183799
+--- !u!114 &1080536735456583526
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -242,7 +265,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: -30
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 1874746912, guid: 0345e209686de8b4cbee4db411d8aabe, type: 3}
+  m_Sprite: {fileID: 932219673, guid: 0a389afea385edb478df8740408fefaf, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -262,7 +285,7 @@ Animator:
   m_GameObject: {fileID: 4026718467602187264}
   m_Enabled: 1
   m_Avatar: {fileID: 0}
-  m_Controller: {fileID: 9100000, guid: 0c2133626a7e0784fbc90a7ed61f5851, type: 2}
+  m_Controller: {fileID: 9100000, guid: 1141645d1b663f64e8f025bd96880cce, type: 2}
   m_CullingMode: 0
   m_UpdateMode: 0
   m_ApplyRootMotion: 0
@@ -301,8 +324,8 @@ Transform:
   m_GameObject: {fileID: 6309849805333553180}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0.9, z: 0}
-  m_LocalScale: {x: 4.8, y: 2.75, z: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 3636385332254636931}
@@ -356,12 +379,12 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: -28
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 110038531, guid: 4d259e80687641a086a7a4617a84ef70, type: 3}
-  m_Color: {r: 1, g: 0.95, b: 0.79, a: 0.91}
+  m_Sprite: {fileID: 1097698311, guid: c1c52ff846a58194c810dbe57590c884, type: 3}
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 4.5, y: 2.5}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1

@@ -104,7 +104,7 @@ namespace KingdomIdle.UGUI
                     SetUnavailable(LocalProgression.State.PendingRealm?.Kind switch
                     {
                         RealmProgression.Draw => "뽑기에서 유물 뽑기 결과를 확인해 주세요.",
-                        RealmProgression.Train => "육성에서 직업 강화 결과를 확인해 주세요.",
+                        RealmProgression.Train => "다시 접속해 이전 루비 사용 내역을 확인해 주세요.",
                         _ => "강화가 끝나면 다시 확인해 주세요."
                     }, "이전 요청 확인 중");
                 else
@@ -127,15 +127,17 @@ namespace KingdomIdle.UGUI
             long next = preview.NextState.Level;
             if (state.Realm != null)
             {
+                target.infoLabel.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+                target.infoLabel.lineSpacing = 7;
                 var reward = RealmProgression.Preview(state);
                 string exp = next == BalanceMath.ReincarnationCap ? "최대 레벨" :
                     $"경험치 +{reward.Gain:N0}  ·  {reward.Remainder:N0}/{RealmProgression.NextExp((int)next):N0}";
                 SetText(target.infoLabel,
-                    $"영구 환생 레벨  {level} → <color={GainColor}>{next}</color>   {exp}\n" +
-                    $"공격력·체력 +{next}%   ·   정수 <color={GainColor}>+{reward.Essence:N0}개</color>  (10개당 유물 1회)\n" +
+                    $"환생 레벨  {level} → <color={GainColor}>{next}</color>   {exp}\n" +
+                    $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>   (10개당 1회 뽑기)\n" +
                     ResetSummary());
                 target.confirmButton.interactable = state.PendingRealm == null || state.PendingRealm.Kind == RealmProgression.Rebirth;
-                if (!target.confirmButton.interactable) SetText(target.statusLabel, "유물 뽑기 또는 직업 강화 결과를 먼저 확인해 주세요.");
+                if (!target.confirmButton.interactable) SetText(target.statusLabel, "이전 요청 결과를 먼저 확인해 주세요.");
                 return;
             }
             SetText(target.infoLabel,
@@ -199,8 +201,8 @@ namespace KingdomIdle.UGUI
         {
             var done = RealmPanel.Open("환생 완료",.49f);
             RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1로 메인 1-1에서 시작합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
-            RelicCollection.Icon(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear),Resources.Load<Texture2D>("Realm/RebirthEssence"),0,0,1,1);
-            RealmPanel.Label(done.Body,$"환생 정수 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
+            TimeMoteIcon.Attach(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear));
+            RealmPanel.Label(done.Body,$"시간의 티끌 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
             RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
             return done;
         }
@@ -209,6 +211,17 @@ namespace KingdomIdle.UGUI
         {
             // 환생 요청 직전의 전투 정산으로 값이 바뀔 수 있어 현재 확정값만 안내한다.
             var state = LocalProgression.State;
+            if (state.Realm?.Version == 2)
+            {
+                string retired = LocalProgression.Balance(eCurrency.KingdomSupply) > 0 ||
+                    LocalProgression.Balance(eCurrency.TrainingTome) > 0 ? "  ·  왕국 보급품과 훈련서 0" : "";
+                return $"\n<color={HeadingColor}>초기화</color>    메인 1-1로 복귀  ·  왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 0\n" +
+                    $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))}  ·  루비 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Ruby))}  ·  전직 파편 {NumberNotation.Format(LocalProgression.Balance(eCurrency.ClassFragment))}  →  0\n" +
+                    $"골드 강화와 루비 강화 모두 Lv. 0{retired}\n\n" +
+                    $"<color={HeadingColor}>유지</color>    고대주화, 시간의 티끌, 비전 지식\n" +
+                    "강화석, 장비·마탑 뽑기권, 전직, 장비와 강화 단계\n" +
+                    "환생 레벨과 경험치, 유물, 마탑, 최초 클리어 기록";
+            }
             if (state.Realm != null)
                 return $"<color={HeadingColor}>초기화</color>  왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 → 0  ·  메인 1-1\n" +
                     $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))} → 0  ·  공격력·체력 골드 강화 → 0\n" +

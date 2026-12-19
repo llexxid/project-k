@@ -44,7 +44,7 @@ namespace Reincarnation
         }
         public ReincarnationPreview GetPreview()
         {
-            if (IsBusy || RubyProgression.IsBusy || RealmProgression.IsBusy || LocalProgression.State.PendingRealm is { Kind: not RealmProgression.Rebirth }) return new(false, eReincarnationFailureReason.RequestDuplication);
+            if (IsBusy || RubyProgression.IsBusy || RubyProgression.HasPendingRequest || RealmProgression.IsBusy || LocalProgression.State.PendingRealm is { Kind: not RealmProgression.Rebirth }) return new(false, eReincarnationFailureReason.RequestDuplication);
             var manager = StageManager.Instance;
             if (manager?.CurrentDefinition?.Type != eStageType.Main || manager.IsBossWave) return new(false, eReincarnationFailureReason.NotMainStage);
             if (!manager.CanPauseForRealm) return new(false, eReincarnationFailureReason.StateIsNotRunning);
@@ -59,7 +59,7 @@ namespace Reincarnation
         /// <summary>서버에 환생을 요청한다. Pending이면 OnReincarnationCompleted로 결과가 온다.</summary>
         public ReincarnationExecutionResult TryReincarnate()
         {
-            if (IsBusy || RubyProgression.IsBusy || RealmProgression.IsBusy || LocalProgression.State.PendingRealm is { Kind: not RealmProgression.Rebirth }) return ReincarnationExecutionResult.AlreadyProcessing;
+            if (IsBusy || RubyProgression.IsBusy || RubyProgression.HasPendingRequest || RealmProgression.IsBusy || LocalProgression.State.PendingRealm is { Kind: not RealmProgression.Rebirth }) return ReincarnationExecutionResult.AlreadyProcessing;
             if (!GetPreview().CanReincarnate) return ReincarnationExecutionResult.StageResetRejected;
             LastFailure = null;
             _requestId = null;
@@ -126,6 +126,10 @@ namespace Reincarnation
                 {
                     if (s.PendingRealm?.Kind != RealmProgression.Rebirth || !RealmProgression.Matches(s, r.RequestId, r.Reincarnation) ||
                         r.Level != 1 || r.Exp != 0 || !r.EconomyRevision.HasValue || !RealmProgression.ValidCurrency(r.Currency) ||
+                        s.Realm?.Version == 2 && (r.Currency is not { Gold: 0, Ruby: 0, KingdomSupply: 0, TrainingTome: 0, ClassFragment: 0 } ||
+                            r.RubyGrowthState is not
+                            { GoldLevel: 0, ExpLevel: 0, GoldSpent: 0, ExpSpent: 0 } ||
+                            !RubyProgression.ApplyServerState(s, r.RubyGrowthState)) ||
                         s.Economy?.Server != null && r.EconomyBatchState == null ||
                         !EconomyBatchProgression.ApplyBatchMetadata(s, r.EconomyBatchState, r.EconomyRevision.Value)) return false;
                     s.AccountLevel = r.Level;

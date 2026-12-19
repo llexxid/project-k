@@ -206,6 +206,31 @@ namespace KingdomIdle.Balance
             Check(EconomyBatchProgression.ApplyBatchMetadata(draft, changed, 2), "ACK metadata applies to isolated transaction draft");
             Check(state.Economy.Server.RewardEpoch == 1 && state.Economy.Cutoffs.Count == 0 && draft.Economy.Cutoffs.Single().TotalKills.Single().Count == 3,
                 "ACK cutoff captures all old-epoch kills without mutating live state");
+            var migrated = state.DeepClone();
+            var jump = NextMetadata(state);
+            jump.RewardEpoch = 3;
+            jump.RewardEpochs.Add(new() { Id = 3 });
+            Check(EconomyBatchProgression.ApplyBatchMetadata(migrated, jump, 3) &&
+                migrated.Economy.Cutoffs.Select(x=>x.Epoch).SequenceEqual(new long[]{1,2}) &&
+                migrated.Economy.Cutoffs.All(x=>x.TotalKills.Single().Count == 3),
+                "Lost upgrade response followed by migration cannot reprice old hunts");
+            var leaving = Fixture();
+            leaving.ActiveDungeon = Id;
+            leaving.Economy.Server.SupportsMainWaveBatch = true;
+            leaving.Economy.Server.AcceptedMainKillOrdinal = 13;
+            var after = NextMetadata(leaving);
+            Check(EconomyBatchProgression.ApplyBatchMetadata(leaving, after, 2) &&
+                leaving.Economy.Cutoffs.Single().EndKillOrdinal == 13, "Migration in an idle dungeon has no stale battle boundary");
+            leaving.Economy.Cutoffs[0] = new EconomyRewardEpochCutoffDTO { Epoch = 1, BattleId = Id };
+            var unpaid = Hunt(1);
+            unpaid.BattleId = Id;
+            leaving.Economy.Hunts.Add(unpaid);
+            EconomyBatchProgression.CloseDungeonBoundaries(leaving.Economy, Id);
+            Check(leaving.Economy.Cutoffs.Single().BattleId == Id, "Pending dungeon kills keep the original boundary");
+            leaving.Economy.Hunts.Clear();
+            EconomyBatchProgression.CloseDungeonBoundaries(leaving.Economy, Id);
+            Check(leaving.Economy.Cutoffs.Single().EndKillOrdinal == after.AcceptedMainKillOrdinal,
+                "A settled dungeon boundary survives exit as a main kill ordinal");
             changed.RewardEpochs[0].GoldLevel = 50;
             Check(draft.Economy.Server.RewardEpochs[0].GoldLevel == 0, "saved epoch metadata does not alias transport objects");
             Check(!EconomyBatchProgression.ApplyBatchMetadata(draft, NextMetadata(state), 0), "old authoritative snapshots cannot roll back economic revision");

@@ -1089,18 +1089,45 @@ namespace KingdomIdle.Balance
             }
             else if (old != null && old.RewardEpoch != metadata.RewardEpoch)
             {
-                var cutoff = CaptureCutoff(state, old.RewardEpoch);
-                if (cutoff != null && !state.Economy.Cutoffs.Any(x => x.Epoch == old.RewardEpoch)) state.Economy.Cutoffs.Add(cutoff);
+                // If a purchase ACK was lost before migration, the player never used
+                // intervening multipliers. Those empty ranges end at the same kill.
+                var cutoff = state.Economy.Cutoffs.Find(x => x.Epoch == old.RewardEpoch) ?? CaptureCutoff(state, old.RewardEpoch, advancing: true);
+                if (cutoff != null)
+                    foreach (var epoch in metadata.RewardEpochs)
+                    {
+                        if (epoch.Id < old.RewardEpoch || epoch.Id >= metadata.RewardEpoch ||
+                            state.Economy.Cutoffs.Any(x => x.Epoch == epoch.Id)) continue;
+                        var boundary = EconomyCopies.Copy(cutoff);
+                        boundary.Epoch = epoch.Id;
+                        state.Economy.Cutoffs.Add(boundary);
+                    }
             }
             state.Economy.Server = EconomyCopies.Copy(metadata);
             state.Economy.Cutoffs.RemoveAll(x => !metadata.RewardEpochs.Any(e => e.Id == x.Epoch));
             state.ServerEconomyRevision = revision; return true;
         }
 
-        private static EconomyRewardEpochCutoffDTO CaptureCutoff(ProgressionState state, long epoch)
+        internal static void CloseDungeonBoundaries(EconomyLocalState economy, string battleId)
+        {
+            // After a confirmed exit the old battle ID is no longer accepted. A lost
+            // ACK can leave a local boundary even when all its kills are settled.
+            if (string.IsNullOrEmpty(battleId) || economy.Server?.SupportsMainWaveBatch != true ||
+                economy.Hunts.Any(x => x.BattleId == battleId)) return;
+            for (int i = 0; i < economy.Cutoffs.Count; i++)
+            {
+                var boundary = economy.Cutoffs[i];
+                if (boundary.BattleId == battleId && boundary.Epoch < economy.Server.RewardEpoch)
+                    economy.Cutoffs[i] = new EconomyRewardEpochCutoffDTO
+                    {
+                        Epoch = boundary.Epoch, EndKillOrdinal = economy.Server.AcceptedMainKillOrdinal
+                    };
+            }
+        }
+
+        private static EconomyRewardEpochCutoffDTO CaptureCutoff(ProgressionState state, long epoch, bool advancing = false)
         {
             var last = state.Economy.Hunts.LastOrDefault(x => x.RewardEpoch == epoch);
-            if (last == null && state.ActiveDungeon == null && state.Economy.Server.SupportsMainWaveBatch)
+            if (last == null && state.Economy.Server.SupportsMainWaveBatch && (state.ActiveDungeon == null || advancing))
                 return new EconomyRewardEpochCutoffDTO { Epoch = epoch, EndKillOrdinal = MainOrdinal(state.Economy) };
             if (last == null && state.ActiveDungeon != null && state.Economy.Dungeon != null) last = new EconomyCommandDTO
             { Stage = (Protocol.Message.Data.eStage)state.Economy.Dungeon.DungeonId, BattleId = state.Economy.Dungeon.BattleId, TotalKills = EconomyCopies.Kills(state.Economy.Dungeon.AcceptedKills) };

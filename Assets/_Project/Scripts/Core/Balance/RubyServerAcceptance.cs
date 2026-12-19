@@ -22,6 +22,26 @@ namespace KingdomIdle.Balance
             RubyGrowthStateDTO Growth(long sequence, int gold = 0, long spent = 0, int best = 0, string day = "") =>
                 new() { NextRequestSequence = sequence, GoldLevel = gold, GoldSpent = spent, BestGoldLevel = best, LastResetDay = day };
 
+            var cycle = new ProgressionState
+            {
+                Realm = new RealmStateDTO { Version = 2 }, PendingRubyReset = 1, RubyNextRequestSequence = 7,
+                PendingRubyRequestId = "7:" + Guid.NewGuid().ToString("N"), PendingRubyRequestIsReset = true
+            };
+            RubyProgression.ReconcileCycle(cycle);
+            Check(cycle.PendingRubyRequestId == null && cycle.PendingRubyReset == 0 &&
+                cycle.Modules.ContainsKey("retired-ruby-intent"), "Unsent legacy reset cannot block v2 progression");
+            cycle.PendingRubyRequestId = "7:" + Guid.NewGuid().ToString("N");
+            cycle.PendingRubyExpectedCycle = cycle.ReincarnationCount;
+            RubyProgression.ReconcileCycle(cycle);
+            Check(cycle.PendingRubyRequestId != null, "Unconfirmed same-cycle ruby request keeps its original ID");
+            cycle.Wallet[eCurrency.Ruby] = 20;
+            var ruby = EconomyProjectionMath.Quote(EconomyProjectionMath.Calculate(cycle, Array.Empty<EconomyCommandDTO>()),
+                EconomyCommandKind.RubyGold, 1);
+            Check(ruby?.SpendLimit == 2 && EconomyProjectionMath.Calculate(cycle,new[]{ruby}).Ruby == 18,
+                "New one-tap quote and preview share the cycle price");
+            ruby.SpendLimit = 20;
+            Check(!EconomyProjectionMath.Calculate(cycle,new[]{ruby}).Valid,
+                "Legacy ruby input cannot spend newly earned rubies");
             var legacy = new ProgressionState { RubyGoldLevel = 3, RubyGoldSpent = 65, BestRubyGoldLevel = 3, PendingRubyReset = 1 };
             legacy.Wallet[eCurrency.Ruby] = 100;
             Check(RubyProgression.ApplyServerState(legacy, null) && legacy.RubyGoldLevel == 3 &&

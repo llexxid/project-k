@@ -82,7 +82,7 @@ namespace KingdomIdle.UGUI
         internal static void Show()
         {
             if (!Unlocked) { UIManager.Instance.ShowToast("메인 2-11 보스를 쓰러뜨리면 열립니다."); return; }
-            var panel = Open("고룡 레이드",.79f);
+            var panel = Open("고룡 레이드",.75f);
             var root = panel.Body;
             var record = History();
             var names = Party();
@@ -97,17 +97,19 @@ namespace KingdomIdle.UGUI
                 }
             RaidStage.Banner(Box(Box(root,"Dragon",.5f,.102f,.48f,.22f,Color.clear),"Art",0,0,1,1,Color.clear));
             Label(root,"잿빛 왕관",.05f,.118f,.45f,.084f,51,ActionGold,TextAlignmentOptions.Left);
-            Label(root,"왕성 폐허  ·  60초\n입장권 없이 무제한 도전",.05f,.202f,.45f,.099f,30,Parchment,TextAlignmentOptions.Left);
-            var paper = Frame(root,"Records",.036f,.34f,.928f,.272f,Bronze,InfoSurface);
+            Label(root,"왕성 폐허  ·  60초\n입장권 없이 도전 가능",.05f,.202f,.45f,.099f,30,Parchment,TextAlignmentOptions.Left);
+            var paper = Frame(root,"Records",.036f,.34f,.928f,.235f,Bronze,InfoSurface);
+            Box(paper,"Divider",.499f,.14f,.002f,.4f,Bronze);
             Label(paper,"이번 주 최고",0,.065f,.5f,.23f,29,InfoMuted);
             Label(paper,"직전 피해",.5f,.065f,.5f,.23f,29,InfoMuted);
             Label(paper,record.week == Week ? $"{record.best:N0}" : "—",0,.29f,.5f,.34f,47,RoyalBlue);
             Label(paper,record.runs > 0 ? $"{record.last:N0}" : "—",.5f,.29f,.5f,.34f,47,InfoInk);
-            Label(paper,"이 기기의 개인 기록  ·  월요일 0시 갱신 (한국 시간)",.02f,.69f,.96f,.22f,26,InfoMuted);
+            Label(paper,"기기별 기록  ·  매주 월요일 0시 갱신 (한국 시간)",.02f,.69f,.96f,.22f,26,InfoMuted);
             long power = CombatPowerCalculator.CalculatePartyPowerV1(UserManager.Instance?.GetPlayers());
-            Label(root,$"전투력 {NumberNotation.Format(power)}   ·   {string.Join("  /  ",names)}",.04f,.628f,.92f,.054f,33,ActionGold);
-            Label(root,"마탑   " + (skills.Count == 0 ? "장착한 마법 없음" : string.Join("  /  ",skills)),.04f,.68f,.92f,.055f,28,Parchment);
-            Label(root,"체력과 스킬을 채우고 자동 전투로 시작합니다.\n60초가 지나거나 전멸할 때까지 준 피해를 기록합니다.",.032f,.75f,.936f,.096f,28,NavMuted);
+            Label(root,$"전투력    {NumberNotation.Format(power)}",.05f,.594f,.9f,.064f,35,ActionGold,TextAlignmentOptions.Left);
+            Label(root,$"왕국군    {string.Join("  /  ",names)}",.05f,.661f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
+            Label(root,"마탑        " + (skills.Count == 0 ? "장착한 마법 없음" : string.Join("  /  ",skills)),.05f,.718f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
+            Label(root,"자동 전투에서 60초 동안 또는 전멸할 때까지 준 피해를 기록합니다.",.05f,.787f,.90f,.052f,26,NavMuted,TextAlignmentOptions.Left);
             ButtonAt(root,"편성 변경",.04f,.866f,.34f,.098f,()=>Change(panel));
             ButtonAt(root,"측정 시작",.4f,.866f,.56f,.098f,()=>Enter(panel),true);
         }

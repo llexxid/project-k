@@ -39,7 +39,8 @@ namespace KingdomIdle.Balance
         private static long? Next(long[] costs, int level) => level >= 0 && level < costs.Length ? costs[level] : (long?)null;
         public static long? GoldCost(int level) => Next(GoldCosts, level);
         public static long? MageCost(int level) => Next(MageCosts, level);
-        public static long? RubyCost(int level) => Next(RubyCosts, level);
+        public static long? RubyCost(int level, bool perCycle = false) =>
+            !perCycle ? Next(RubyCosts, level) : level >= 0 && level < RubyCap ? 2L + level / 5 : (long?)null;
         public static long? NextExp(int level) => Next(ExperienceCosts, level - 1);
         public static decimal GoldMultiplier(int level) => GoldMultipliers[Clamp(level, 0, GoldCap)];
         public static decimal RubyMultiplier(int level) => 1m + .02m * Clamp(level, 0, RubyCap);

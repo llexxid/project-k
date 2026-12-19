@@ -1,101 +1,145 @@
 'use strict';
-// Original 48-pixel item sheets. One keyline and three-value ramps match the inventory.
-// The first eleven inks are shared with the game's greatsword. Each item is <=15 inks.
-const pixel=require('./pixel.cjs'),save=require('./encode.cjs');
-const {PNG}=require('pngjs'),fs=require('node:fs'),assert=require('node:assert');
-process.chdir(require('path').dirname(__dirname));
-const trim=['000000','3c302b','875325','cb8d35','f0cd79','fff3cf','466575','829eac','d4e1de','214c73','3e8caf','8ed5dc'];
-const ramps={
- ruby:['842e30','cc4731','ff9254','24212a'],
- jade:['276965','50b1a1','b9eee0','24212a'],
- leather:['77442d','b8764b','d8a16b','24212a'],
- flame:['9d3727','f67129','ffbc4e','24212a'],
- dusk:['554673','a47acc','e8beff','201a32'],
- paper:['ad7142','d4a35f','f5da9c','672f20']
-}
-const names=['선왕의 검집','성벽의 못','용이빨','선봉기','깨진 수정구','은종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','환생 정수'];
-const palettes=['ruby','flame','flame','ruby','dusk','jade','ruby','jade','ruby','paper','jade','leather','jade'];
-const round=Math.round;
-const P=(id,f)=>{
- const p=pixel(),{b,dot,box,oval,poly,line,outline}=p;
- const palette=trim.concat(ramps[palettes[id]]).map(v=>v.match(/../g).map(k=>parseInt(k,16)));
- const beat=[0,1,2,3,3,2,1,0][f],off=[0,1,2,1,0,-1,-2,-1][f],wave=[0,0,1,1,0,0,-1,-1][f];
- const sparkle=(x,y,r=2,ink=5)=>{
-   if(r<0)return;
-   line(ink,x-r,y,x+r,y);line(ink,x,y-r,x,y+r);
-   if(r>2)box(ink,x-1,y-1,3,3)
+// 48-pixel item sheets. Index zero is clear. Every silhouette is authored once.
+// Metals share their ramps with the kingdom inventory. Spare inks describe the material.
+const pixel = require('./pixel.cjs'), save = require('./encode.cjs');
+const { PNG } = require('pngjs'), fs = require('node:fs'), assert = require('node:assert/strict');
+process.chdir(require('node:path').dirname(__dirname));
+const trim = ['000000','2c2226','784027','c47b31','f2bd5c','fff2bd','46596e','839fb5','d9eaed','203f66','337eab','91dfe6'];
+const ramps = {
+ ruby:['862637','da4032','ff8953','4a2432'],
+ jade:['195354','3da18a','a6e4cb','192f42'],
+ hide:['55242a','89362a','c05c32','f09b54'],
+ flame:['983125','eb552b','ffad47','59293a'],
+ dusk:['4f386f','9561c7','eabfff','211e39'],
+ paper:['a96634','d79b55','ffe09a','932b22'],
+ brick:['1d1b25','34303a','4d383b','693432','914137','b65839','d27648','d3371b','ff681c','ffc13c','ffe37f','72261f','391f29','b5281d','211c26']
+};
+const names = ['선왕의 검집','그을린 벽돌','용이빨','선봉기','깨진 수정구','은종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','시간의 티끌'];
+const palettes = ['hide','brick','flame','ruby','dusk','jade','ruby','jade','ruby','paper','jade','hide','ruby'];
+const round = Math.round;
+const P = (id,f) => {
+ const p = pixel(), { b, dot, box, oval, line, outline } = p;
+ const colors = id === 1 ? [trim[0], ...ramps.brick] : trim.concat(ramps[palettes[id]]);
+ const palette = colors.map(v=>v.match(/../g).map(k=>parseInt(k,16)));
+ // Bias circles by a fraction of a pixel to keep their four poles flat at icon sizes.
+ const disc = (c,x,y,r) => oval(c,x,y,r+.39,r+.39);
+ const off = [0,1,2,1,0,-1,-2,-1][f];
+ const lozenge = (c,x,y,w,h=w) => poly(c,x,y-h,x+w,y,x,y+h,x-w,y);
+ const stud = (x,y,ink=4) => {
+   box(1,x-1,y-1,3,3);box(ink,x-1,y-1,2,2);dot(x-1,y-1,5);
  };
- const lozenge=(color,x,y,w,h=w)=>poly(color,x,y-h,x+w,y,x,y+h,x-w,y);
- const stud=(x,y,ink=4)=>{
-   box(1,x-1,y-1,3,3);box(ink,x-1,y-1,2,2);dot(x-1,y-1,5)
- };
- const outlineAndGleam=(x,y,t)=>{
-  outline(1,true);if(t>=0&&t<=3)sparkle(x,y,[0,2,3,1][t]);
- };
- // Empty dark mouth, enamel throat, three laced diamonds and gilded chape.
+ // Restrict highlights to existing facets, never a detached effect.
+ function sheen(ramp,phase=0,tilt=.45,period=48,span=8) {
+   for(let i=0;i<b.length;i++) {
+     const levels=ramp[b[i]];
+     if(!levels) continue;
+     const x=i%48, y=Math.floor(i/48);
+     const d=Math.abs(((x+y*tilt-(f+phase)*period/8+period*4.5)%period)-period/2);
+     if(d<span) b[i]=levels[d<span*.38?1:0];
+   }
+ }
+ // Reject zero-length edges and non-adjacent edge crossings before rasterization.
+ function poly(c,...points) {
+   const n=points.length/2;
+   const xy=i=>[points[2*(i%n)],points[2*(i%n)+1]];
+   const area=([x,y],[u,v],[s,t])=>(u-x)*(t-y)-(v-y)*(s-x);
+   const fail=()=>id+' frame '+f+' polygon '+points.join(',');
+   assert(n>=3 && Number.isInteger(n) && points.every(Number.isFinite), fail());
+   for(let i=0;i<n;i++) {
+     const a=xy(i),e=xy(i+1);
+     assert(a[0]!==e[0]||a[1]!==e[1],fail());
+     for(let j=i+2;j<n;j++) {
+       if(i===0&&j===n-1) continue;
+       const u=xy(j),v=xy(j+1);
+       if([0,1].some(k=>Math.max(a[k],e[k])<Math.min(u[k],v[k]) || Math.min(a[k],e[k])>Math.max(u[k],v[k]))) continue;
+       if(area(a,e,u)*area(a,e,v)<=0 && area(u,v,a)*area(u,v,e)<=0) throw Error(fail());
+     }
+   }
+   p.poly(c,...points);
+ }
+
+ // A hollow throat, oxblood leather, a double knotted cord and a closed gilt shoe.
  if(id===0){
-   poly(2,5,37,30,8,40,18,11,42,5,42);
-   poly(3,5,37,28,10,32,14,9,41,5,41);
-   poly(4,6,37,28,12,29,14,8,39,6,39);
-   poly(9,9,34,27,12,36,20,14,38);
-   poly(10,9,34,28,13,31,16,12,37);
-   line(11,11,33,28,15);
-   for(const [x,y] of [[14,33],[20,27],[26,21]]){
-     lozenge(1,x,y,4);lozenge(3,x,y,3);lozenge(9,x,y,2)
+   poly(12,4,38,28,6,39,14,10,43,5,43);
+   poly(13,5,38,28,7,35,13,9,41,5,41);
+   poly(14,6,37,28,8,30,10,8,39);
+   line(15,10,33,24,15);
+   line(2,13,35,28,19);line(12,14,35,29,19);
+   for(const [x,y] of [[13,29],[18,23]]){
+     line(12,x,y,x+7,y+6);line(3,x+1,y-1,x+8,y+5);line(4,x+1,y-1,x+4,y+1);
+     line(12,x+1,y,x+6,y-1);line(12,x+6,y+4,x+7,y);
    }
-   poly(2,4,37,7,33,14,40,10,43,4,43);
-   poly(3,4,37,7,34,12,40,9,42,4,42);poly(4,4,37,7,34,9,36,4,41);line(5,5,37,7,35);
-   line(1,8,34,13,39);line(4,8,33,14,39);
-   poly(1,23,13,30,7,40,17,35,25,32,24,32,21,26,15);
-   poly(3,24,12,30,7,40,17,35,24,33,21,27,15);
-   poly(4,24,12,30,7,33,10,28,15);
-   line(5,25,12,29,9);line(2,30,11,37,18,35,22);
-   poly(1,26,7,30,3,44,17,40,21);
-   poly(4,27,7,30,4,43,17,40,20);poly(2,34,14,37,11,43,17,40,20);
-   poly(3,27,7,30,4,43,17,42,18);
-   line(5,29,5,35,11);line(15,31,6,41,16);line(15,30,6,41,17);line(4,29,8,41,20);
-   lozenge(1,31,16,4);lozenge(4,31,16,3);lozenge(13,31,16,2);dot(30,15,5);dot(31,15,14);
-   outline(1,true);
-   for(let i=0;i<3;i++){
-     let t=(f+8-2*i)%8,k=[9,10,11,5,11,10,9,9][t];lozenge(k,14+i*6,33-i*6,1);
-     if(t===3)sparkle(14+i*6,33-i*6,2,5)
-   }
+   poly(2,4,38,8,33,14,38,10,43,5,43,4,42);
+   poly(3,4,38,8,33,12,37,8,42,5,42);
+   poly(4,4,38,8,33,9,35,5,41);
+   line(5,5,38,8,34);line(1,8,33,14,38);line(4,9,32,15,37);
+   line(2,10,33,15,37);line(4,10,32,13,34);
+   // Flattened oval seen from above. Two dark rows remain visible at the narrow ends.
+   poly(2,22,14,28,6,42,13,33,22,29,19);
+   poly(3,23,13,28,7,37,13,32,20);
+   poly(4,23,13,28,7,31,10,27,16);
+   line(1,25,12,35,20);line(4,26,11,36,19);
+   poly(2,24,7,27,4,32,4,39,7,43,11,43,15,40,17,35,16,27,12,24,10);
+   poly(3,24,7,27,4,32,4,39,7,43,11,42,14,38,15,31,12);
+   poly(4,24,7,27,4,32,4,39,7,42,11,41,14,37,14,28,10);
+   poly(1,27,7,29,6,33,6,39,9,41,12,39,13,35,12,30,10);
+   line(12,31,9,35,11,39,12);line(2,32,10,35,11);line(5,25,7,27,5,32,5);
+   line(5,28,11,34,14);
+   // Two bound loops and the hanging ends of a blue silk knot.
+   poly(9,33,20,38,22,40,28,39,34,36,31,37,27);
+   poly(9,33,21,36,26,34,33,31,35,31,31,33,27);
+   line(10,34,21,38,25,38,31);line(10,34,24,34,28,32,32);
+   line(11,37,24,38,26);line(11,34,28,33,30);
+   line(4,36,31,39,32);line(4,31,32,34,31);
+   line(9,23,14,33,22,37,19,40,19,42,21,41,23,37,23,33,21);
+   line(10,23,13,33,21,37,18,41,18,42,20);line(11,24,14,28,17);
+   line(10,34,21,38,22,41,22);line(9,34,23,36,27,36,29);line(11,36,19,38,18);
+   lozenge(1,33,21,3);lozenge(10,33,21,2);line(11,32,20,33,19);
+   sheen({3:[4,4],4:[4,5],14:[14,15],10:[10,11]},2,-.64,52,10);
  }
- // Heavy square-headed masonry spike and a three-way fissure in the stone.
+
+ // Spalled firebrick. Orange exists only inside the two branching fractures.
  if(id===1){
-   poly(1,4,35,10,28,20,25,31,28,41,31,43,39,36,43,8,43,4,40);
-   poly(6,5,35,11,29,20,26,40,32,42,39,36,42,8,42,5,40);
-   poly(7,5,35,11,29,20,26,40,32,33,36,14,38);
-   line(8,6,35,11,29,18,27);line(1,13,38,12,42);line(1,33,36,32,39,33,42);
-   poly(1,9,36,16,32,27,30,33,32,25,35);
-   poly(2,14,35,19,33,27,32,23,34);
-   poly(15,14,34,25,11,37,18,20,34);
-   poly(6,15,33,26,11,36,18,19,33);
-   poly(7,15,33,26,12,31,15,18,33);
-   line(8,16,32,26,13);line(1,22,25,27,24,25,27);
-   poly(2,21,18,25,14,34,21,30,24);
-   line(4,22,18,27,21);line(3,27,21,31,23);
-   poly(1,17,10,26,4,40,8,43,16,37,24,23,20,18,15);
-   poly(6,18,10,26,5,39,9,42,16,37,23,23,19,19,15);
-   poly(7,18,10,26,5,39,9,41,14,35,18,23,15);
-   poly(8,18,10,26,5,33,7,26,8,21,12);
-   line(5,19,10,26,5);line(8,22,14,28,16,35,18);
-   line(1,35,18,36,22);line(1,36,18,40,15);
-   poly(6,25,10,29,8,35,10,32,13,27,12);
-   line(1,26,10,29,9,34,10);line(8,27,13,32,14,35,11);
-   outline(1,true);
-   const rune=[12,13,14,5,14,13,12,12];
-   line(rune[f],17,34,21,36,19,38,25,39,26,42);
-   line(rune[(f+6)%8],21,36,28,34,31,35);
-   line(rune[(f+5)%8],17,34,12,35,9,32);
-   line(rune[(f+4)%8],19,39,16,41);
-   if(beat>1){dot(23,33,4);dot(8,28-beat,14)}
+   poly(1,4,17,25,7,29,7,42,13,44,16,44,29,41,31,39,31,37,34,21,41,17,41,4,34,3,31,3,20);
+   poly(4,4,20,19,27,19,40,6,34,4,31);
+   poly(5,5,22,17,28,17,37,14,37,5,32);
+   poly(3,20,27,43,16,43,28,39,30,36,33,21,40);
+   poly(4,21,27,43,17,43,23,41,27,37,29,35,32,21,38);
+   poly(5,21,27,42,17,42,21,36,24,36,27,30,28,28,32,21,35);
+   poly(6,4,18,25,8,29,8,42,14,43,16,20,27,16,26);
+   line(7,5,18,26,8,29,8,36,11);line(7,4,19,18,26,20,26,42,15);
+   poly(5,8,18,19,13,27,12,31,14,35,14,31,17,23,20,17,20,13,19);
+   line(4,10,18,20,14,25,14);line(4,21,21,30,17,34,17);
+   // Thick char accumulates on the face furthest from the exposed clay.
+   poly(3,15,13,25,8,29,8,41,14,37,16,32,15,28,17,25,16,26,14,19,15);
+   poly(2,19,12,25,8,29,8,38,13,34,14,30,12,26,13);
+   line(1,25,10,28,9,32,11);line(4,28,15,31,14,35,15);
+   poly(2,4,20,8,22,9,25,13,28,11,31,13,35,6,32,4,30);
+   poly(3,5,22,8,24,8,26,11,29,9,29,6,27);
+   line(1,5,28,8,30,9,32);line(6,13,27,17,29);line(3,15,34,17,35,17,38);
+   line(2,23,37,29,34,31,34);line(3,36,29,38,26,41,25);
+   line(6,33,23,37,21);line(6,23,28,25,27);line(4,13,22,17,22);
+   const heat=[14,8,9,10,11,10,9,8];
+   const fissure=(delay,...path)=>{
+     const border=1;
+     for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1]])
+       line(border,...path.map((v,k)=>v+(k%2?dy:dx)));
+     line(heat[(f+8-delay)%8],...path);
+   };
+   fissure(0,21,13,22,16,19,18,24,19,24,22,28,22);
+   fissure(2,28,22,27,26,30,27,29,31,31,32);
+   fissure(4,29,31,25,32,24,34);
+   fissure(5,28,22,33,18,36,18);
+   fissure(3,19,18,16,17,13,19,13,21);
+   for(const [x,y,t] of [[28,22,2],[29,31,3],[19,18,1]])
+     dot(x,y,heat[(f+8-t)%8]);
  }
+
  // Ivory fang, brass mounting and a live ember travelling through a forked crack.
  if(id===2){
    poly(2,22,8,28,3,34,3,38,7,38,14,29,16,23,12);
    poly(4,23,8,28,3,34,3,37,7,35,7,32,5,28,6,25,10);
-   poly(0,27,9,30,6,33,6,35,8,35,12,30,14);
+   poly(1,27,10,29,6,33,6,36,9,36,12,30,13);line(3,25,9,28,5,34,5,36,8);line(5,26,6,29,4,32,4);
    poly(1,14,8,21,6,34,10,40,16,39,24,34,32,26,38,17,42,5,44,10,40,16,34,20,26,20,20,16,16);
    poly(7,15,9,21,7,33,11,39,17,38,24,33,32,26,37,17,41,8,43,16,35,21,26,21,20);
    poly(8,16,11,20,8,31,12,36,17,34,24,30,31,21,38,10,42,17,35,22,26,21,20);
@@ -111,91 +155,85 @@ const P=(id,f)=>{
    line(glow[f],30,18,31,23,27,26);
    line(glow[(f+6)%8],27,26,28,29,22,34);
    line(glow[(f+5)%8],31,23,34,24,33,26);
-   if(beat>1)lozenge(14,28,15,1);
-   outline(1,true);
+   lozenge(glow[(f+1)%8],28,15,1);
+   sheen({7:[7,8],8:[8,5]},3,-.25,34,6);
+
  }
- // The fabric deforms along the free edge, leaving pole and embroidered sun fixed.
+ // Folds cross the blue silk behind a fixed gold crown and stitched hems.
  if(id===3){
-   poly(2,9,13,12,13,12,42,10,44,9,43);line(4,9,15,9,43);line(3,10,14,10,43);
-   box(1,7,11,8,4);box(3,7,12,7,2);box(4,8,12,4,1);
+   poly(2,8,11,12,11,12,42,10,44,8,43);line(4,9,11,9,42);line(3,10,11,10,43);
    lozenge(2,10,7,4,5);lozenge(4,10,6,3,4);line(5,9,5,10,3);poly(3,10,7,13,6,10,10);
-   poly(1,12,10,19,8,26,9,35,13+wave,42,12+off,37,20+wave,44,30+off,36,31+off,28,28+wave,23,30+wave,18,29,12,31);
-   poly(9,13,11,19,9,26,10,35,14+wave,40,13+off,36,20+wave,42,29+off,36,30+off,28,27+wave,23,29+wave,18,28,13,30);
-   poly(10,13,11,19,9,24,10,23,16,24,26,19,25,13,27);
-   poly(10,32,14+wave,39,14+off,35,20+wave,39,27+off,33,26+wave,31,21);
-   line(11,14,12,19,10,23,11);
-   line(4,13,29,18,26,23,27+wave,28,25+wave,36,28+off,41,28+off);
-   line(3,13,30,18,27,23,28+wave,28,26+wave,36,29+off,42,29+off);
-   line(11,34,15+wave,39,14+off);line(6,26,12,26+wave,25);
-   poly(2,15,17,19,19,22,13,25,18,29,16+wave,27,23,17,24);
-   poly(4,15,16,20,18,22,12,25,18,29,15+wave,26,22,17,23);
-   poly(9,14,14,18,15,21,12,26,14,29,13,30,17,27,23,17,24);
-   poly(4,15,15,19,18,22,12,25,18,29,15,27,21,17,22);
-   line(5,15,15,18,19);line(5,20,17,22,12);line(5,26,18,29,15);
-   line(3,17,22,27,21);line(4,17,23,27,22);lozenge(12,22,20,2);lozenge(13,22,20,1);dot(22,19,14);
-   const fold=[1,0,-1,-1,-1,0,1,1][f];
-   line(11,29+wave,13,31+off,16);line(11,32+fold,14+wave,34+fold,15+wave);
-   box(3,10,15,4,2);box(4,10,15,3,1);box(3,10,26,4,2);box(4,10,26,3,1);
-   outline(1,true)
+   box(2,7,11,7,3);box(4,7,11,6,1);
+   poly(9,12,11,19,8,25,8,34,12,43,11,37,21,44,31,35,32,28,29,20,29,12,32);
+   poly(10,13,12,19,9,24,9,32,13,41,12,35,21,41,30,34,30,27,27,19,27,13,30);
+   for(let y=8;y<=31;y++)for(let x=13;x<=43;x++) {
+     if(b[y*48+x]!==10) continue;
+     const phase=(x-2*f+round(2*Math.sin((y-10)*.23))+32)%16;
+     if(phase<4)dot(x,y,9);
+     if(phase===7||phase===8)dot(x,y,11);
+   }
+   line(4,13,30,19,28,26,28,35,31,42,30);
+   line(4,13,12,19,9,24,9,34,13,40,12);
+   line(3,14,31,20,29,26,29,35,32);
+   poly(9,15,14,20,16,23,11,27,16,32,14,29,25,17,25);
+   poly(4,16,15,21,19,23,12,26,19,31,15,28,23,18,23);
+   line(5,16,15,19,19);line(5,21,18,23,12);line(5,27,18,30,16);
+   line(3,18,23,28,23);line(4,18,24,28,24);
+   lozenge(12,23,21,2);lozenge(13,23,21,1);dot(23,20,14);
+   for(const y of [14,26]){box(2,9,y,6,3);box(4,9,y,6,1);dot(10,y,5)}
  }
-
-
- // A floating splinter sits above the notch. Light propagates across the fracture.
+ // The chipped rim stays still. A violet glint divides at each fork.
  if(id===4){
    oval(1,23,40,15,3);oval(2,23,39,14,3);oval(4,23,38,13,2);box(3,17,32,13,7);box(2,24,33,6,6);box(5,18,35,2,4);
-   oval(15,23,21,16);
-   oval(12,23,21,15);
+   disc(15,23,21,16);
+   disc(12,23,21,15);
    poly(13,9,18,12,12,18,8,26,7,33,12,35,19,29,18,24,24,18,26,12,24);
    poly(14,10,18,14,11,21,7,25,8,19,10,16,15,15,20,12,22);
    line(5,12,16,16,11,21,9);box(5,12,17,2,2);dot(19,13,5);
    line(13,12,28,16,31,21,32);line(13,34,24,31,28,27,30);
    poly(0,27,4,29,13,35,14,43,10,39,3);
-   line(15,27,5,28,13,35,15,39,13);
-   poly(12,31,11+wave,31,4+wave,36,6+wave,39,10+wave,35,12+wave);
-   poly(14,31,4+wave,34,9+wave,31,11+wave);line(5,32,5+wave,35,7+wave);
-   line(15,28,13,22,18,25,23,19,28,21,32);
+   line(15,27,6,28,13,35,15,37,14);
+   poly(13,28,10,32,13,35,12,36,14,30,14);line(14,28,9,29,12,33,13);
+   line(15,28,13,22,18,25,23,19,28,21,32);line(15,22,18,17,17,15,20);
    line(15,25,23,30,21,35,25,38,25);
    const seam=[12,13,14,5,14,13,13,12];
+   line(seam[(f+1)%8],21,17,17,16,15,19);
    line(seam[f],27,13,21,18,24,23);
    line(seam[(f+6)%8],24,23,18,28,20,32);
    line(seam[(f+5)%8],25,22,30,20,35,24,38,24);
    poly(2,6,26,14,30,23,33,32,30,40,25,36,33,30,36,16,36,10,33);
    line(4,6,26,13,31,22,33,32,31,39,26);line(3,9,30,16,34,29,35,37,31);
    lozenge(1,23,34,4);lozenge(4,23,34,3);lozenge(12,23,34,2);dot(22,33,5);
-   outlineAndGleam(22,19,f-2);
-   if(f>=4)sparkle(39,17,6-f,14)
+   sheen({12:[12,13],13:[13,14],14:[14,5]},3,.64,37,6);
  }
- // Bell: the silver casting stays suspended. Its clapper lags behind the shell.
+ // Bell: the silver casting stays suspended. The clapper swings inside the lip.
  if(id===5){
-   oval(2,23,9,5,6);oval(4,22,8,4,5);oval(0,23,8,2,3);line(5,19,7,21,4,23,4);
-   const l=off,r=off*2,m=off+wave,o=23+r,clapper=o+[2,2,0,-2,-3,-2,0,2][f];
-   poly(6,17,11,29,11,34+l,16,35+l,22,36+m,28,41+r,34,39+r,37,9+r,37,6+r,34,11+m,28,12+l,19,14+l,15);
-   poly(7,17,12,28,12,32+l,17,32+m,27,37+r,33,8+r,34,13+m,26,14+l,17);
-   poly(8,17,12,24,12,27+l,17,25+l,25,28+m,32,10+r,34,15+m,25,15+l,17);
-   poly(5,17+l,16,20+l,14,18+l,20,18+m,26,14+m,31,16+m,24);
-   line(8,31+l,17,32+l,21,32+m,26,35+r,31);
+   oval(2,23,9,5,6);oval(4,22,8,4,5);oval(0,23,8,3,3);line(5,19,7,21,4,23,4);
+   const o=23,clapper=o+off*2;
+   poly(6,17,11,29,11,34,16,35,22,36,28,41,34,39,37,9,37,6,34,11,28,12,19,14,15);
+   poly(7,17,12,28,12,32,17,32,27,37,33,8,34,13,26,14,17);
+   poly(8,17,12,24,12,27,17,25,25,28,32,10,34,15,25,15,17);
+   poly(5,17,16,20,14,18,20,18,26,14,31,16,24);
+   line(8,31,17,32,21,32,26,35,31);
    box(2,18,10,11,3);box(4,18,10,9,2);box(5,19,10,3,1);
-   line(6,13+m,27,21+m,25,34+m,27);
-   line(6,12+m,29,21+m,27,35+m,29);line(8,13+m,28,21+m,26,34+m,28);
-   lozenge(6,22+m,26,4,5);lozenge(2,22+m,26,3,4);lozenge(4,22+m,26,2,3);lozenge(10,22+m,26,1,2);
+   line(6,13,27,21,25,34,27);
+   line(6,12,29,21,27,35,29);line(8,13,28,21,26,34,28);
+   lozenge(6,22,26,4,5);lozenge(2,22,26,3,4);lozenge(4,22,26,2,3);lozenge(10,22,26,1,2);
    oval(6,o,35,17,4);oval(8,o,34,17,4);oval(1,o,35,16,3);oval(7,o,36,11,1);
-   oval(2,clapper,38,4,4);oval(3,clapper-1,37,3,3);oval(4,clapper-1,37,2);dot(clapper-2,36,5);
-   outline(1,true);
-   if(f===2||f===3||f===4){
-    let x=36+2*(f-2);line(10,x+1,12,x+4,15,x+4,19);line(14,x,12,x+3,15,x+3,19);line(10,x+4,11,x+6,14)
-   }
-   if(f>=6||f===0){
-    let x=11-2*((f+2)%8);line(10,x-1,12,x-4,15,x-4,19);line(14,x,12,x-3,15,x-3,19);line(10,x-4,11,x-6,14)
-   }
+   // The ball travels behind the rim so the lower edge of the bell is stationary.
+   line(3,23,32,clapper,36);oval(2,clapper,35,3);oval(3,clapper,35,2);
+   box(4,clapper-1,34,2,2);dot(clapper-1,34,5);
+   line(6,9,37,17,39,29,39,37,37);line(8,11,37,17,38,29,38,35,37);
+   sheen({6:[6,7],7:[7,8],8:[8,5]},4,.2,36,7);
  }
- // Counterweight on a moving beam; suspension ropes always remain vertical.
+ // A trail of warm light crosses the scales and pivot.
  if(id===6){
    oval(2,23,41,11,2);oval(3,23,40,10,2);oval(4,23,39,8,1);
    poly(2,20,16,26,16,26,34,30,39,16,39,20,34);box(3,20,16,4,19);box(4,21,16,2,18);
-   line(4,21,34,18,38);line(5,21,20,21,27);box(2,18,31,10,3);box(4,19,31,8,1);
+   line(4,21,34,18,38);line(5,21,20,21,27);box(2,18,31,11,4);box(4,19,31,8,1);
    lozenge(2,23,8,4,6);lozenge(4,23,8,3,5);lozenge(5,22,7,1,3);
    for(let s of [-1,1]){
-    let x=23+13*s,y=14+off*s;
+    let x=23+13*s,y=14;
     line(2,x,y,x-7,y+13);line(2,x,y,x+7,y+13);
     line(4,x,y,x-6,y+13);line(4,x+1,y+1,x+6,y+13);
     poly(2,x-8,y+13,x+8,y+13,x+5,y+18,x+2,y+20,x-2,y+20,x-6,y+18);
@@ -207,10 +245,10 @@ const P=(id,f)=>{
     lozenge(2,x,y,3);lozenge(4,x,y-1,2);dot(x-1,y-1,5)
    }
    lozenge(1,23,14,5,6);lozenge(3,23,14,4,5);lozenge(4,23,13,3,4);lozenge(13,23,14,2,3);dot(22,13,5);
-   outline(1,true);
-   if(f===0||f===1||f===2)sparkle(6,25-off,[1,2,1][f]);if(f===4||f===5||f===6)sparkle(39,25+off,[1,2,1][f-4])
+
+   sheen({3:[3,4],4:[4,5],13:[13,14]},.5,.35,42,6);
  }
- // Light through ink, writing quill and a falling drop.
+ // Light through ink, writing quill and the ripple of a drop inside the glass.
  if(id===7){
    poly(6,11,21,27,21,28,25,33,29,32,40,28,43,9,43,5,39,6,29,11,25);
    poly(7,12,22,26,22,27,26,31,30,30,39,27,41,10,41,7,38,7,30,12,26);
@@ -225,34 +263,43 @@ const P=(id,f)=>{
    poly(8,24,15,26,10,29,8,28,11,36,5,42,4,39,10,36,13,31,14,33,15,29,17,24,17);
    poly(7,24,16,40,6,38,11,33,13,35,10,29,16);
    line(5,26,11,29,9);line(5,30,11,36,6,41,4);line(6,23,17,33,10,40,6);
-   outline(1,true);
-   if(f<5){let y=[19,20,22,25,28][f];lozenge(9,15,y,2,3);lozenge(10,15,y,1,2);dot(15,y-1,11)}
-   if(f>=4){let dx=(f-4)*2;line(11,14-dx,29,17+dx,29);dot(13-dx,28,14);dot(17+dx,28,14);if(f<7)sparkle(19,34,[1,2,1][f-4],11)}
+   line(6,29,9,28,12);line(6,38,11,34,12);line(7,34,7,33,9);
+   line(10,13,38,16,39,21,39);line(11,13,39,15,39);
+
+   const reflected=[9,10,11,14,11,10,9,9];
+   for(let k=0;k<5;k++){
+     const color=reflected[(f+8-k)%8];
+     line(color,14-k,30,15-k,29);line(color,22+k,29,23+k,30);
+   }
+   lozenge(reflected[(f+6)%8],19,33,2);
+   sheen({7:[7,8],8:[8,5]},3,-.4,48,7);
  }
-
-
  // The homing needle overshoots north-east, then settles.
  if(id===8){
    oval(2,24,8,6);oval(4,23,7,5);oval(0,24,7,3);line(5,19,6,21,3,24,3);
    box(2,20,10,9,4);box(3,21,10,5,3);
-   oval(2,23,27,18,17);oval(3,23,25,18,17);oval(4,22,24,17,16);oval(3,23,25,15);oval(1,23,25,14);
-   oval(9,23,25,13);oval(6,23,25,12);oval(8,23,25,11);
+   oval(2,23,27,18,17);oval(3,23,25,18,17);oval(4,22,24,17,16);disc(3,23,25,15);disc(1,23,25,14);
+   disc(9,23,25,13);
    line(5,7,22,9,17,13,13,17,11);line(2,36,32,32,36,28,38);
    for(let a=0;a<8;a++){
     let u=Math.PI*a/4,dx=Math.cos(u),dy=Math.sin(u),len=a%2?10:13;
-    line(6,round(23+dx*len),round(25+dy*len),round(23+dx*6),round(25+dy*6));
-    if(!(a%2))lozenge(4,round(23+dx*13),round(25+dy*13),1);
+    line(10,round(23+dx*len),round(25+dy*len),round(23+dx*6),round(25+dy*6));
+    if(!(a%2)){
+      lozenge(10,round(23+dx*8),round(25+dy*8),2);
+      lozenge(4,round(23+dx*13),round(25+dy*13),1);
+      line(11,round(23+dx*11),round(25+dy*11),round(23+dx*8),round(25+dy*8));
+    }
    }
    const angle=[-54,-36,-25,-32,-43,-52,-61,-59][f]*Math.PI/180;
    for(const sign of [-1,1]){
     const x=23+round(12*Math.cos(angle)*sign),y=25+round(12*Math.sin(angle)*sign);
     const vx=round(3*Math.cos(angle+Math.PI/2)),vy=round(3*Math.sin(angle+Math.PI/2));
-    poly(sign===1?12:9,x,y,23+vx,25+vy,23-vx,25-vy);
-    poly(sign===1?13:10,x,y,23,25,23-vx,25-vy);
-    line(sign===1?14:11,x,y,23-vx,25-vy)
+    poly(sign===1?12:6,x,y,23+vx,25+vy,23-vx,25-vy);
+    poly(sign===1?13:8,x,y,23,25,23-vx,25-vy);
+    line(sign===1?14:5,x,y,23-vx,25-vy)
    }
-   oval(1,23,25,3);oval(3,23,25,2);box(4,22,24,2,2);dot(22,24,5);
-   outline(1,true)
+   disc(1,23,25,3);disc(3,23,25,2);box(4,22,24,2,2);dot(22,24,5);
+
  }
  // A runner traces the route. Folds are on the parchment, not over the ink.
  if(id===9){
@@ -265,38 +312,50 @@ const P=(id,f)=>{
    line(5,6,13,15,8);line(5,29,11,38,7);line(12,8,39,14,36);line(12,32,38,41,34);
    poly(2,8,21,11,14,15,19);poly(12,8,21,11,14,12,19);line(5,10,16,11,14,12,16);
    poly(2,18,21,22,15,26,22);poly(12,18,21,22,15,22,20);
-   poly(6,31,30,34,24,37,30);poly(6,34,34,38,28,41,34);line(6,31,35,35,33);
+   // A blue estuary and two mountain ranges give the folds a readable scale.
+   poly(10,33,36,36,31,35,28,38,24,39,27,38,30,41,34);
+   line(11,34,35,37,31,36,28,38,25);line(5,20,18,22,15,23,17);
+   line(12,9,23,12,22,14,23);line(12,20,33,22,32,26,33);
+   line(12,30,13,35,10,38,10);
    line(15,32,14,38,20);line(15,33,14,39,20);line(15,38,14,32,20);line(15,39,14,33,20);
    const path=[[10,34],[11,30],[13,27],[17,25],[21,26],[24,28],[27,25],[31,21]];
-   for(let k=0;k<path.length;k++){const [x,y]=path[k];box(2,x,y,2,2)}
-   lozenge(9,10,34,3);lozenge(11,10,34,1);
-   const [x,y]=path[f];lozenge(9,x,y,2);lozenge(11,x,y,1);dot(x,y,5);
-   outline(1,true);if(f===7)sparkle(35,17,2)
+   for(const [x,y] of path)box(2,x,y,2,2);
+   lozenge(9,10,34,3);lozenge(10,10,34,1);
+   // Move a brief reflection across each dash while preserving the route.
+   for(let k=0;k<path.length;k++){
+     const phase=(f+8-k)%8,[x,y]=path[k];
+     if(phase===0){lozenge(9,x,y,2);lozenge(11,x,y,1);dot(x,y,5)}
+     if(phase===1){box(10,x,y,2,2);dot(x,y,11)}
+   }
  }
- // A travelling reflection follows the top rim and the bosses on the right.
+ // Mirrored bronze flanges, hammered boss and a scalloped enamel field.
  if(id===10){
-   poly(2,5,10,15,9,23,4,32,9,42,10,41,24,38,31,33,37,24,44,14,37,8,29);
-   poly(3,5,10,15,9,23,4,32,9,42,10,40,24,36,31,32,36,24,42,15,36,10,29,7,23);
-   poly(4,5,10,15,9,23,4,32,9,41,10,39,12,30,11,23,8,16,12,9,13,10,24,13,30,18,35,11,30,7,22);
-   line(5,6,10,15,9,23,4);
-   poly(2,9,13,16,12,23,8,31,12,38,13,37,24,33,31,24,39,15,31,11,23);
-   poly(12,11,15,18,14,23,11,30,14,36,15,35,23,31,30,24,36,17,30,13,23);
-   poly(13,11,15,18,14,23,11,24,35,17,30,13,23);
-   poly(2,12,17,23,21,35,17,34,21,23,29,13,21);
-   poly(3,12,17,23,21,35,17,34,20,23,26,13,20);
-   line(4,12,17,23,21,35,17);
-   poly(2,20,12,23,10,26,12,25,31,23,35,21,30);box(4,21,13,2,17);box(3,23,12,2,19);
-   oval(1,23,22,6);oval(4,23,22,5);oval(3,24,23,4);oval(2,24,24,3);oval(4,22,21,3);line(5,20,21,22,19);
-   const studs=[[8,12],[23,7],[39,12],[36,25],[31,33],[24,40],[16,33],[10,25]];
-   for(const [x,y] of studs)stud(x,y,3);
-   outline(1,true);
-   const [x,y]=studs[f];sparkle(x,y,2);dot(x-1,y-1,5);dot(x+1,y+1,4);if(f>=1&&f<=4){const a=15+f*3;line(5,a-2,24,a+3,19);line(4,a-1,25,a+4,20)}
+   poly(2,4,10,14,9,23,4,32,9,42,10,41,23,38,30,32,37,23,44,14,37,8,30,5,23);
+   poly(3,4,10,14,9,23,4,32,9,42,10,40,23,36,30,31,36,23,42,15,36,10,30,6,23);
+   poly(4,4,10,14,9,23,4,32,9,42,10,39,13,31,12,23,8,15,12,8,13,9,23,14,31,22,40,14,34,8,26);
+   line(5,5,10,14,9,23,4);line(4,39,14,38,22,34,30,28,36);
+   poly(2,8,13,15,12,23,8,31,12,38,13,37,23,32,31,23,39,14,31,9,23);
+   poly(12,10,15,17,14,23,11,29,14,36,15,35,23,31,29,23,36,15,29,11,23);
+   poly(13,10,15,17,14,23,11,23,36,15,29,11,23);
+   line(14,11,15,17,14,22,12);line(13,33,23,31,27,26,32);
+   for(const s of [-1,1]){
+     const x=d=>23+s*d;
+     poly(2,x(2),22,x(11),17,x(10),22,x(8),23,x(8),25,x(3),29);
+     poly(3,x(3),22,x(11),17,x(10),20,x(4),25);
+     line(4,x(3),21,x(11),17);line(4,x(4),25,x(8),23);
+   }
+   poly(2,20,13,23,10,26,13,25,30,23,35,21,30);
+   box(4,21,13,2,17);box(3,23,12,2,19);
+   disc(1,23,22,6);disc(4,23,22,5);disc(2,24,23,4);disc(3,23,22,4);
+   disc(4,22,21,3);line(5,20,21,22,19,23,19);
+   for(const [x,y] of [[7,12],[23,7],[39,12],[37,25],[31,34],[23,40],[15,34],[9,25]])stud(x,y,3);
+   sheen({3:[3,4],4:[4,5],12:[12,13],13:[13,14]},2,.52,41,6);
  }
- // A hollow horn, with a hanging leather cord and three fading acoustic strokes.
+ // A hollow horn, with a hanging leather cord and rolled gold and horn reflecting light.
  if(id===11){
-   line(1,12,30,13,38,23,41,31,37,35,26);
-   line(12,13,30,14,37,23,40,30,36,34,26);
-   line(14,13,30,15,36,23,39,29,36,34,26);
+   line(1,12,30,13,40,20,44,28,43,33,38,35,26);
+   line(12,13,30,14,39,20,43,28,42,32,38,34,26);
+   line(14,13,30,15,38,20,42,28,41,31,37,33,26);
    poly(7,4,34,10,31,16,28,22,22,25,13,34,14,40,23,34,30,25,34,14,36,6,36);
    poly(8,5,34,11,31,17,28,23,22,26,13,34,14,37,23,29,30,21,33,13,35);
    poly(5,10,32,17,28,23,20,27,14,30,19,25,26,19,30);
@@ -308,47 +367,69 @@ const P=(id,f)=>{
    poly(4,24,9,26,7,31,8,36,11,40,16,41,21,33,14);
    poly(2,27,10,29,9,34,11,39,17,40,23,37,24,32,21,28,16);
    poly(1,28,11,31,11,35,14,38,19,38,22,35,21,30,17);
-   poly(12,29,11,32,12,35,15,37,19,33,15,29,14);line(5,26,7,31,8,35,11);
+   poly(12,29,11,32,12,35,15,37,19,33,15,29,14);line(5,26,7,31,8,35,11);line(3,17,40,20,42,26,41);line(4,16,39,18,40);
    lozenge(3,22,30,3,4);lozenge(11,22,30,1,2);
-   outline(1,true);
-   if(f<7){const d=[0,1,2,3,4,4,5][f];line(3,35+d,7-d,39+d,11-d);line(5,36+d,7-d,40+d,11-d);dot(41+d,12-d,4);if(f<3)line(3,39+d,5-d,42+d,8-d);if(f===5)line(4,35+d,9-d,38+d,12-d)}
+
+   sheen({3:[3,4],4:[4,5],7:[7,8],8:[8,5],12:[12,13]},0,-.55,52,10);
  }
- // The rebirth currency uses the existing hourglass silhouette and a single blue ember.
+ // Pocket watch. The case, face and winder are static, with one full turn per strip.
  if(id===12){
-   poly(9,23,3,31,12,37,23,36,33,31,38,24,42,16,39,11,33,10,24,16,13);
-   poly(10,23,3,29,15,33,26,31,35,23,40,14,35,11,27,16,16);
-   poly(11,23,4,21,14,18,21,16,31,14,33,12,26,17,15);
-   poly(11,23,4,29,15,32,22,26,19);
-   poly(5,23,4,19,16,16,19,18,13);
-   poly(9,15,20,31,20,25,28,24,30,30,36,16,36,22,29);
-   poly(11,18,22,28,22,23,28);line(5,19,22,26,22);box(4,22,24,3,1);dot(23,27,5);
-   poly(11,18,35,23,30,28,35);line(5,19,35,23,31,27,35);dot(23,29,5);
-   box(4,14,18,19,3);box(5,15,18,11,1);box(3,14,20,19,1);
-   box(3,14,36,19,3);box(4,15,36,16,1);
-   poly(2,5,22,9,24,14,33,23,39,32,33,38,23,42,21,40,31,34,38,24,44,14,40,8,33);
-   poly(3,5,22,9,24,14,33,23,39,32,33,38,23,42,21,38,31,32,37,23,43,14,38,9,32);
-   line(4,6,23,9,26,14,34,23,40,32,34,39,24,41,22);line(5,7,24,9,29,14,35);
-   lozenge(2,23,40,4,4);lozenge(4,23,40,3,3);lozenge(5,23,39,1,2);
-   outline(1,true);sparkle(11,13,3,10);sparkle(11,13,2,5);sparkle(35,6,2,10);dot(35,6,5)
+   const cx=23, cy=27;
+   // The bow surrounds a fluted winding crown, connected to the case by a stem.
+   poly(3,15,10,13,7,14,4,18,2,28,2,32,4,33,7,31,10,28,11,18,11);
+   line(4,14,7,15,4,18,3,29,3,32,5);line(5,16,4,18,3,24,3);
+   poly(1,16,7,18,4,28,4,30,6,30,8,28,10,18,10);
+   box(2,20,8,7,4);box(4,21,8,2,4);
+   box(1,18,5,11,5);box(3,19,5,9,4);box(4,19,5,9,1);
+   for(let x=20;x<28;x+=2)line(2,x,6,x,8);
+   box(5,20,5,3,1);
+   disc(2,cx,cy,18);disc(3,cx,cy-1,18);disc(4,cx-1,cy-2,17);
+   disc(5,cx,cy-1,16);disc(2,cx,cy,16);
+   disc(3,cx,cy,15);disc(1,cx,cy,14);disc(4,cx,cy,13);
+   disc(5,cx,cy+1,12);
+   line(5,7,21,10,16,15,12,19,11);line(4,30,42,35,39,39,34);
+   line(2,6,31,8,35);line(2,37,17,39,21);
+   const radial=(a,r)=>[cx+round(r*Math.sin(a)),cy-round(r*Math.cos(a))];
+   for(let i=0;i<12;i++){
+     const a=i*Math.PI/6;
+     line(i%3?2:1,...radial(a,12),...radial(a,i%3?10:9));
+     if(!(i%3)) line(2,...radial(a+.09,12),...radial(a+.09,10));
+   }
+   line(1,cx,cy,17,24);line(9,cx,cy-1,17,23);line(10,cx,cy-2,18,23);
+   const angle=f*Math.PI/8;
+   // Rasterize one continuous strip in the hand's local axes. Translating parallel
+   // 1px lines would leave two empty diagonals every time the hand reaches 45°.
+   const sine=Math.sin(angle),cosine=Math.cos(angle);
+   for(let dy=-10;dy<=10;dy++)for(let dx=-10;dx<=10;dx++){
+     const along=dx*sine-dy*cosine,across=dx*cosine+dy*sine;
+     if(along<0 || along>10.3 || Math.abs(across)>1.32)continue;
+     dot(cx+dx,cy+dy,across<-.55?12:across>.55?1:13);
+   }
+   disc(1,cx,cy,2);box(3,22,26,3,3);box(4,22,26,2,2);dot(22,26,5);
  }
- let out=new PNG({width:48,height:48}),seen=new Set();
+
+ outline(1,true);
+ const out=new PNG({width:48,height:48}),seen=new Set();
  for(let i=0;i<b.length;i++)if(b[i]){
-  let x=i%48,y=Math.floor(i/48);
-  assert(x>=1&&x<=46&&y>=1&&y<=46,'edge '+id+' f='+f+' '+x+' '+y);
-  seen.add(b[i]);out.data.set([...palette[b[i]],255],i*4);
+   const x=i%48,y=Math.floor(i/48);
+   assert(x>=1&&x<=46&&y>=1&&y<=46,'edge '+id+' f='+f+' '+x+' '+y);
+   seen.add(b[i]);out.data.set([...palette[b[i]],255],i*4);
  }
  assert(seen.size<=15);
- return out
+ return out;
 };
-const sheet=new PNG({width:384,height:576}),store=[];
-for(let id=0;id<12;id++){
- const hashes=new Set();
- for(let frame=0;frame<8;frame++){
-  const cell=P(id,frame);PNG.bitblt(cell,sheet,0,0,48,48,frame*48,id*48);
-  hashes.add(require('crypto').createHash('sha1').update(cell.data).digest('hex'));
+const sheet=new PNG({width:384,height:576}),clock=new PNG({width:768,height:48}),store=[];
+for(let id=0;id<13;id++){
+ const hashes=new Set(),count=id===12?16:8;
+ for(let f=0;f<count;f++){
+   const cell=P(id,f);
+   PNG.bitblt(cell,id===12?clock:sheet,0,0,48,48,f*48,id===12?0:id*48);
+   hashes.add(cell.data.toString('base64'));
  }
+ assert.equal(hashes.size,count,names[id]+' duplicate frames');
  store.push({id,name:names[id],unique:hashes.size});
 }
-console.log(store);
-save('deliver/KingdomRelics.png',sheet);save('deliver/RebirthEssence.png',P(12,0));
+for(const dir of ['deliver','review'])fs.mkdirSync(dir,{recursive:true});
+save('deliver/KingdomRelics.png',sheet);
+save('deliver/RebirthEssence.png',clock);
 fs.writeFileSync('review/relics-checks.json',JSON.stringify(store,null,2));
