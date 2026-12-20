@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KingdomIdle.Balance;
+using KingdomIdle.KingdomArmy;
+using KingdomIdle.MageTower;
+using KingdomIdle.Raid;
+using Protocol.Message.Dto;
+using Scripts.Core;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using static KingdomIdle.UGUI.RealmPanel;
+using static KingdomIdle.UGUI.UguiTheme;
+
+namespace KingdomIdle.UGUI
+{
+    // Edits always stay on a copy. Raid parties never replace the main party.
+    internal sealed class RealmLoadoutPanel
+    {
+        private readonly bool _raid;
+        private readonly long _record;
+        private readonly RealmPanel _panel;
+        private readonly RealmPresetDTO[] _drafts = new RealmPresetDTO[3];
+        private readonly bool[] _edited = new bool[3];
+        private RectTransform _body;
+        private int _slot;
+        private bool _busy;
+        private RealmPresetDTO Draft => _drafts[_slot];
+        private RealmPresetDTO[] Saved => _raid ? RealmProgression.Current.RaidPresets : RealmProgression.Current.ReturnPresets;
+        private static string Job(int code) => UserManager.JobName((ulong)code);
+        private static EquipmentData Weapon(EquipmentSave item) => item == null ? null :
+            KingdomArmyManager.Instance?.EquipDB?.GetEquipmentByCode(item.Code);
+        private static JobData Role(int code) => KingdomArmyManager.Instance?.JobDB?.GetJob(Job(code));
+        private static RealmPresetDTO FromField(bool raid)
+        {
+            var s = LocalProgression.State;
+            var preset = new RealmPresetDTO
+            {
+                Jobs = new int[3], Equipment = new long[3],
+                Relics = s.Realm.EquippedRelics.ToArray(), Skills = s.MageSlots.Take(raid ? 3 : 5).ToArray()
+            };
+            for (int i = 0; i < 3; i++)
+            {
+                preset.Jobs[i] = (int)UserManager.JobCode(s.Jobs.TryGetValue(i, out var role) ? role : "Spearman");
+                preset.Equipment[i] = s.Equipment.Find(e => e.Player == i)?.ServerInstanceId ?? 0;
+            }
+            return preset;
+        }
+
+        internal static string CrownProgress()
+        {
+            var r = RealmProgression.Current;
+            int level = r.Relics[RealmProgression.Crown];
+            return level >= 3 ? "왕관의 파편 Lv. 3   ·   환생 시 2-5에서 출발" :
+                $"왕관의 파편 Lv. {level}   ·   누적 피해 {r.RaidDamageTotal:N0} / {RealmProgression.CrownGoals[level]:N0}";
+        }
+
+        internal static void Show(bool raid, long record = 0)
+        {
+            if (!RealmProgression.Modern || !raid && LocalProgression.State.ReincarnationCount == 0) return;
+            new RealmLoadoutPanel(raid, record).Render();
+        }
+
+        private RealmLoadoutPanel(bool raid, long record)
+        {
+            _raid = raid;
+            _record = record;
+            _slot = raid ? Math.Max(0, Array.FindIndex(Saved, p => p != null)) : Math.Max(0, RealmProgression.Current.ReturnPreset);
+            _panel = Open(raid ? "잿빛 왕관  ·  레이드 편성" : "귀환 프리셋", .91f);
+        }
+
+        private static void IconAt(Transform parent, Sprite sprite, float x, float y, float w, float h)
+        {
+            if (sprite == null) return;
+            var icon = Box(parent, "Icon", x,y,w,h,Color.clear).gameObject.AddComponent<Image>();
+            icon.preserveAspect = true;
+            icon.sprite = sprite;
+            icon.raycastTarget = false;
+        }
+
+        private void Render()
+        {
+            if (_panel == null || !_panel.isActiveAndEnabled) return;
+            if (_body != null) { _body.gameObject.SetActive(false); UnityEngine.Object.Destroy(_body.gameObject); }
+            _drafts[_slot] ??= Saved[_slot]?.Copy() ?? FromField(_raid);
+            var root = _body = Box(_panel.Body,"Loadout",.03f,.095f,.94f,.889f,Color.clear);
+            var r = RealmProgression.Current;
+            if (_raid)
+            {
+                RaidStage.Banner(Box(Box(root,"Dragon",0,0,.28f,.116f,Color.clear),"Art",0,0,1,1,Color.clear));
+                Label(root,$"60초   ·   주간 최고 피해  {_record:N0}",.31f,0,.68f,.055f,32,Parchment,TextAlignmentOptions.Left);
+                Label(root,CrownProgress(),.31f,.055f,.68f,.052f,29,ActionGold,TextAlignmentOptions.Left);
+            }
+            else
+            {
+                Label(root,r.ReturnPreset < 0 ? "자동 적용 꺼짐" : $"프리셋 {r.ReturnPreset+1} 자동 적용 중",.01f,0,.60f,.055f,34,ActionGold,TextAlignmentOptions.Left);
+                ButtonAt(root,"자동 적용 끄기",.64f,0,.36f,.06f,()=>Select(-1),false,r.ReturnPreset>=0);
+                Label(root,"전직과 장착 칸이 열리면 차례로 적용합니다. 재화는 쓰지 않습니다.",0,.058f,1,.054f,27,Parchment);
+            }
+            for (int i=0;i<3;i++)
+            {
+                int index = i;
+                string tag = _edited[i] ? " · 수정 중" : Saved[i] == null ? " · 비어 있음" : !_raid && r.ReturnPreset==i ? " · 적용 중" : " · 저장됨";
+                ButtonAt(root,$"{i+1}{tag}",i*.339f,.127f,.321f,.074f,()=>{if(!_busy){_slot=index;Render();}},_slot==i);
+            }
+
+            Label(root,"왕국군",.012f,.213f,.43f,.055f,34,ActionGold,TextAlignmentOptions.Left);
+            ButtonAt(root,"현재 편성 복사",.615f,.213f,.385f,.057f,()=>{if(!_busy){_drafts[_slot]=FromField(_raid);Edit();}});
+            for (int i=0;i<3;i++)
+            {
+                int index=i, code=Draft.Jobs[i];
+                float y=.28f+i*.087f;
+                var member = Frame(root,"Soldier",0,y,1,.081f,Bronze,InfoSurface,3);
+                Label(member,(i+1).ToString(),0,0,.07f,1,30,InfoMuted);
+                IconAt(member,Role(code)?.Portrait,.067f,.045f,.116f,.91f);
+                ButtonAt(member,JobData.GetDisplayName(Job(code)),.197f,.082f,.303f,.836f,()=>PickJob(index));
+                long uid=Draft.Equipment[i];
+                bool instances=EquipmentManager.IsInstanceInventory;
+                var item=LocalProgression.State.Equipment.Find(e=>instances ? uid>0 && e.ServerInstanceId==uid : e.Player==index);
+                var weapon=Weapon(item);
+                if (weapon!=null && !weapon.IsAllowedForJob(Job(code))) weapon=null;
+                if (uid>0 && item==null) { Draft.Equipment[i]=0; _edited[_slot]=true; }
+                IconAt(member,weapon?.icon,.526f,.055f,.109f,.89f);
+                ButtonAt(member,weapon == null ? (uid>0 ? "분해됨 · 다시 선택" : instances ? "무기 선택" : "무기 없음") : $"{weapon.DisplayName} +{item.Level}",
+                    .65f,.082f,.338f,.836f,()=>PickWeapon(index));
+            }
+
+            Label(root,"전투 유물",.01f,.541f,.42f,.055f,32,ActionGold,TextAlignmentOptions.Left);
+            Label(root,_raid ? "패시브 유물은 항상 적용" : "3-5  ·  4-5  ·  5-5 순서로 개방",.38f,.541f,.61f,.055f,25,NavMuted,TextAlignmentOptions.Right);
+            Slots(Draft.Relics,.60f,true);
+            Label(root,"마탑 스킬",.01f,.714f,.42f,.05f,32,ActionGold,TextAlignmentOptions.Left);
+            Label(root,_raid ? "왼쪽부터 최대 3개" : "1-5에 2칸  ·  3-5부터 매 장 1칸",.38f,.714f,.61f,.05f,25,NavMuted,TextAlignmentOptions.Right);
+            Slots(Draft.Skills,.769f,false);
+            ButtonAt(root,"저장",0,.901f,.355f,.091f,()=>Save(null),false,_edited[_slot] || Saved[_slot]==null);
+            ButtonAt(root,_raid ? "레이드 시작" : _edited[_slot] || Saved[_slot] == null ? "저장 후 적용" : "자동 적용",.373f,.901f,.627f,.091f,()=>
+            {
+                if (_busy) return;
+                if (_raid) CrownRaidPanel.Enter(_panel,Draft.Copy());
+                else if (_edited[_slot] || Saved[_slot]==null) Save(()=>Select(_slot));
+                else Select(_slot);
+            }, true);
+            if (_busy) Box(root,"Busy",0,0,1,1,DimMedium,true);
+        }
+
+        private void Slots(int[] ids, float y, bool relic)
+        {
+            float width=1f/ids.Length;
+            var tower=MageTowerManager.Instance;
+            for(int i=0;i<ids.Length;i++)
+            {
+                int id=ids[i], index=i;
+                var slot=Frame(_body,"Slot",i*width+.005f,y,width-.01f,.106f,id<0 ? RusticSurface : Bronze, RusticPanel,3);
+                var button=slot.gameObject.AddComponent<Button>();
+                button.targetGraphic=slot.GetComponent<Image>();
+                button.targetGraphic.raycastTarget=true;
+                button.onClick.AddListener(()=>PickSlot(ids,index,relic));
+                if (id<0) { Label(slot,"+",0,0,1,1,45,NavMuted); continue; }
+                string name;
+                if (relic)
+                {
+                    var icon=RelicCollection.Icon(Box(slot,"Relic",.08f,.01f,.84f,.65f,Color.clear),Resources.Load<Texture2D>("Realm/KingdomRelics"),0,0,1,1);
+                    icon.uvRect=RelicCollection.Cell(id,0);
+                    name=RealmProgression.RelicNames[id];
+                }
+                else
+                {
+                    var spell=tower?.GetSkillById(id);
+                    bool bloom=tower!=null && tower.IsBloomEnabled(id);
+                    IconAt(slot, spell?.DisplayIcon(bloom),.05f,.04f,.9f,.60f);
+                    name=spell?.DisplayName(bloom) ?? $"스킬 {id}";
+                }
+                Label(slot,name,.015f,.65f,.97f,.33f,26,Parchment);
+            }
+        }
+        private readonly struct Choice
+        {
+            public readonly string Name;
+            public readonly Action Pick;
+            public readonly Sprite Icon;
+            public readonly int Relic;
+            public Choice(string name,Action pick, Sprite icon=null, int relic=-1)
+            { Name=name; Pick=pick; Icon=icon; Relic=relic; }
+        }
+
+        private void Choose(string title, List<Choice> options)
+        {
+            if (_busy) return;
+            var dialog=Open(title,.74f);
+            RectTransform page=null;
+            void Present(int offset)
+            {
+                if (page!=null) { page.gameObject.SetActive(false); UnityEngine.Object.Destroy(page.gameObject); }
+                page=Box(dialog.Body,"Choices",.04f,.11f,.92f,.86f,Color.clear);
+                const int capacity=8;
+                for (int i=0;i<capacity && i+offset<options.Count;i++)
+                {
+                    var c=options[i+offset];
+                    float y=i*.108f;
+                    var line=Frame(page,"Choice",0,y,1,.098f,Bronze,InfoSurface,3);
+                    if(c.Relic>=0)
+                    {
+                        var img=RelicCollection.Icon(Box(line,"Relic",.02f,.04f,.16f,.92f,Color.clear),Resources.Load<Texture2D>("Realm/KingdomRelics"),0,0,1,1);
+                        img.uvRect=RelicCollection.Cell(c.Relic,0);
+                    }
+                    else IconAt(line,c.Icon,.02f,.04f,.16f,.92f);
+                    Label(line,c.Name,.2f,.04f,.765f,.92f,32,c.Pick!=null ? InfoInk : InfoMuted,TextAlignmentOptions.Left);
+                    if (c.Pick==null) continue;
+                    var button=line.gameObject.AddComponent<Button>();
+                    button.targetGraphic=line.GetComponent<Image>();
+                    button.targetGraphic.raycastTarget=true;
+                    button.onClick.AddListener(()=>{dialog.Close();c.Pick();Edit();});
+                }
+                int pages=(options.Count+capacity-1)/capacity;
+                if (pages==1) return;
+                ButtonAt(page,"이전",0,.89f,.32f,.095f,()=>Present(offset-capacity),false,offset>0);
+                Label(page,$"{offset/capacity+1} / {pages}",.34f,.89f,.32f,.095f,30,Parchment);
+                ButtonAt(page,"다음",.68f,.89f,.32f,.095f,()=>Present(offset+capacity),false,offset+capacity<options.Count);
+            }
+            Present(0);
+        }
+
+        private void PickJob(int slot)
+        {
+            var list=new List<Choice>();
+            LocalProgression.State.UnlockedJobs.TryGetValue(slot,out var unlocked);
+            foreach (int job in new[] {8,4,1,32,16})
+            {
+                string name=Job(job);
+                bool owned=job==8 || unlocked?.Contains(name)==true;
+                list.Add(new Choice(JobData.GetDisplayName(name)+(owned ? "" : "  ·  왕국군에서 먼저 해금"),!owned ? null : ()=>
+                {
+                    Draft.Jobs[slot]=job;
+                    var weapon=Weapon(LocalProgression.State.Equipment.Find(e=>e.ServerInstanceId==Draft.Equipment[slot]));
+                    if (weapon==null || !weapon.IsAllowedForJob(name)) Draft.Equipment[slot]=0;
+                },Role(job)?.Portrait));
+            }
+            Choose($"왕국군 {slot+1}  ·  전직 선택",list);
+        }
+
+        private void PickWeapon(int slot)
+        {
+            if (!EquipmentManager.IsInstanceInventory)
+            {
+                UIManager.Instance.ShowToast("이 보관함에서는 왕국군이 장착한 무기 중 직업에 맞는 무기를 사용합니다.");
+                return;
+            }
+            var list=new List<Choice> { new("무기 해제",()=>Draft.Equipment[slot]=0) };
+            foreach (var item in LocalProgression.State.Equipment.Where(e=>e.ServerInstanceId>0)
+                .OrderByDescending(e=>e.Level).ThenByDescending(e=>e.Code))
+            {
+                var data=Weapon(item);
+                if (data==null || !data.IsAllowedForJob(Job(Draft.Jobs[slot]))) continue;
+                long id=item.ServerInstanceId.Value;
+                int other=Array.IndexOf(Draft.Equipment,id);
+                string who=other>=0 ? $"  ·  {other+1}번 장착" : "";
+                list.Add(new Choice($"{data.DisplayName} +{item.Level}  ·  공격력 {new EquipmentInstance(data, item.Id){enhancementLevel=item.Level}.GetFinalAtk()}{who}",()=>
+                {
+                    if (other>=0) Draft.Equipment[other]=0;
+                    Draft.Equipment[slot]=id;
+                },data.icon));
+            }
+            Choose($"왕국군 {slot+1}  ·  무기 선택",list);
+        }
+
+        private void PickSlot(int[] ids, int slot, bool relic)
+        {
+            var list=new List<Choice> { new("장착 해제",()=>ids[slot]=-1) };
+            var state=LocalProgression.State;
+            void Pick(int id)
+            {
+                int other=Array.IndexOf(ids,id);
+                if(other>=0) ids[other]=ids[slot];
+                ids[slot]=id;
+            }
+            if (relic)
+            {
+                for (int i=0;i<RealmProgression.Pick;i++)
+                {
+                    int id=i, n=state.Realm.Relics[i];
+                    if (!RealmProgression.Active(id) || n==0) continue;
+                    list.Add(new Choice($"{RealmProgression.RelicNames[id]}   ·   {RealmProgression.Effects[id]} {RealmProgression.Bonus(id,n):0.##%}",()=>Pick(id),relic:id));
+                }
+            }
+            else
+            {
+                var tower=MageTowerManager.Instance;
+                foreach (int id in state.MageSkills.Keys.OrderBy(x=>x))
+                {
+                    var skill=tower?.GetSkillById(id);
+                    if(skill==null || !tower.IsOwned(id)) continue;
+                    bool bloom=tower.IsBloomEnabled(id);
+                    list.Add(new Choice($"{skill.DisplayName(bloom)}   ·   강화 {tower.GetEnhanceLevel(id)}   각성 {tower.GetAwakeningLevel(id)}",()=>Pick(id),skill.DisplayIcon(bloom)));
+                }
+            }
+            if(list.Count==1) list.Add(new Choice(relic ? "유물 뽑기에서 전투 유물을 획득하세요." : "마탑 뽑기에서 스킬을 획득하세요.",null));
+            Choose(relic?"전투 유물 선택":"마탑 스킬 선택",list);
+        }
+
+        private void Edit() { _edited[_slot]=true; Render(); }
+        private void Save(Action after)
+        {
+            if (_busy) return;
+            Send(_raid ? RealmProgression.SaveRaid : RealmProgression.SaveReturn,_slot,new RealmIntent{Preset=Draft.Copy()},()=>
+            {
+                _edited[_slot]=false;
+                if (after==null) UIManager.Instance.ShowToast($"프리셋 {_slot+1} 저장 완료");
+                else after();
+            });
+        }
+
+        private void Select(int slot) => Send(RealmProgression.SelectReturn,slot,null,()=>
+            UIManager.Instance.ShowToast(slot<0 ? "자동 적용을 껐습니다." : $"프리셋 {slot+1} 자동 적용을 켰습니다."));
+
+        private void Send(int kind,int target,RealmIntent intent,Action accepted)
+        {
+            if (_busy) return;
+            _busy=true;
+            Render();
+            void Finish(RealmStateDTO r,string error)
+            {
+                _busy=false;
+                if (_panel==null || !_panel.isActiveAndEnabled) return;
+                if (r==null) UIManager.Instance.ShowToast(error);
+                else accepted();
+                if (!_busy) Render();
+            }
+            if(!RealmProgression.Begin(kind,target,0,Finish,intent))
+                Finish(null,"메인 전투 중에 다시 시도해 주세요.");
+        }
+    }
+}

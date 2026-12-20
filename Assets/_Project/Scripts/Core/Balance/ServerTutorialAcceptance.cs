@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using Direction;
+using KingdomIdle.KingdomArmy;
 using Newtonsoft.Json;
 using Protocol.Message.Dto;
 using Scripts.Core.Manager;
@@ -52,6 +53,48 @@ namespace KingdomIdle.Balance
                 state.Wallet[eCurrency.AncientCoin] = 123;
                 stateField.SetValue(null, state); openingField.SetValue(null, true);
                 string original = JsonConvert.SerializeObject(state);
+                var cycle = state.DeepClone();
+                cycle.Realm = new RealmStateDTO { Version = 3 };
+                stateField.SetValue(null, cycle);
+                Check(!TutorialManager.GuideAvailable("guide_mage_tower") && !TutorialManager.GuideAvailable("guide_kingdom_army") &&
+                    !KingdomArmyManager.TierAvailable("Knight"), "1-1 does not block early play on a locked guide");
+                cycle.CycleFrontierStage = 0x200010005;
+                Check(TutorialManager.GuideAvailable("guide_mage_tower") && TutorialManager.GuideAvailable("guide_gacha") &&
+                    !TutorialManager.GuideAvailable("guide_kingdom_army"), "1-5 unlocks the skill and draw practice");
+                cycle.CycleFrontierStage = 0x200020005;
+                Check(TutorialManager.GuideAvailable("guide_kingdom_army") && KingdomArmyManager.NeedsTutorialBook &&
+                    KingdomArmyManager.TierAvailable("Knight") && !KingdomArmyManager.TierAvailable("Elite_Knight") &&
+                    !TutorialManager.GuideAvailable("guide_dungeon"), "2-5 entry unlocks primary jobs before the dungeon clear");
+                cycle.HighestMainClear = cycle.CycleFrontierStage;
+                cycle.Realm.BookGranted = true;
+                cycle.Wallet[eCurrency.ExperienceBook] = 1;
+                Check(TutorialManager.GuideAvailable("guide_dungeon") && !KingdomArmyManager.NeedsTutorialBook &&
+                    KingdomArmyManager.Payment("Knight", true) == (eCurrency.ExperienceBook, 1, 1L),
+                    "One tutorial book has priority over the 123 confirmed coins");
+                cycle.CycleFrontierStage = 0x200040005;
+                Check(KingdomArmyManager.TierAvailable("Elite_Mage") && KingdomArmyManager.Payment("Elite_Mage", true).Cost == 1,
+                    "The book also covers one elite promotion when saved until 4-5");
+                cycle.Wallet[eCurrency.ExperienceBook] = 0;
+                Check(KingdomArmyManager.Payment("Mage", true) == (eCurrency.AncientCoin, 40, 123L) &&
+                    KingdomArmyManager.Payment("Elite_Mage", true) == (eCurrency.AncientCoin, 120, 123L),
+                    "Primary and elite unlock costs use confirmed ancient coins when the book is gone");
+                Check(CheckIn.ServerAttendanceTable.Representative(5).Currency == eCurrency.AncientCoin &&
+                    CheckIn.ServerAttendanceTable.Representative(26).Amount == 25, "Attendance converts the old reward without changing its amount");
+                var payment = new OnGetJobResponseDTO { IsNewUnlock = true, SpentExperienceBook = 1, SpentAncientCoin = 0, CurrentAncientCoin = 123 };
+                Check(!KingdomArmyManager.ValidPayment(payment, "Knight"), "An omitted book balance cannot erase a saved balance");
+                payment.CurrentExperienceBook = 0;
+                Check(KingdomArmyManager.ValidPayment(payment, "Knight"), "A book-only charge is valid");
+                payment.SpentAncientCoin = 40;
+                Check(!KingdomArmyManager.ValidPayment(payment, "Knight"), "A book and coins cannot be charged together");
+                payment.SpentExperienceBook = 0;
+                Check(KingdomArmyManager.ValidPayment(payment, "Knight") && !KingdomArmyManager.ValidPayment(payment, "Elite_Knight"),
+                    "The charged coin amount must match the selected job tier");
+                cycle.CycleFrontierStage = 0x200010001;
+                Check(!KingdomArmyManager.TierAvailable("Mage") && !TutorialManager.GuideAvailable("guide_mage_tower") &&
+                    cycle.Realm.BookGranted, "Returning to 1-1 relocks stages without granting another book");
+                stateField.SetValue(null, state);
+                Check(CheckIn.ServerAttendanceTable.Representative(5).Currency == eCurrency.ClassFragment,
+                    "The previous contract still reads the original attendance table");
                 var store = new GameDirectProgressStore();
 
                 GameDirectProgressStore.ReceiveServerState(null);

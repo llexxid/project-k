@@ -70,6 +70,10 @@ namespace KingdomIdle.UGUI.Editor
             catalog.iconAncientCoin = UguiGenAssets.IconAncientCoin;
             catalog.iconArcane = UguiGenAssets.IconArcane;
             catalog.iconFragment = UguiGenAssets.IconFragment;
+            catalog.iconExperienceBook = UguiGenAssets.ExperienceBook;
+            catalog.expeditionFrame = UguiGenAssets.ExpeditionFrame;
+            catalog.expeditionRail = UguiGenAssets.ExpeditionRail;
+            catalog.expeditionPlate = UguiGenAssets.ExpeditionPlate;
 
             EditorUtility.SetDirty(catalog);
             AssetDatabase.SaveAssets();

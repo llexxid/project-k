@@ -748,7 +748,7 @@ namespace Scripts.Core.Manager
                     user.JobTrees.Select(x => x.Index).Distinct().Count() != user.JobTrees.Count)
                     throw new JsonSerializationException("Invalid initial player state.");
                 if (user.Currency.Gold < 0 || user.Currency.AncientCoin < 0 || user.Currency.ArcaneKnowledge < 0 ||
-                    user.Currency.ClassFragment < 0 || user.Currency.Ruby < 0 || user.Currency.EquipmentStone < 0 ||
+                    user.Currency.ExperienceBook < 0 || user.Currency.ClassFragment < 0 || user.Currency.Ruby < 0 || user.Currency.EquipmentStone < 0 ||
                     user.Currency.EquipmentTicket < 0 || user.Currency.MageTicket < 0)
                     throw new JsonSerializationException("Invalid wallet.");
                 if (user.AdRewards == null || user.AdRewards.Day == null || user.AdRewards.ClaimedOfferIds == null)
@@ -850,7 +850,11 @@ namespace Scripts.Core.Manager
                     job.JobTrees.Select(x => x.Index).Distinct().Count() != job.JobTrees.Count)
                     throw new JsonSerializationException("Invalid job result.");
             }
-            if (response is OnGetJobResponseDTO unlock && (unlock.SpentClassFragment < 0 || unlock.CurrentClassFragment < 0))
+            if (response is OnGetJobResponseDTO unlock && (unlock.SpentClassFragment < 0 || unlock.CurrentClassFragment < 0 ||
+                RealmProgression.Modern && (!unlock.SpentExperienceBook.HasValue || !unlock.SpentAncientCoin.HasValue ||
+                !unlock.CurrentExperienceBook.HasValue || !unlock.CurrentAncientCoin.HasValue) ||
+                unlock.SpentExperienceBook is < 0 or > 1 || unlock.SpentAncientCoin < 0 || unlock.CurrentAncientCoin < 0 ||
+                unlock.CurrentExperienceBook < 0 || unlock.SpentExperienceBook > 0 && unlock.SpentAncientCoin > 0))
                 throw new JsonSerializationException("Invalid job unlock result.");
             // 환생·오프라인·실습 보상 응답: 음수·null이면 플레이어 상태에 쓰지 않는다.
             if (response is OnRealmActionResponseDTO action)
@@ -869,14 +873,14 @@ namespace Scripts.Core.Manager
                     throw new JsonSerializationException("Reincarnation main battle mismatch.");
                 var r = reincarnation.Reincarnation;
                 if (r?.Realm != null && (!RealmProgression.Valid(r) || reincarnation.RequestId != r.Realm.LastRequestId ||
-                    reincarnation.Level != 1 || reincarnation.Exp != 0 || (long)reincarnation.StageState?.CurrentStage != 0x200010001L))
+                    reincarnation.Level != 1 || reincarnation.Exp != 0 || (long)reincarnation.StageState?.CurrentStage != (r.Realm.Version >= 3 ? r.Realm.CycleStartStage : 0x200010001L)))
                     throw new JsonSerializationException("Invalid army reset.");
                 if (r == null || r.Day == null || r.Level < 0 || r.Count < 0 || r.TodayCount < 0 || r.LastUtc < 0 || reincarnation.GainedLevel < 0 ||
                     reincarnation.EnchantHPCount < 0 || reincarnation.EnchantATKCount < 0 || reincarnation.StageState == null || (long)reincarnation.StageState.CurrentStage <= 0 || reincarnation.Currency == null)
                     throw new JsonSerializationException("Invalid reincarnation result.");
             }
             if (response is OnClaimOfflineRewardResponseDTO offline && (offline.ElapsedSeconds < 0 || offline.AppliedSeconds < 0 || offline.KillCount < 0 ||
-                offline.GainedGold < 0 || offline.GainedExp < 0 || offline.Level < 1 || offline.Exp < 0 || offline.Currency == null))
+                offline.Ruby < 0 || offline.GainedGold < 0 || offline.GainedExp < 0 || offline.Level < 1 || offline.Exp < 0 || offline.Currency == null))
                 throw new JsonSerializationException("Invalid offline reward result.");
             if (response is OnClaimGuideRewardResponseDTO guide && (string.IsNullOrEmpty(guide.GuideId) || guide.GrantedAncientCoin < 0 || guide.Currency == null))
                 throw new JsonSerializationException("Invalid guide reward result.");

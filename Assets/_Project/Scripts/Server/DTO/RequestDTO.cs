@@ -23,7 +23,7 @@ namespace Protocol.Message.Dto
 	// 가입·로그인은 서버에서 세션을 발급받는 API라 SessionID가 없다. 발급한 세션은 응답으로 전달한다.
 	public abstract class EquipmentAuthRequestDTO : RequestDTO
 	{
-		public int RealmVersion { get; set; } = 2;
+		public int RealmVersion { get; set; } = 3;
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		public int? EquipmentSchema { get; set; }
 		public int? EquipmentCapacity { get; set; }
@@ -285,6 +285,15 @@ namespace Protocol.Message.Dto
 	public sealed class OnReincarnationRequestDTO : RealmWriteRequestDTO { }
 	public sealed class OnRealmActionRequestDTO : RealmWriteRequestDTO
 	{
+		public RealmPresetDTO Preset { get; set; }
+		public string RaidRunId { get; set; }
+		public int[] EquippedRelics { get; set; }
+		public int RaidTick { get; set; }
+		public long RaidDamage { get; set; }
+		public int RaidAliveMask { get; set; }
+		public int RaidClaws { get; set; }
+		public int RaidBreaths { get; set; }
+		public int RaidEruptions { get; set; }
 		public int Kind { get; set; }
 		public int Target { get; set; }
 		public int Count { get; set; }

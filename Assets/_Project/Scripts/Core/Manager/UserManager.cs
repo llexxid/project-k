@@ -217,6 +217,7 @@ namespace Scripts.Core
 			// 뽑기권도 서버 값이 진실이다(2026-11-01). 로컬에서만 받았던 뽑기권은 이 값으로 덮인다.
 			s.Wallet[eCurrency.EquipmentTicket] = Math.Max(0, currency.EquipmentTicket);
 			s.Wallet[eCurrency.MageTicket] = Math.Max(0, currency.MageTicket);
+			s.Wallet[eCurrency.ExperienceBook] = Math.Max(0, currency.ExperienceBook);
 		}
 
 		/// <summary>서버 던전 상태를 검증한 뒤 티켓·진행도·전투 ID를 함께 교체한다. 로컬 전투 RunId는 유지한다.</summary>
@@ -740,7 +741,7 @@ namespace Scripts.Core
 				ApplyMageTower(s, response.MageTowerState);
 				ApplyJobs(s, response.CharacterDatas, response.JobTrees);
 				ApplyReincarnation(s, response.Reincarnation);
-				if (s.Realm?.Version == 2)
+				if (s.Realm?.Version >= 2)
 				{
 					if (response.RubyGrowthState == null) return false;
 					RubyProgression.ReconcileCycle(s);
@@ -865,7 +866,7 @@ namespace Scripts.Core
 			JobTreeQuery tree = _jobTreeDataFromServer.Find(t => t.Index == characterIndex);
 			return tree?.JobList;
 		}
-		private void RestorePartyInputs()
+		internal void RestorePartyInputs()
 		{
 			foreach (var player in GetPlayers()) player?.GetComponent<ChangeJob>()?.ApplySavedJob();
 			EquipmentManager.Instance?.RestoreEquipment();

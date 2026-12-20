@@ -181,7 +181,7 @@ namespace KingdomIdle.UGUI
                     BuildCurrencyView("재료", "보유한 재료가 없습니다.", eCurrency.EquipmentStone);
                     break;
                 case InvTab.Etc:
-                    BuildCurrencyView("기타", "기타 아이템이 없습니다.", eCurrency.EquipmentTicket, eCurrency.MageTicket);
+                    BuildCurrencyView("기타", "기타 아이템이 없습니다.", eCurrency.EquipmentTicket, eCurrency.MageTicket, eCurrency.ExperienceBook);
                     break;
             }
         }
@@ -261,13 +261,13 @@ namespace KingdomIdle.UGUI
         }
 
         private static string CurrencyQuantity(eCurrency currency, long amount) =>
-            $"보유 {NumberNotation.Format(amount)}{(currency == eCurrency.EquipmentStone ? "개" : "장")}";
+            $"보유 {NumberNotation.Format(amount)}{(currency == eCurrency.EquipmentStone ? "개" : currency == eCurrency.ExperienceBook ? "권" : "장")}";
 
         private static void OnCurrencyChanged(eCurrency currency, long amount)
         {
             if (_view == null) return;
             bool shown = _activeTab == InvTab.Material && currency == eCurrency.EquipmentStone ||
-                _activeTab == InvTab.Etc && (currency == eCurrency.EquipmentTicket || currency == eCurrency.MageTicket);
+                _activeTab == InvTab.Etc && (currency is eCurrency.EquipmentTicket or eCurrency.MageTicket or eCurrency.ExperienceBook);
             if (!shown) return;
             bool exists = _currencySlots.TryGetValue(currency, out var cell);
             if (exists != (amount > 0)) { Refresh(); return; }

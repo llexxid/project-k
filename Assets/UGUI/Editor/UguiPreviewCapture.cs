@@ -318,7 +318,7 @@ namespace KingdomIdle.UGUI.Editor
                     AddCurrencySample(view.popupCurrenciesContent, catalog, null, "보유 재화", null, true);
                     AddCurrencySample(view.popupCurrenciesContent, catalog, catalog.iconCoin, "골드", "1,284,300", false);
                     AddCurrencySample(view.popupCurrenciesContent, catalog, catalog.iconArcane, "비전 지식", "820", false);
-                    AddCurrencySample(view.popupCurrenciesContent, catalog, catalog.iconFragment, "전직 파편", "40", false);
+                    AddCurrencySample(view.popupCurrenciesContent, catalog, catalog.iconAncientCoin, "고대주화", "1,720", false);
 
                     view.popupCurrencies.SetActive(true);
                     view.popupCurrencies.transform.SetAsLastSibling();

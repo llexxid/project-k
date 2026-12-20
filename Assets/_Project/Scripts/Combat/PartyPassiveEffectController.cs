@@ -108,7 +108,7 @@ namespace KingdomIdle.Combat
             else _current.Completed += notify;
         }
 
-        private static (int id, decimal attack, decimal health) Aura(string job) => job switch
+        internal static (int id, decimal attack, decimal health) Aura(string job) => job switch
         {
             "Knight" or "Elite_Knight" => ((int)eJobCode.Knight, 0m, .10m),
             "Mage" or "Elite_Mage" => ((int)eJobCode.Mage, .05m, .05m),

@@ -1,5 +1,7 @@
 
 using System;
+using KingdomIdle.Combat;
+using Protocol.Message.Dto;
 using System.Collections.Generic;
 using KingdomIdle.Balance;
 using KingdomIdle.KingdomArmy;
@@ -59,37 +61,68 @@ namespace KingdomIdle.Raid
         public GameObject Missile, Pulse;
         public readonly List<Spell> Spells = new(MageTowerManager.SlotCount);
 
-        public static RaidLineup Capture()
+        public static RaidLineup Capture(RealmPresetDTO preset = null)
         {
             var players = UserManager.Instance?.GetPlayers();
-            var jobs = KingdomArmyManager.Instance?.JobDB;
-            if (players == null || players.Count < 3 || jobs == null)
+            var army = KingdomArmyManager.Instance;
+            var jobs = army?.JobDB;
+            if (players == null || players.Count < 3 || jobs == null ||
+                preset != null && !RealmProgression.ValidPreset(preset, true))
                 throw new InvalidOperationException("왕국군 편성을 불러오지 못했습니다.");
+            var state = LocalProgression.State;
             var setup = new RaidLineup();
+            decimal Relic(int id) => preset == null ? RealmProgression.Relic(id) :
+                RealmProgression.Relic(state.Realm, id, preset.Relics);
+            decimal atkAura = Relic(0), hpAura = Relic(1);
+            if (preset != null)
+                foreach (int code in preset.Jobs)
+                {
+                    var aura = PartyPassiveEffectController.Aura(UserManager.JobName((ulong)code));
+                    atkAura += aura.attack;
+                    hpAura += aura.health;
+                }
+            long partyAttack = 0;
             for (int i = 0; i < setup.Party.Length; i++)
             {
-                var status = players[i] != null ? players[i].playerStatus : null;
-                if (status == null || !JobData.IsAvailable(status.JobName) || jobs.GetJob(status.JobName) == null)
-                    throw new InvalidOperationException("왕국군 직업 정보를 불러오지 못했습니다.");
-
+                if (players[i] == null) throw new InvalidOperationException("왕국군 정보가 없습니다.");
+                var name = preset == null ? players[i].playerStatus.JobName : UserManager.JobName((ulong)preset.Jobs[i]);
+                var job = jobs.GetJob(name);
+                if (!JobData.IsAvailable(name) || job == null) throw new InvalidOperationException("직업 정보를 확인해 주세요.");
                 if (setup.Missile == null && players[i].MageProjectilePrefab != null)
                     setup.Missile = players[i].MageProjectilePrefab.gameObject;
                 if (setup.Pulse == null && players[i].EnergyPulseVFXPrefab != null)
                     setup.Pulse = players[i].EnergyPulseVFXPrefab.gameObject;
-                // The dragon is always the sole primary target. Party stats already include gear, aura and permanent growth.
-                setup.Party[i] = new Member(jobs.GetJob(status.JobName), players[i].Combatant.Stats.Permanent.MaxHP, players[i].Combatant.Stats.Permanent.Attack,
-                    RealmProgression.Relic(2), 0m, RealmProgression.Relic(10));
+                var stats = players[i].Combatant.Stats.Permanent;
+                long hp = stats.MaxHP, atk = stats.Attack;
+                if (preset != null)
+                {
+                    EquipmentInstance weapon = null;
+                    bool instances = EquipmentManager.IsInstanceInventory;
+                    var item = instances ? (preset.Equipment[i] == 0 ? null : state.Equipment.Find(e => e.ServerInstanceId == preset.Equipment[i]))
+                        : state.Equipment.Find(e => e.Player == i);
+                    var data = item == null ? null : army.EquipDB?.GetEquipmentByCode(item.Code);
+                    if (data != null && data.IsAllowedForJob(name))
+                        weapon = new EquipmentInstance(data, item.Id) { enhancementLevel = item.Level };
+                    else if (instances && preset.Equipment[i] > 0)
+                        throw new InvalidOperationException("무기 장착 조건을 확인해 주세요.");
+                    hp = BalanceMath.Stat(job.maxHP, weapon?.GetFinalMaxHP() ?? 0, 0, state.HealthLevel, hpAura, state.AccountLevel, state.ReincarnationLevel);
+                    atk = BalanceMath.Stat(job.atk, weapon?.GetFinalAtk() ?? 0, 0, state.AttackLevel, atkAura, state.AccountLevel, state.ReincarnationLevel);
+                }
+                partyAttack += atk;
+                setup.Party[i] = new Member(job, hp, atk, Relic(2), 0m, Relic(10));
             }
             var tower = MageTowerManager.Instance;
             if (tower == null) return setup;
-            for (int slot = 0; slot < MageTowerManager.SlotCount; slot++)
+            for (int slot = 0; slot < 3; slot++)
             {
-                int id = tower.GetEquippedSkillId(slot);
+                int id = preset == null ? tower.GetEquippedSkillId(slot) : preset.Skills[slot];
                 if (!MageSkillRules.IsAvailable(id) || !tower.IsOwned(id) || setup.Spells.Exists(s => s.Data.id == id)) continue;
                 var skill = tower.GetSkillById(id);
-                if (skill != null)
-                    setup.Spells.Add(new Spell(skill, tower.GetEffectiveCooldown(id), tower.GetAwakeningLevel(id),
-                        tower.GetEffectiveDamage(id), tower.IsBloomEnabled(id)));
+                if (skill == null) continue;
+                int awaken = tower.GetAwakeningLevel(id);
+                long power = BalanceMath.MageDamage((long)skill.BaseDamage, tower.GetEnhanceLevel(id), awaken, partyAttack);
+                power = BalanceMath.Round(power * (1m + Relic(skill.IsHealing ? 5 : 4)));
+                setup.Spells.Add(new Spell(skill, tower.GetEffectiveCooldown(id), awaken, power, tower.IsBloomEnabled(id)));
             }
             return setup;
         }

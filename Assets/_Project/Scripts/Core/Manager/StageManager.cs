@@ -391,7 +391,8 @@ namespace Scripts.Core.Manager
 
 		public bool TryEnterDungeon(eStage stage)
 		{
-			if (RubyProgression.IsBusy || _mainStageRequestPending || _currentState != eStageRunState.Running ||
+			if (RubyProgression.IsBusy || RealmProgression.IsBusy || _pauseForRealm || _pauseForRaid ||
+                _mainStageRequestPending || _currentState != eStageRunState.Running ||
 			    _currentSession?.Definition.Type != eStageType.Main)
 			{
 				return false;

@@ -46,8 +46,8 @@ namespace KingdomIdle.UGUI
             }
             RealmPanel.Box(_sources,"Rule",.035f,.06f,.93f,.012f,UguiTheme.Bronze);
             Source("메인 2-5 최초 클리어","20 루비",.1f);
-            Source("해금 후 각 장 보스","회차 첫 승리 10 루비",.375f);
-            Source("루비 던전 1~5단계","20~50 루비",.65f);
+            Source("해금 후 각 장 보스","회차 첫 승리 기본 10개",.375f);
+            Source("루비 던전 1~5단계","기본 20~50개",.65f);
             Refresh();
         }
         private static string Bonus(int level) => $"+{(BalanceMath.RubyMultiplier(level) - 1m) * 100m:0}%";
@@ -55,7 +55,7 @@ namespace KingdomIdle.UGUI
         private void Refresh()
         {
             var state=LocalProgression.State;
-            if (_sources != null) _sources.gameObject.SetActive(state.Realm?.Version == 2);
+            if (_sources != null) _sources.gameObject.SetActive(state.Realm?.Version >= 2);
             bool batch = EconomyBatchProgression.Available;
             var projection = batch ? EconomyBatchProgression.GetProjection() : default;
             bool recovering = batch && (!EconomyBatchProgression.RecoveryComplete ||
@@ -66,7 +66,7 @@ namespace KingdomIdle.UGUI
                 if(_cards[i]==null) continue;
                 int confirmedLevel=i==1?state.RubyExpLevel:state.RubyGoldLevel;
                 int level=projection.Valid ? i==1 ? projection.RubyExpLevel : projection.RubyGoldLevel : confirmedLevel;
-                long? cost=BalanceMath.RubyCost(level, state.Realm?.Version == 2);
+                long? cost=BalanceMath.RubyCost(level, state.Realm?.Version >= 2);
                 bool unlocked=RubyProgression.Unlocked;
                 long ruby=projection.Valid ? projection.Ruby : LocalProgression.Balance(eCurrency.Ruby);
                 bool capped=i==1 && state.AccountLevel>=BalanceMath.AccountCap;

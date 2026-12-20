@@ -94,7 +94,7 @@ namespace KingdomIdle.Raid
             Icon(_header, Shape(Stamp.Crown), 34, 22, 84, 84, Color.white);
             Label(_header, "잿빛 왕관", 130, 18, 325, 95, 54, UguiTheme.Parchment, TextAlignmentOptions.Left);
             Panel(_header, 415, 34, 144, 61, UguiTheme.RoyalBlue);
-            Label(_header, "연습전", 415, 34, 144, 61, 36, Color.white);
+            Label(_header, KingdomIdle.Balance.RealmProgression.Modern ? "레이드" : "연습전", 415, 34, 144, 61, 36, Color.white);
             _timer = Label(_header, "", 621, 7, 249, 107, 64, Gold);
             Click(_header, "중단", 904, 14, 146, 96, requestExit, false);
             Panel(_header, 0, 120, 1080, 92, UguiTheme.InfoSurface);
@@ -105,12 +105,27 @@ namespace KingdomIdle.Raid
             _footer = Box(_root, "진형", 0, 0, 1080, 326);
             Panel(_footer, 0, 0, 1080, 326, UguiTheme.RusticBarDeep);
             Panel(_footer, 0, 0, 1080, 7, UguiTheme.BronzeLight);
+            // A blue spire and lit slit windows identify the spell row at a glance.
+            if (setup.Spells.Count > 0)
+            {
+                var tower = Box(_footer, "마탑", 25, 24, 72, 80);
+                Panel(tower, 31, 0, 7, 14, Gold);
+                Panel(tower, 24, 12, 21, 8, Blue);
+                Panel(tower, 17, 20, 35, 8, UguiTheme.RoyalBlue);
+                Panel(tower, 10, 28, 49, 8, UguiTheme.RoyalBlue);
+                Panel(tower, 5, 36, 59, 6, Gold);
+                Panel(tower, 15, 42, 39, 31, UguiTheme.Parchment);
+                Panel(tower, 41, 42, 13, 31, UguiTheme.NavMuted);
+                Panel(tower, 26, 49, 9, 14, UguiTheme.RoyalBlue);
+                Panel(tower, 9, 73, 51, 7, UguiTheme.BronzeLight);
+                Panel(_footer, 112, 30, 3, 68, UguiTheme.Bronze);
+            }
             _towerShade = new Image[setup.Spells.Count];
             _towerTime = new TextMeshProUGUI[setup.Spells.Count];
             for (int i = 0; i < setup.Spells.Count; i++)
             {
                 var spell = setup.Spells[i];
-                float x = 24 + i * 103;
+                float x = 137 + i * 103;
                 Panel(_footer, x, 22, 84, 84, spell.Bloom ? Gold : UguiTheme.Bronze);
                 Panel(_footer, x + 4, 26, 76, 76, UguiTheme.RusticPanelDeep);
                 Icon(_footer, spell.Data.DisplayIcon(spell.Bloom), x + 4, 26, 76, 76, Color.white);

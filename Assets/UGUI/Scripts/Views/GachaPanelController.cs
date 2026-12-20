@@ -337,8 +337,7 @@ namespace KingdomIdle.UGUI
         // 비용 통화 기준으로 해당 보상 항목이 유효한지 판정.
         // 스킬 가챠(ArcaneKnowledge): Skill + ArcaneKnowledge(비전지식) 만 허용
         //   — 서버 응답도 SkillCode 와 비전지식 누적 총량만 내려준다.
-        // 장비 가챠(AncientCoin): Equipment + ClassFragment(전직 파편) 만 허용
-        //   — 서버가 장비 ItemCode 에 10% 확률로 전직 파편을 섞어 내려준다.
+        // 테이블의 전직 파편 칸은 계약 3에서 같은 확률·수량의 고대주화다. 원본은 이전 계약용으로 보존한다.
         private static bool IsRewardValidForGacha(GachaRewardEntry r, bool isSkillGacha, bool isEquipGacha)
         {
             if (isSkillGacha)
@@ -429,6 +428,7 @@ namespace KingdomIdle.UGUI
                 if (entry == null) continue;
                 if (!IsRewardValidForGacha(entry, isSkillGacha, isEquipGacha)) continue;
 
+                bool coins = RealmProgression.Modern && entry.rewardType == eGachaRewardType.Currency && entry.currency == eCurrency.ClassFragment;
                 var cardGo = Object.Instantiate(cardPrefab, c.rewardGrid, false);
                 var card = cardGo.GetComponent<GachaCardItemView>();
                 if (card == null) continue;
@@ -438,7 +438,7 @@ namespace KingdomIdle.UGUI
                 if (entry.rewardType == eGachaRewardType.Equipment && entry.equipmentData != null)
                     frameColor = UguiTheme.RarityColor(entry.equipmentData.rarity);
                 else if (entry.rewardType == eGachaRewardType.Currency && entry.currency == eCurrency.ClassFragment)
-                    frameColor = UguiTheme.RarityClassFragment;
+                    frameColor = coins ? UguiTheme.AccentGold : UguiTheme.RarityClassFragment;
                 else if (entry.rewardType == eGachaRewardType.Currency && entry.currency == eCurrency.ArcaneKnowledge)
                     frameColor = UguiTheme.RarityArcane;
                 else if (entry.rewardType == eGachaRewardType.Skill)
@@ -446,7 +446,7 @@ namespace KingdomIdle.UGUI
                 card.SetRarityFrame(frameColor);
 
                 // 아이콘
-                Sprite displayIcon = entry.icon;
+                Sprite displayIcon = coins ? RewardPresentation.Icon(eCurrency.AncientCoin) : entry.icon;
                 if (displayIcon == null && entry.rewardType == eGachaRewardType.Currency)
                     displayIcon = RewardPresentation.Icon(entry.currency);
                 if (entry.rewardType == eGachaRewardType.Equipment && entry.equipmentData != null && entry.equipmentData.icon != null)
@@ -465,7 +465,7 @@ namespace KingdomIdle.UGUI
                 card.SetIcon(displayIcon, iconFallback, iconFallbackColor);
 
                 // 이름
-                string displayName = entry.nameKor;
+                string displayName = coins ? "고대주화" : entry.nameKor;
                 if (entry.rewardType == eGachaRewardType.Equipment && entry.equipmentData != null)
                     displayName = entry.equipmentData.DisplayName;
                 else if (entry.rewardType == eGachaRewardType.Skill && string.IsNullOrEmpty(displayName))
@@ -486,8 +486,8 @@ namespace KingdomIdle.UGUI
                 }
                 else if (entry.rewardType == eGachaRewardType.Currency && entry.currency == eCurrency.ClassFragment)
                 {
-                    tag = "전직 파편";
-                    tagColor = UguiTheme.RarityClassFragment;
+                    tag = coins ? $"{entry.amount}개" : "전직 파편";
+                    tagColor = frameColor;
                 }
                 else if (entry.rewardType == eGachaRewardType.Currency && entry.currency == eCurrency.ArcaneKnowledge)
                 {

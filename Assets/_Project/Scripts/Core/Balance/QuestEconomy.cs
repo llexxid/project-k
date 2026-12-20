@@ -221,7 +221,7 @@ namespace KingdomIdle.Balance
                         amount = BalanceMath.Floor(value);
                         state.GoldRemainder = (long)((value - amount) * 1000000m);
                     }
-                    LocalProgression.Credit(state, reward.Currency, amount);
+                    LocalProgression.Credit(state, DisplayCurrency(reward.Currency), amount);
                 }
                 state.Claims.Add(key);
                 state.PendingQuests.Remove(key);
@@ -253,7 +253,7 @@ namespace KingdomIdle.Balance
                 QuestRowState rowState = claimed ? QuestRowState.Claimed : locked ? QuestRowState.Locked :
                     progress >= quest.RequiredCount ? QuestRowState.Claimable : QuestRowState.InProgress;
                 var rewards = pending == null ? QuestCatalog.Instance.GetRewards(quest.RewardGroupId)
-                    .Select(x => new QuestRewardSnapshot(x.Currency, x.Amount, x.IsDynamicGold)) : RewardSnapshot(pending);
+                    .Select(x => new QuestRewardSnapshot(DisplayCurrency(x.Currency), x.Amount, x.IsDynamicGold)) : RewardSnapshot(pending);
                 rows.Add(new QuestRowSnapshot(new QuestClaimToken(generation, quest.QuestId, Period(quest, state)), category,
                     pending?.Title ?? quest.Title, pending?.Description ?? quest.Description, pending?.ObjectiveType ?? quest.ObjectiveType, pending?.TargetId ?? quest.TargetId,
                     pending?.RequiredCount ?? quest.RequiredCount, pending?.RequiredCount ?? progress, rowState, false, pending?.ExpiresUtc ?? 0, rewards, pending?.PresentationType ?? quest.PresentationType));
@@ -275,8 +275,11 @@ namespace KingdomIdle.Balance
             return new QuestBoardSnapshot(generation, state.Revision, category, period, reset, rows);
         }
 
+        private static eCurrency DisplayCurrency(eCurrency currency) => RealmProgression.Modern && currency == eCurrency.ClassFragment
+            ? eCurrency.AncientCoin : currency;
+
         private static IEnumerable<QuestRewardSnapshot> RewardSnapshot(QuestPending pending) => pending.Rewards.Select(x =>
-            new QuestRewardSnapshot(x.Currency, x.IsDynamicGold && pending.HasFixedGold ? pending.Gold : x.Amount, x.IsDynamicGold && !pending.HasFixedGold));
+            new QuestRewardSnapshot(DisplayCurrency(x.Currency), x.IsDynamicGold && pending.HasFixedGold ? pending.Gold : x.Amount, x.IsDynamicGold && !pending.HasFixedGold));
 
         /// <summary>동적 골드의 기존 수입 계산과 소수 정밀도를 유지한다.</summary>
         public static decimal DynamicGold(ProgressionState state)
@@ -294,7 +297,7 @@ namespace KingdomIdle.Balance
         {
             format ??= value => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             return string.Join(" · ", QuestCatalog.Instance.GetRewards(groupId).Select(x => x.IsDynamicGold ? "안전 사냥 2분 골드" :
-                (x.Currency == eCurrency.AncientCoin ? "주화" : x.Currency == eCurrency.ClassFragment ? "전직 파편" :
+                (DisplayCurrency(x.Currency) == eCurrency.AncientCoin ? "고대주화" : x.Currency == eCurrency.ClassFragment ? "전직 파편" :
                  x.Currency == eCurrency.ArcaneKnowledge ? "마법 지식" : x.Currency.ToString()) + " " + format(x.Amount)));
         }
     }

@@ -19,7 +19,7 @@ namespace Scripts.Core.Manager
                 (_currentState != eStageRunState.Running && _currentState != eStageRunState.DefeatPending &&
                     _currentState != eStageRunState.Resolving) ||
                 _mainStageRequestPending || _dungeonRequestPending || _huntSyncFailed || _onHuntsSettled != null ||
-                _huntsHeld || RubyProgression.IsBusy || GameManager.Instance?.Reincarnation?.IsBusy == true ||
+                _huntsHeld || RealmProgression.IsBusy || _pauseForRealm || _pauseForRaid || RubyProgression.IsBusy || GameManager.Instance?.Reincarnation?.IsBusy == true ||
                 LocalProgression.State.PendingMainCompletion != null ||
                 (_currentState == eStageRunState.Resolving && _currentSession?.IsCleared == true && !IsMainDefeatSettlement && !repeatBossEntry) ||
                 !string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon) ||

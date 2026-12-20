@@ -61,7 +61,12 @@ namespace KingdomIdle.UGUI
             BindToggle(_view.tglKeepAwake, GamePresentationSettings.KeepAwakeKey);
             for (int i = 0; _view.lootCurrencyToggles != null && i < _view.lootCurrencyToggles.Length; i++)
             {
-                var currency = (eCurrency)i;
+                var currency = LootCurrency(i);
+                if (currency == eCurrency.ExperienceBook)
+                {
+                    var label = _view.lootCurrencyToggles[i].transform.parent.Find("Copy/Label")?.GetComponent<TMP_Text>();
+                    if (label != null) label.text = RewardPresentation.Name(currency);
+                }
                 _view.lootCurrencyToggles[i].onValueChanged.AddListener(on => LootNotificationSettings.SetCurrency(currency, on));
             }
             for (int i = 0; _view.lootEquipmentToggles != null && i < _view.lootEquipmentToggles.Length; i++)
@@ -153,11 +158,14 @@ namespace KingdomIdle.UGUI
             RefreshNotificationPermission();
             RefreshAudio(); RefreshNotation();
         }
+        static eCurrency LootCurrency(int row) => row == (int)eCurrency.ClassFragment && (Balance.RealmProgression.Current == null || Balance.RealmProgression.Modern)
+            ? eCurrency.ExperienceBook : (eCurrency)row;
+
         void RefreshLootSettings(bool refreshSwitches = true)
         {
             for (int i = 0; _view.lootCurrencyToggles != null && i < _view.lootCurrencyToggles.Length; i++)
             {
-                _view.lootCurrencyToggles[i].SetIsOnWithoutNotify(LootNotificationSettings.AllowsCurrency((eCurrency)i));
+                _view.lootCurrencyToggles[i].SetIsOnWithoutNotify(LootNotificationSettings.AllowsCurrency(LootCurrency(i)));
                 _view.lootCurrencyToggles[i].interactable = !GamePresentationSettings.HideItemNotifications;
             }
             for (int i = 0; _view.lootEquipmentToggles != null && i < _view.lootEquipmentToggles.Length; i++)

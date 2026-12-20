@@ -150,7 +150,7 @@ namespace KingdomIdle.UGUI
             string description = recovering ? "이전 강화 결과를 확인해 주세요." :
                 waiting ? $"서버 확인 중 · 대기 {EconomyBatchProgression.PendingSpendingCount}건" :
                 held ? "대기 중인 강화를 확인하고 이어서 진행하세요." :
-                _rubyTab ? RealmProgression.Current?.Version == 2 ? "환생하면 루비와 루비 강화가 모두 초기화됩니다" : "사냥 골드와 경험치 획득량이 증가합니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
+                _rubyTab ? RealmProgression.Current?.Version >= 2 ? "환생하면 루비와 루비 강화가 모두 초기화됩니다" : "사냥 골드와 경험치 획득량이 증가합니다" : "왕국군 전체에 적용되며 환생하면 초기화됩니다";
             if (body.descLabel != null && body.descLabel.text != description) body.descLabel.text = description;
 
             var mgr = StatEnhanceManager.Instance;

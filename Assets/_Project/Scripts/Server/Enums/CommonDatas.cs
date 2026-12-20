@@ -306,7 +306,8 @@ namespace Protocol.Message.Data
 		EquipmentStone = 7,
 		// 장비·마탑 뽑기권(2026-11-01, 상점 일일 광고 보상).
 		EquipmentTicket = 8,
-		MageTicket = 9
+		MageTicket = 9,
+		ExperienceBook = 10
 	}
 	// 광고 보상 종류(2026-11-01, 서버 eAdType 사본). OnClaimAdReward 하나가 이 값으로 분기한다. JSON에는 숫자로 오간다.
 	public enum eAdType

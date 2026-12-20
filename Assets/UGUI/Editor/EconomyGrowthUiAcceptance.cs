@@ -740,11 +740,11 @@ namespace KingdomIdle.UGUI.Editor
                             canvas.scaleFactor = Mathf.Sqrt(w*h/(1080f*1920));
                             Canvas.ForceUpdateCanvases();
                             camera.Render();
-                            int frames = bloom ? (reel == "bloom" ? 96 : 144) : film ? 1008 : h==1920 ? 6 : 1;
+                            int frames = bloom ? (reel == "bloom" ? 96 : 144) : film ? 1024 : h==1920 ? 6 : 1;
                             float[] times = {0,5.8f,9.7f,10.1f,24.3f,48.4f};
                             for (int i=0; i<frames; i++)
                             {
-                                float t = bloom ? i/16f + (reel.StartsWith("Sanctuary") ? 13 : 0) : film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
+                                float t = bloom ? i/16f + (reel.StartsWith("Sanctuary") ? 13 : 0) : film ? i/16f - 2.08f : frames==1 ? 9.7f : times[i];
                                 battle.PreviewAt(t);
                                 if (bloom && reel == "Sanctuary-on" && i == 22)
                                 {
@@ -784,6 +784,138 @@ namespace KingdomIdle.UGUI.Editor
                     scaler.enabled = true;
                     UnityEngine.Object.DestroyImmediate(camera.gameObject);
                 }
+            }
+
+            private void CheckRealmV3Protocol()
+            {
+                var samples = Environment.GetEnvironmentVariable("REALM_V3_SAMPLES");
+                if (string.IsNullOrEmpty(samples)) return;
+                var read = typeof(NetworkManager).GetMethod("TryReadResponse", Static);
+                var apply = typeof(RealmProgression).GetMethod("ApplyAction", Static);
+                var rebirth = typeof(Reincarnation.ReincarnationService).GetMethod("ApplyConfirmed", Static);
+                var state = new ProgressionState();
+                T Response<T>(string name, Action<JToken> corrupt = null) where T : ApiResponseDTO
+                {
+                    var packet = JObject.Parse(File.ReadAllText(Path.Combine(samples, "RealmV3." + name + ".json")));
+                    string route = (string)packet["FunctionName"];
+                    var body = packet["Response"];
+                    corrupt?.Invoke(body["Reincarnation"]["Realm"]);
+                    var result = new ExecuteFunctionResult { FunctionName = route, FunctionResult = body.ToString(Formatting.None) };
+                    object[] args = { route, result, null, null };
+                    bool ok = (bool)read.MakeGenericMethod(typeof(T)).Invoke(null, args);
+                    Check((int)packet["HttpStatus"] == 200 && (corrupt == null ? ok : !ok && args[2] == null &&
+                        NetworkManager.GetFailureKind((PlayFabError)args[3]) == "InvalidResponse"), "v3 HTTP " + name, false);
+                    if (!ok) return null;
+                    if (route == "OnRealmAction" || route == "OnReincarnation")
+                    {
+                        var input = packet["Request"]["FunctionArgument"];
+                        var pending = input.ToObject<RealmIntent>();
+                        pending.Id = (string)input["RequestId"];
+                        pending.Cycle = (long)input["ExpectedCount"];
+                        state.PendingRealm = pending;
+                    }
+                    return (T)args[2];
+                }
+                void Login(string name)
+                {
+                    var login = Response<UserInitResponseDTO>(name);
+                    state = new ProgressionState { MainStage = (long)login.StageState.CurrentStage,
+                        CycleFrontierStage = (long)login.StageState.HighestStage, AccountLevel = login.Level };
+                    UserManager.ApplyReincarnation(state, login.Reincarnation);
+                    Check(state.Realm.Version == 3 && state.Realm.Relics.Length == 15 &&
+                        EconomyBatchProgression.ApplyBatchMetadata(state, login.EconomyBatchState, login.EconomyRevision.Value),
+                        "v3 login and economy metadata " + name, false);
+                }
+                void ActionResult(string name)
+                {
+                    var result = Response<OnRealmActionResponseDTO>(name);
+                    bool Apply() => (bool)apply.Invoke(null, new object[] { state, result });
+                    if (state.PendingRealm.Kind == RealmProgression.Draw)
+                    {
+                        var ids = result.Reincarnation.Realm.LastDraw;
+                        int first = ids[0];
+                        ids[0] = ids[1];
+                        Check(!Apply() && state.Realm.Essence == 100 && state.PendingRealm.Id == result.RequestId,
+                            "v3 rejects duplicate draw within one bag without consuming the request");
+                        ids[0] = first;
+                    }
+                    Check(Apply() && state.PendingRealm == null && !Apply(), "v3 applies once " + name, false);
+                }
+
+                Login("01.Login");
+                var offline = Response<OnClaimOfflineRewardResponseDTO>("02.Offline");
+                ActionResult("03.Book");
+                var job = Response<OnGetJobResponseDTO>("04.Job");
+                Check(offline.Ruby == 2 && offline.Currency.Ruby == 2 && state.Realm.BookGranted &&
+                    state.Wallet[eCurrency.ExperienceBook] == 1 && job.SpentExperienceBook == 1 &&
+                    job.CurrentExperienceBook == 0 && job.SpentAncientCoin == 0, "v3 offline ruby and promotion book");
+                ActionResult("05.Draw");
+                Check(state.Realm.Essence == 0 && state.Realm.LastDraw.Distinct().Count() == 10 &&
+                    state.Realm.Relics.Sum() == 24 && state.Realm.Relics[RealmProgression.Crown] == 0,
+                    "v3 draws ten ordinary relics with 100 essence");
+                ActionResult("06.Equipment");
+                ActionResult("07.ReturnSave");
+                ActionResult("08.ReturnApply");
+                ActionResult("09.RaidSave");
+                ActionResult("10.RaidStart");
+                var plan = state.Realm.ReturnPresets[1];
+                Check(state.Realm.ReturnPreset == 1 && state.MageSlots.SequenceEqual(plan.Skills) &&
+                    state.Jobs[0] == UserManager.JobName(4) && state.Equipment.Single().ServerInstanceId == plan.Equipment[0] &&
+                    state.Equipment.Single().Player == 0 && state.Realm.EquippedRelics.SequenceEqual(plan.Relics) &&
+                    state.Realm.RaidPresets[0].Skills.SequenceEqual(new[] { 7, 3, -1 }), "v3 resolves separate return and raid parties");
+                var preview = RealmProgression.Preview(state);
+                var reset = Response<OnReincarnationResponseDTO>("11.Rebirth");
+                bool Reset() => (bool)rebirth.Invoke(null, new object[] { state, reset });
+                Check(preview == (9, 96L, 1068L, 47L) && Reset() && !Reset() && state.Realm.Essence == preview.Essence &&
+                    state.Realm.RebirthExp == preview.Remainder && state.ReincarnationLevel == preview.Level &&
+                    state.MainStage == 0x200010001 && state.CycleFrontierStage == state.MainStage &&
+                    state.MageSlots.All(i => i == -1) && state.Realm.EquippedRelics.All(i => i == -1) &&
+                    state.Jobs.Values.All(j => j == "Spearman"), "v3 rebirth matches preview and resets only active slots");
+                var before = JObject.FromObject(state.Realm);
+                Login("12.Reload");
+                Check(JToken.DeepEquals(before, JObject.FromObject(state.Realm)), "v3 reload preserves both presets and permanent gains");
+                state.PendingRealm = new RealmIntent { Kind = RealmProgression.SaveReturn, Preset = state.Realm.ReturnPresets[1].Copy() };
+                var copy = state.DeepClone();
+                copy.Realm.RaidPresets[0].Skills[0] = -1;
+                copy.Realm.ReturnPresets[1].Equipment[0] = 0;
+                copy.Realm.EquippedRelics[0] = 2;
+                copy.PendingRealm.Preset.Jobs[0] = 8;
+                Check(JToken.DeepEquals(before, JObject.FromObject(state.Realm)) && state.PendingRealm.Preset.Jobs[0] == 4,
+                    "v3 transaction drafts isolate nested preset arrays and pending input");
+
+                foreach (var name in new[] { "Wipe", "Elite" })
+                {
+                    Login(name + ".01.Login");
+                    ActionResult(name + ".02.Start");
+                    ActionResult(name + ".1200");
+                    if (name == "Elite") ActionResult("Elite.2400");
+                    Check(state.Realm.RaidDamageTotal == 0, "v3 checkpoints grant no crown progress", false);
+                    ActionResult(name == "Elite" ? "Elite.3600" : "Wipe.2040");
+                    Check(state.Realm.RaidDamageTotal == (name == "Elite" ? 210884 : 2088) &&
+                        state.Realm.Relics[RealmProgression.Crown] == (name == "Elite" ? 1 : 0) &&
+                        state.Realm.RaidRunId == "", "v3 raid total and crown after " + name);
+                }
+                state.MainStage = 0x200010001;
+                for (int i = 0; i <= 5; i++)
+                {
+                    state.CycleFrontierStage = i == 0 ? 0x200010004 : 0x200000005 + (i << 16);
+                    Check(RealmProgression.Milestone(state) == i && RealmProgression.Slots(i) == new[] { 0, 2, 2, 3, 4, 5 }[i],
+                        "v3 cycle milestone " + i, false);
+                }
+                foreach (long start in new long[] { 0x200010001, 0x200010005, 0x200020001, 0x200020005 })
+                {
+                    state.CycleFrontierStage = state.Realm.CycleStartStage = start;
+                    Check(RealmProgression.Bosses(state) == 0 && RealmProgression.Preview(state).Essence == 0,
+                        "v3 skipped crown bosses grant no rewards", false);
+                    state.CycleFrontierStage = (start & ~0xffffL) + 0x10006;
+                    Check(RealmProgression.Preview(state).Essence == ((start & 0xffff) == 1 ? 13 : 10),
+                        "v3 first actual boss pays from the crown start", false);
+                }
+                Response<UserInitResponseDTO>("12.Reload", r => r["Essence"] = "47");
+                Response<UserInitResponseDTO>("12.Reload", r => r["ReturnPresets"][1]["Skills"][1] = 3);
+                Response<UserInitResponseDTO>("12.Reload", r => r["RaidPresets"][0]["Equipment"][1] = 1);
+                Response<UserInitResponseDTO>("12.Reload", r => r["EquippedRelics"][0] = RealmProgression.Pick);
+                Response<UserInitResponseDTO>("12.Reload", r => r["Relics"][RealmProgression.Crown] = 1);
             }
 
             private void CheckRealmProtocol(string output)
@@ -850,6 +982,7 @@ namespace KingdomIdle.UGUI.Editor
             internal void CheckRealm(string output)
             {
                 CheckRealmProtocol(output);
+                CheckRealmV3Protocol();
                 var returnState = new ProgressionState
                 {
                     Realm = new RealmStateDTO { ReturnStage=0x200010003, Relics=Enumerable.Repeat(18,12).ToArray() }
@@ -1020,7 +1153,7 @@ namespace KingdomIdle.UGUI.Editor
                 Check(rubyOpen!=null && rubyOpen.interactable && StageManager.DungeonUnlocked(eStage.RubyDungeon1_1) &&
                     !StageManager.DungeonUnlocked(eStage.RubyDungeon2_1),"Ruby dungeon opens without bypassing the next difficulty gate");
                 var detail = dungeon.GetComponentInChildren<DungeonDifficultyPopupView>();
-                Check(detail!=null && detail.GuideType==eStageType.RubyDungeon && detail.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("20 루비")),"Dungeon card opens the ruby detail");
+                Check(detail!=null && detail.GuideType==eStageType.RubyDungeon && detail.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("기본 20개") && t.text.Contains("최초 +5개") && t.text.Contains("총 25 루비")),"Dungeon card opens the ruby detail");
                 Capture(output,"ruby-dungeon");
                 detail.Hide();
                 Check(LocalProgression.Execute("qa-dungeon-history", s=>{s.HighestMainClear=priorClear; s.RubyDungeonClear=5; s.RubyTickets=0; return true;}),
@@ -1083,6 +1216,88 @@ namespace KingdomIdle.UGUI.Editor
                     Capture(output,"patch-"+version);
                     _canvas.GetComponentInChildren<NoticePopupView>().gameObject.SetActive(false);
                 }
+                Check(LocalProgression.Execute("qa-return-loadout",s=>
+                {
+                    s.ReincarnationCount=3;
+                    s.EquipmentSchemaVersion=2;
+                    s.MainStage=s.CycleFrontierStage=0x200050005;
+                    s.HighestMainClear=0x20006000b;
+                    s.Realm=new RealmStateDTO
+                    {
+                        Version=3,BestArmyLevel=41,NextSequence=15,Essence=124,Relics=Enumerable.Repeat(2,14).Concat(new[]{1}).ToArray(),
+                        Jobs=new int[6],CycleStartStage=0x200010005,EquippedRelics=new[]{0,5,10},
+                        RaidPresets=new RealmPresetDTO[3],ReturnPresets=new RealmPresetDTO[3],
+                        LastDraw=new[]{0,2,3,4,5,7,9,10,12,13},RaidDamageTotal=210884,BookGranted=true
+                    };
+                    var sample=new RealmPresetDTO
+                    {
+                        Jobs=new[]{8,32,16},Equipment=new long[3],Skills=new[]{0,3,7},Relics=new[]{0,5,10}
+                    };
+                    s.Realm.RaidPresets[0]=sample;
+                    var auto=sample.Copy();
+                    auto.Skills=new[]{0,3,7,1,9};
+                    s.Realm.ReturnPresets[0]=auto;
+                    s.Realm.ReturnPreset=0;
+                    return true;
+                }),"V3 loadout fixture");
+                var army=new GameObject("QA soldiers").AddComponent<KingdomArmyManager>();
+                Set(army,"jobDatabase",AssetDatabase.LoadAssetAtPath<JobDatabase>("Assets/_Project/Scripts/Player/Job/SO/JobDatabase.asset"));
+                try
+                {
+                    Check(RealmProgression.Relic(0)>0 && RealmProgression.Relic(2)==0 &&
+                        RealmProgression.Relic(6)>0 && RealmProgression.Relic(12)>0,"Only equipped combat and all passive relics work");
+                    RelicCollection.Show();
+                    Capture(output,"v3-relics");
+                    var codex=_canvas.GetComponentInChildren<RelicCollection>();
+                    void Click(string name)=>codex.GetComponentsInChildren<Button>().First(b=>b.transform.parent.name==name).onClick.Invoke();
+                    Click("순은 경종");
+                    Capture(output,"v3-bell");
+                    Click("패시브  ·  상시 적용");
+                    foreach(int id in new[]{12,13,14})
+                    {
+                        Click(RealmProgression.RelicNames[id]);
+                        Capture(output,"v3-relic-"+id);
+                    }
+                    codex.GetComponent<RealmPanel>().Close();
+                    RealmCycleController.Guide();
+                    Capture(output,"v3-guide");
+                    _canvas.GetComponentInChildren<RealmPanel>().Close();
+                    RealmLoadoutPanel.Show(false);
+                    Capture(output,"v3-return");
+                    _canvas.GetComponentInChildren<RealmPanel>().Close();
+                    CrownRaidPanel.Show();
+                    Capture(output,"v3-raid");
+                    var prepared=_canvas.GetComponentInChildren<RealmPanel>();
+                    Button[] Slots() => prepared.GetComponentsInChildren<Button>().Where(x=>x.transform.parent.name=="Slot").ToArray();
+                    Button[] Choices() => _canvas.GetComponentsInChildren<Button>().Where(x=>x.transform.parent.name=="Choice").ToArray();
+                    Check(Slots().Length==6,"Raid offers three active relics and three spells");
+                    Slots()[0].onClick.Invoke();
+                    Capture(output,"v3-pick");
+                    Check(Choices().Length==8 && Choices().Skip(1).All(b=>
+                        Enumerable.Range(0,12).Any(i=>RealmProgression.Active(i) &&
+                            b.GetComponentInChildren<TMP_Text>().text.StartsWith(RealmProgression.RelicNames[i]))),
+                        "Only combat relics available on first page");
+                    Choices()[3].onClick.Invoke();
+                    Check(Slots()[0].GetComponentInChildren<TMP_Text>().text==RealmProgression.RelicNames[2] &&
+                        RealmProgression.Current.EquippedRelics[0]==0 && RealmProgression.Current.RaidPresets[0].Relics[0]==0,
+                        "Unsaved raid edits leave main and saved lineup intact");
+                    Slots()[3].onClick.Invoke();
+                    Choices()[0].onClick.Invoke();
+                    Check(Slots()[3].GetComponentInChildren<TMP_Text>().text=="+" && RealmProgression.Current.RaidPresets[0].Skills[0]==0,
+                        "Removing a spell updates only the raid draft");
+                    var rehearsal=KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform);
+                    for (int i=0;i<=30;i++)
+                    {
+                        rehearsal.PreviewAt(-2.08f+.88f*i/30);
+                        if(i==15) prepared.Close();
+                        if(i%5==0) Capture(output,"v3-flame-"+i);
+                    }
+                    rehearsal.StopBattle();
+                    var result=RelicCollection.Result(RealmProgression.Current,null);
+                    Capture(output,"v3-draw");
+                    result.GetComponent<RealmPanel>().Close();
+                }
+                finally { UnityEngine.Object.DestroyImmediate(army.gameObject); }
                 Check(Transport.Calls==0 && LocalProgression.Balance(eCurrency.Ruby)==1000,$"Screens and practice never credit or spend currency (calls={Transport.Calls},reads={Transport.UserStateReads},quest={Transport.QuestReads},ruby={LocalProgression.Balance(eCurrency.Ruby)})");
             }
 

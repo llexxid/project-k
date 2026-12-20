@@ -60,7 +60,7 @@ namespace KingdomIdle.Mailbox
                 (dto.Equipment?.SchemaVersion == 2 || dto.RemainingCount <= 100) &&
                 dto.Rewards != null && dto.Rewards.Count > 0 && dto.Currency != null);
             var c = dto.Currency;
-            Require(c.Gold >= 0 && c.AncientCoin >= 0 && c.ArcaneKnowledge >= 0 && c.ClassFragment >= 0 &&
+            Require(c.Gold >= 0 && c.AncientCoin >= 0 && c.ArcaneKnowledge >= 0 && c.ExperienceBook >= 0 && c.ClassFragment >= 0 &&
                 c.EquipmentTicket >= 0 && c.MageTicket >= 0 && c.Ruby >= 0 && c.EquipmentStone >= 0 && c.KingdomSupply >= 0 && c.TrainingTome >= 0);
             Require(dto.Equipment != null);
             NetworkManager.ValidateEquipment(dto.Equipment);

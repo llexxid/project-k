@@ -51,6 +51,15 @@ namespace KingdomIdle.UGUI
 
         private float _headerLayoutWidth = -1f;
 
+        private void Awake()
+        {
+            if (GetComponent<RealmCycleController>() == null) gameObject.AddComponent<RealmCycleController>();
+            var catalog = UIManager.Instance?.Catalog;
+            if (catalog == null) return;
+            UguiTheme.Trim(bottomBar?.GetComponent<Image>(), catalog.expeditionRail, Color.white);
+            UguiTheme.Trim(transform.Find("HudTop")?.GetComponent<Image>(), catalog.expeditionRail, Color.white);
+        }
+
         private void OnEnable()
         {
             _headerLayoutWidth = -1f;

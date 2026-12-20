@@ -93,7 +93,7 @@ namespace KingdomIdle.Balance
         // sequence proves non-execution, and v2 cannot accept the old intent again.
         internal static void ReconcileCycle(ProgressionState state)
         {
-            if (state.Realm?.Version != 2) return;
+            if (state.Realm?.Version is not >= 2) return;
             state.PendingRubyReset = 0;
             if (!NetworkManager.TryParseRubyRequestId(state.PendingRubyRequestId, out long sequence) ||
                 sequence != state.RubyNextRequestSequence ||
@@ -112,7 +112,7 @@ namespace KingdomIdle.Balance
                 return EconomyBatchProgression.TryQueueRuby(experience, out _) == EconomyInputStatus.PendingSave;
             if (!CanStart() || !Unlocked) return false;
             var s = LocalProgression.State;
-            long? cost = BalanceMath.RubyCost(experience ? s.RubyExpLevel : s.RubyGoldLevel, s.Realm?.Version == 2);
+            long? cost = BalanceMath.RubyCost(experience ? s.RubyExpLevel : s.RubyGoldLevel, s.Realm?.Version >= 2);
             if (!cost.HasValue || LocalProgression.Balance(eCurrency.Ruby) < cost.Value ||
                 (experience && s.AccountLevel >= BalanceMath.AccountCap)) return false;
             return BeginRequest(false, experience);
@@ -120,7 +120,7 @@ namespace KingdomIdle.Balance
 
         public static bool Reset(bool experience)
         {
-            if (RealmProgression.Current?.Version == 2 || !CanStart() || !ChangeJob.CanQueueChange) return false;
+            if (RealmProgression.Current?.Version >= 2 || !CanStart() || !ChangeJob.CanQueueChange) return false;
             var state = LocalProgression.State;
             if (!QuestPeriod.IsLaterDay(LocalProgression.KstDay, state.RubyResetDay) ||
                 (experience ? state.RubyExpLevel : state.RubyGoldLevel) == 0) return false;
@@ -218,7 +218,7 @@ namespace KingdomIdle.Balance
             if (s.RubyNextRequestSequence < 1 || s.RubyNextRequestSequence == long.MaxValue) return false;
             s.PendingRubyRequestId = s.RubyNextRequestSequence.ToString(CultureInfo.InvariantCulture) + ":" + Guid.NewGuid().ToString("N");
             s.PendingRubyRequestIsReset = reset;
-            s.PendingRubyExpectedCycle = !reset && s.Realm?.Version == 2 ? s.ReincarnationCount : (long?)null;
+            s.PendingRubyExpectedCycle = !reset && s.Realm?.Version >= 2 ? s.ReincarnationCount : (long?)null;
             s.PendingRubyRequestExperience = experience;
             s.PendingRubyExpectedLevel = experience ? s.RubyExpLevel : s.RubyGoldLevel;
             s.PendingRubyReset = 0;

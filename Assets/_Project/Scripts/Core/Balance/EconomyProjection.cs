@@ -176,7 +176,7 @@ namespace KingdomIdle.Balance
                         if (!any && !allowUnavailable) { valid = false; break; }
                         continue;
                     }
-                    var p = new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, true, state.Equipment, equipmentLevels, state.Realm?.Version == 2);
+                    var p = new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, true, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
                     int level = p.Level(command.Kind, command.SkillId, command.EquipmentInstanceId);
                     bool isGold = command.Kind == EconomyCommandKind.GoldAttack || command.Kind == EconomyCommandKind.GoldHealth;
                     if (level < 0 || level != command.ExpectedLevel ||
@@ -211,7 +211,7 @@ namespace KingdomIdle.Balance
                 }
             }
             catch (OverflowException) { valid = false; }
-            return new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, valid, state.Equipment, equipmentLevels, state.Realm?.Version == 2);
+            return new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, valid, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
         }
 
         private static bool TryProjectQuest(QuestRowDTO row, Dictionary<eCurrency, long> wallet, QuestGoldPreviewDTO gold,

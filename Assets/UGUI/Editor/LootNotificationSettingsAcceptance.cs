@@ -46,15 +46,15 @@ namespace KingdomIdle.UGUI.Editor
                 var legacy = integers.Skip(3).Where(key => key != UIManager.PrefKeyHideItem).Select(key => new Preference(key, false))
                     .Concat(floats.Select(key => new Preference(key, true))).ToArray();
                 LootNotificationSettings.Reload();
-                Check(Enum.GetValues(typeof(eCurrency)).Cast<eCurrency>().Select(value => (int)value).SequenceEqual(Enumerable.Range(0, 10)) &&
+                Check(Enum.GetValues(typeof(eCurrency)).Cast<eCurrency>().Select(value => (int)value).SequenceEqual(Enumerable.Range(0, 11)) &&
                     (int)eEquipmentRarity.Normal == 0 && (int)eEquipmentRarity.Rare == 1 && (int)eEquipmentRarity.Epic == 2,
-                    "Ten actual currencies and the three actual equipment rarities keep their existing IDs");
-                for (int i = 0; i < 10; i++) Check(LootNotificationSettings.AllowsCurrency((eCurrency)i) == (i != 0), "Missing currency preference defaults " + (eCurrency)i);
+                    "The experience book appends currency ID 10 without renumbering existing IDs");
+                for (int i = 0; i < 11; i++) Check(LootNotificationSettings.AllowsCurrency((eCurrency)i) == (i != 0), "Missing currency preference defaults " + (eCurrency)i);
                 for (int i = 0; i < 3; i++) Check(LootNotificationSettings.AllowsEquipment(i) == (i != 0), "Missing equipment preference defaults rarity " + i);
                 Check(LootNotificationSettings.ShowMageSkills && !PlayerPrefs.HasKey(LootNotificationSettings.CurrencyMaskKey) &&
                     !PlayerPrefs.HasKey(LootNotificationSettings.EquipmentMaskKey) && !PlayerPrefs.HasKey(LootNotificationSettings.MageSkillsKey),
                     "Rarity-free mage skills default on; reading defaults does not create saved preferences");
-                Check(!LootNotificationSettings.AllowsCurrency((eCurrency)(-1)) && !LootNotificationSettings.AllowsCurrency((eCurrency)10) &&
+                Check(!LootNotificationSettings.AllowsCurrency((eCurrency)(-1)) && !LootNotificationSettings.AllowsCurrency((eCurrency)11) &&
                     !LootNotificationSettings.AllowsEquipment(-1) && !LootNotificationSettings.AllowsEquipment(3), "Unknown currency or equipment rarity is not displayed");
                 LootNotificationSettings.Changed += changed;
                 var catalog = AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
@@ -92,11 +92,11 @@ namespace KingdomIdle.UGUI.Editor
                 Check(view.GetInstanceID() != previousViewId && view.lootCurrencyToggles[0].isOn && view.lootEquipmentToggles[0].isOn &&
                     !view.tglLootMageSkills.isOn && view.tglHideItem.isOn && view.lootScroll.gameObject.activeInHierarchy,
                     "Saved choices and selected tab survive actual settings recreation without a login");
-                for (int i = 0; i < 10; i++)
+                for (int i = 0; i < 11; i++)
                 {
-                    var before = Enumerable.Range(0, 10).Select(index => LootNotificationSettings.AllowsCurrency((eCurrency)index)).ToArray();
+                    var before = Enumerable.Range(0, 11).Select(index => LootNotificationSettings.AllowsCurrency((eCurrency)index)).ToArray();
                     LootNotificationSettings.SetCurrency((eCurrency)i, !before[i], false);
-                    Check(Enumerable.Range(0, 10).All(index => LootNotificationSettings.AllowsCurrency((eCurrency)index) == (index == i ? !before[index] : before[index])),
+                    Check(Enumerable.Range(0, 11).All(index => LootNotificationSettings.AllowsCurrency((eCurrency)index) == (index == i ? !before[index] : before[index])),
                         "Currency selection changes only " + (eCurrency)i);
                     LootNotificationSettings.SetCurrency((eCurrency)i, before[i], false);
                 }

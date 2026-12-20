@@ -95,6 +95,7 @@ namespace KingdomIdle.UGUI
         internal static string Name(eCurrency currency) => currency switch
         {
             eCurrency.Gold => "골드", eCurrency.AncientCoin => "고대주화",
+            eCurrency.ExperienceBook => "경험의 서",
             eCurrency.ClassFragment => "전직 파편", eCurrency.ArcaneKnowledge => "비전지식",
             eCurrency.Ruby => "루비", eCurrency.EquipmentStone => "강화석",
             eCurrency.KingdomSupply => "왕국 보급품", eCurrency.TrainingTome => "훈련서",
@@ -117,6 +118,7 @@ namespace KingdomIdle.UGUI
             return currency switch
             {
                 eCurrency.Gold => cat.iconCoin, eCurrency.AncientCoin => cat.iconAncientCoin,
+                eCurrency.ExperienceBook => cat.iconExperienceBook,
                 eCurrency.ClassFragment => cat.iconFragment, eCurrency.ArcaneKnowledge => cat.iconArcane,
                 eCurrency.EquipmentStone => cat.iconEquipmentStone,
                 eCurrency.EquipmentTicket => cat.iconChest, eCurrency.MageTicket => cat.iconSkillWand,
@@ -126,7 +128,9 @@ namespace KingdomIdle.UGUI
         internal static string Description(eCurrency currency) => currency switch
         {
             eCurrency.Gold => "왕국군의 공격력과 체력 강화에 사용합니다.",
+            eCurrency.AncientCoin when Balance.RealmProgression.Modern => "새 직업을 열거나, 뽑기권이 부족할 때 장비·마탑 뽑기에 사용합니다.",
             eCurrency.AncientCoin => "장비·마탑 뽑기에서 뽑기권이 부족한 횟수에 사용합니다.",
+            eCurrency.ExperienceBook => "새 직업을 열 때 고대주화 대신 1권을 먼저 사용합니다. 환생해도 남습니다.",
             eCurrency.ClassFragment => "새 직업을 여는 데 씁니다. 미사용 파편은 환생하면 사라지며, 이미 연 직업은 유지됩니다.",
             eCurrency.ArcaneKnowledge => "마탑 스킬 강화에 사용합니다.",
             eCurrency.Ruby => "육성에서 사냥 골드와 경험치 획득량을 높입니다. 환생하면 루비와 강화 단계가 사라집니다.",

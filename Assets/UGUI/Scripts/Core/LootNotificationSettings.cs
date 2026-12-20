@@ -9,8 +9,10 @@ namespace KingdomIdle.UGUI
         public const string CurrencyMaskKey = "settings_lootCurrencyMask";
         public const string EquipmentMaskKey = "settings_lootEquipmentMask";
         public const string MageSkillsKey = "settings_lootMageSkills";
+        // Book and fragment never coexist. They share the same row, but keep independent saved preferences.
         public const int CurrencyCount = 10, EquipmentRarityCount = 3;
-        private const int AllCurrencies = (1 << CurrencyCount) - 1;
+        private const int CurrencyBits = (int)eCurrency.ExperienceBook + 1;
+        private const int AllCurrencies = (1 << CurrencyBits) - 1;
         private const int AllEquipment = (1 << EquipmentRarityCount) - 1;
         private const int DefaultCurrencies = AllCurrencies & ~(1 << (int)global::eCurrency.Gold);
         private const int DefaultEquipment = AllEquipment & ~1;
@@ -21,7 +23,7 @@ namespace KingdomIdle.UGUI
         public static bool AllowsCurrency(global::eCurrency currency)
         {
             EnsureLoaded(); int index = (int)currency;
-            return (uint)index < CurrencyCount && (_currencies & (1 << index)) != 0;
+            return (uint)index < CurrencyBits && (_currencies & (1 << index)) != 0;
         }
         public static bool AllowsEquipment(int rarity)
         {
@@ -33,7 +35,7 @@ namespace KingdomIdle.UGUI
         public static void SetCurrency(global::eCurrency currency, bool allowed, bool save = true)
         {
             int index = (int)currency;
-            if ((uint)index >= CurrencyCount) throw new ArgumentOutOfRangeException(nameof(currency));
+            if ((uint)index >= CurrencyBits) throw new ArgumentOutOfRangeException(nameof(currency));
             EnsureLoaded(); int next = allowed ? _currencies | (1 << index) : _currencies & ~(1 << index);
             if (next == _currencies) return;
             _currencies = next; PlayerPrefs.SetInt(CurrencyMaskKey, next); Commit(save);

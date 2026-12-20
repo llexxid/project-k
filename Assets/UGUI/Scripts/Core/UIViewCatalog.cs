@@ -72,6 +72,10 @@ namespace KingdomIdle.UGUI
         public Sprite iconAncientCoin;  // 고대주화(청동)
         public Sprite iconArcane;       // 비전 지식(보라 젬)
         public Sprite iconFragment;     // 전직 파편(붉은 두루마리)
+        public Sprite iconExperienceBook;
+        public Sprite expeditionFrame;
+        public Sprite expeditionRail;
+        public Sprite expeditionPlate;
 
         [Header("SFX")]
         public AudioClip panelOpenSfx;

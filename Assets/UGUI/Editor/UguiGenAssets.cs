@@ -138,6 +138,10 @@ namespace KingdomIdle.UGUI.Editor
         internal static Sprite IconAncientCoin => LL("Economy_Coin_02_Bronze"); // 고대주화(청동)
         internal static Sprite IconArcane => LL("Economy_Gem_01_Purple");        // 비전지식
         internal static Sprite IconFragment => LL("Item_Scroll_01_Red");         // 전직 파편
+        internal static Sprite ExperienceBook => AssetDatabase.LoadAssetAtPath<Sprite>("Assets/UGUI/Art/Expedition/ExperienceBook.png");
+        internal static Sprite ExpeditionFrame => AssetDatabase.LoadAssetAtPath<Sprite>("Assets/UGUI/Art/Expedition/ExpeditionFrame.png");
+        internal static Sprite ExpeditionRail => AssetDatabase.LoadAssetAtPath<Sprite>("Assets/UGUI/Art/Expedition/ExpeditionRail.png");
+        internal static Sprite ExpeditionPlate => AssetDatabase.LoadAssetAtPath<Sprite>("Assets/UGUI/Art/Expedition/ExpeditionPlate.png");
 
         internal static Sprite IconStageMap => LL("UI_Play_Map_01_Brown"); // 스테이지 지도 마커(러스틱)
         internal static Sprite IconCrown => LL("Economy_Crown_01_Gold");    // 왕관(타이틀 엠블럼/랭크)

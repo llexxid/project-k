@@ -6,6 +6,8 @@ const { PNG } = require('pngjs'), fs = require('node:fs'), assert = require('nod
 process.chdir(require('node:path').dirname(__dirname));
 const trim = ['000000','2c2226','784027','c47b31','f2bd5c','fff2bd','46596e','839fb5','d9eaed','203f66','337eab','91dfe6'];
 const ramps = {
+ obsidian:['413660','62568d','bda7f3','17152a'],
+ shard:['000000','15191e','20262c','304154','404d54','58676a','617d97','a8c5d5','ebf9ff','56221d','833424','cc5a32','ed641d','ff8820','ffda64','fff6b6'],
  silk:['862637','da4032','ff8953','55add0'],
  ruby:['862637','da4032','ff8953','4a2432'],
  jade:['195354','3da18a','a6e4cb','192f42'],
@@ -15,12 +17,13 @@ const ramps = {
  paper:['a96634','d79b55','ffe09a','932b22'],
  brick:['1e1b24','302d36','46434b','626169','83838a','a3a5ac','c6c6c5','d51f22','f62f24','ff583a','ff9265','842028','4a1c24','b31b21']
 };
-const names = ['선왕의 검집','그을린 벽돌','용이빨','선봉기','깨진 수정구','순은 경종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','시간의 티끌'];
-const palettes = ['hide','brick','flame','silk','dusk','jade','ruby','jade','ruby','paper','jade','hide','ruby'];
+const names = ['선왕의 검집','그을린 벽돌','용이빨','선봉기','깨진 수정구','순은 경종','금빛 저울','잉크병','귀환 나침반','낡은 지도','청동 방패','경비대 나팔','흑요석 곡괭이','낡은 광차','잿빛 왕관의 파편','시간의 티끌'];
+const palettes = ['hide','brick','flame','silk','dusk','jade','ruby','jade','ruby','paper','jade','hide','obsidian','ruby','shard','ruby'];
+const watch=names.length-1;
 const round = Math.round;
 const P = (id,f) => {
  const p = pixel(), { b, dot, box, oval, line, outline } = p;
- const colors = id === 1 ? [trim[0], ...ramps.brick] : trim.concat(ramps[palettes[id]]);
+ const colors = id === 14 ? ramps.shard : id === 1 ? [trim[0], ...ramps.brick] : trim.concat(ramps[palettes[id]]);
  const palette = colors.map(v=>v.match(/../g).map(k=>parseInt(k,16)));
  // Bias circles by a fraction of a pixel to keep their four poles flat at icon sizes.
  const disc = (c,x,y,r) => oval(c,x,y,r+.39,r+.39);
@@ -390,8 +393,110 @@ const P = (id,f) => {
 
    sheen({3:[3,4],4:[4,5],7:[7,8],8:[8,5],12:[12,13]},0,-.55,52,10);
  }
- // Pocket watch. The case, face and winder are static, with one full turn per strip.
+ // Volcanic glass. A narrow band of light glides across two continuous knapped edges.
  if(id===12){
+   // Dark hardwood haft, diagonal leather grip and two brass ferrules.
+   poly(1,4,39,34,9,39,14,9,44,5,44,3,42);
+   poly(2,5,39,34,10,38,14,9,43,5,43);
+   poly(3,5,39,33,11,35,13,6,42);
+   line(4,5,40,31,14);line(1,17,33,28,22);
+   poly(1,4,38,14,28,20,34,10,44,6,44,4,42);
+   poly(2,5,38,14,29,19,34,9,44,5,41);
+   for(let j=0;j<3;j++){
+     let x=6+j*3,y=37-j*3;
+     line(1,x,y,x+6,y+3);line(3,x+1,y-1,x+4,y+1);line(4,x+1,y-1,x+2,y);
+   }
+   line(3,4,39,9,44);line(4,4,39,7,42);line(5,4,39,5,40);
+   line(1,14,28,20,34);line(4,15,27,21,33);line(5,15,27,18,30);
+   poly(2,23,19,30,13,35,18,29,25);line(4,23,19,29,25);line(5,23,19,26,22);
+   poly(2,31,10,35,6,41,12,37,16);line(4,32,10,35,7,40,12);line(5,34,8,35,7,37,9);
+   // Tapered obsidian points meet beneath a four-sided bronze eye.
+   poly(15,4,4,15,3,23,5,29,8,37,16,42,23,44,31,43,42,39,32,35,26,28,20,22,14,14,9);
+   poly(12,4,4,15,3,23,5,29,8,24,14,14,8);
+   poly(13,4,4,15,3,22,5,25,7,17,6,14,7);
+   poly(12,37,16,42,23,44,31,43,42,40,28,34,21);
+   poly(13,38,19,42,24,44,31,43,40,42,31);
+   poly(12,36,25,39,28,41,34);poly(12,16,8,23,11,22,13);
+   line(14,4,4,14,3,21,5);line(13,21,5,27,8);line(14,40,21,43,27,44,32);
+   line(13,14,9,21,13);line(13,35,25,39,31);
+   sheen({12:[12,13],13:[13,14],14:[14,8]},.5,.5,60,9);
+   poly(1,22,14,30,6,39,15,31,23);
+   poly(3,23,14,30,7,38,15,31,22);poly(4,23,14,30,7,34,11,27,18);
+   line(5,23,14,30,7,33,10);line(2,28,19,31,22,37,16);
+   lozenge(1,30,14,5);lozenge(9,30,14,4);lozenge(10,30,13,3);lozenge(11,29,13,1);dot(29,12,8);
+   sheen({9:[9,10],10:[10,11],11:[11,8]},.5,.5,60,7);
+ }
+
+ // A worn, iron-strapped ore tub. Reflections progress along a load of rubies.
+ if(id===13){
+   const gem=(x,y,w,h,t)=>{
+     const flash=[13,13,14,14,5,14,13,13][(f+8-t)%8];
+     poly(15,x-w,y,x-2,y-h,x+2,y-h,x+w,y,x+w-2,y+5,x-3,y+6);
+     poly(12,x-w+1,y,x-2,y-h+1,x+2,y-h+1,x+w-1,y,x+1,y+5,x-2,y+5);
+     poly(13,x-w+1,y,x-2,y-h+1,x+1,y-h+1,x+2,y,x-1,y+4);
+     line(flash===5?14:flash,x-w+1,y,x-2,y-h+1,x+1,y-h+1);
+     line(14,x-2,y-h+2,x-3,y);line(13,x+3,y,x+w-1,y);
+     if(flash===5){line(5,x-2,y-h+1,x-2,y-h+3);line(5,x-3,y-h+2,x-1,y-h+2)}
+   };
+   box(1,5,15,38,11);
+   gem(15,13,7,5,1);gem(31,13,7,6,5);gem(23,10,7,6,3);
+   gem(10,17,6,5,0);gem(21,17,8,5,2);gem(34,17,8,5,6);
+   // Heavy boards, weathered near the lower corners.
+   poly(1,3,17,44,17,39,34,8,34);
+   poly(2,4,18,43,18,39,32,8,32);poly(3,6,19,40,19,37,29,10,29);
+   line(4,10,20,25,20);line(2,12,22,18,22,20,21);
+   line(1,6,24,41,24);line(4,14,25,30,25);line(2,22,28,24,27,32,27);
+   line(2,29,21,26,23);line(2,15,25,17,27,14,27,16,29);
+   box(1,6,30,36,5);box(6,7,31,34,2);line(7,7,31,33,31);
+   for(let s of [-1,1]){
+     const x=d=>s<0?d:47-d;
+     poly(1,x(6),18,x(12),18,x(16),31,x(10),31);
+     poly(6,x(7),19,x(11),19,x(14),30,x(11),30);
+     line(7,x(7),19,x(10),29);line(8,x(7),19,x(8),22);
+     stud(x(10),22,3);stud(x(12),28,3);
+   }
+   box(1,2,15,43,5);box(6,2,16,43,3);line(7,2,16,44,16);line(8,3,16,17,16);line(7,20,17,35,17);
+   for(let x of [13,34]){
+     disc(1,x,37,7);disc(6,x,37,6);disc(7,x,36,5);
+     disc(1,x,37,4);disc(6,x,38,3);
+     line(8,x-5,35,x-3,32,x,31);line(6,x+3,34,x+5,36);
+     disc(2,x,37,2);box(3,x-1,36,3,2);box(4,x-1,36,2,1);
+   }
+ }
+
+ // The surviving tooth holds the same ember and pewter bevel as the dragon's crown.
+ if(id===14){
+   // Torn band, a broken spur on either side and the long blade of the crest.
+   poly(2,5,17,12,21,15,28,19,25,22,16,21,8,25,2,30,11,29,21,32,24,37,19,42,19,39,24,41,26,36,30,40,34,34,36,34,39,29,38,26,43,19,42,16,40,10,42,11,38,6,35,10,31,8,28);
+   poly(6,5,17,11,21,14,28,10,27);line(8,5,17,10,27);
+   poly(6,31,25,37,20,41,19,37,24,38,26,34,29);
+   line(8,32,24,37,19,42,19);line(7,37,23,37,20);
+   poly(6,14,29,19,25,22,16,21,8,25,2,30,11,28,21,32,25,30,30);
+   poly(7,16,28,20,24,23,16,21,8,25,2,26,13,24,21,20,28);
+   poly(8,21,8,25,2,24,12,23,16);line(8,16,28,21,22,23,16);
+   poly(3,28,10,30,12,28,21,32,25,25,23);
+   line(7,28,20,29,23,32,25);line(3,23,17,25,17,24,19,26,21);
+   poly(3,9,28,19,30,34,29,39,26,37,30,40,34,34,36,34,39,29,38,26,43,19,42,16,39,10,42,12,38,7,35,11,32);
+   line(6,9,28,16,30,31,30,39,27);line(7,9,28,16,29,31,29,39,26);line(8,9,28,16,29,20,29);
+   line(7,11,38,18,40,29,39,34,37);line(6,11,39,18,41,28,40);
+   line(7,7,35,11,32,10,30);line(7,34,36,39,34,37,32);line(8,34,36,37,35);
+   for(const x of [13,33]){
+     lozenge(1,x,34,3);lozenge(6,x,34,2);line(8,x-1,34,x,32)
+   }
+   // Raised socket casts a shadow to the right. Heat travels down the fractured bezel.
+   lozenge(1,24,32,10,11);lozenge(7,23,31,9,10);lozenge(6,24,32,8,9);
+   line(8,14,31,23,21,27,25);line(7,30,33,23,41);
+   lozenge(1,23,31,7,8);lozenge(10,23,31,5,6);
+   const ember=[10,11,12,13,14,13,12,11];
+   poly(ember[f],19,31,23,26,26,31,22,36);
+   poly(ember[(f+7)%8],22,34,26,30,27,31,23,36);
+   line(ember[(f+6)%8],27,32,29,34,27,38,29,40);
+   line(ember[(f+4)%8],28,36,30,37,33,36);
+   line(14,20,31,23,27);line(15,21,29,22,28);
+   line(10,24,32,25,31);
+ }
+ // Pocket watch. The case, face and winder are static, with one full turn per strip.
+ if(id===watch){
    const cx=23, cy=27;
    // The bow surrounds a fluted winding crown, connected to the case by a stem.
    poly(3,15,10,13,7,14,4,18,2,28,2,32,4,33,7,31,10,28,11,18,11);
@@ -436,12 +541,12 @@ const P = (id,f) => {
  assert(seen.size<=15);
  return out;
 };
-const sheet=new PNG({width:384,height:576}),clock=new PNG({width:768,height:48}),store=[];
-for(let id=0;id<13;id++){
- const hashes=new Set(),count=id===12?16:8;
+const sheet=new PNG({width:384,height:48*watch}),clock=new PNG({width:768,height:48}),store=[];
+for(let id=0;id<names.length;id++){
+ const hashes=new Set(),count=id===watch?16:8;
  for(let f=0;f<count;f++){
    const cell=P(id,f);
-   PNG.bitblt(cell,id===12?clock:sheet,0,0,48,48,f*48,id===12?0:id*48);
+   PNG.bitblt(cell,id===watch?clock:sheet,0,0,48,48,f*48,id===watch?0:id*48);
    hashes.add(cell.data.toString('base64'));
  }
  assert.equal(hashes.size,count,names[id]+' duplicate frames');

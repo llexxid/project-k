@@ -30,7 +30,9 @@ namespace KingdomIdle.UGUI
 
         public static void Show(int focusSlot = 0)
         {
-            _selectedSlot = Mathf.Clamp(focusSlot, 0, MageTowerManager.SlotCount - 1);
+            int slots = KingdomIdle.Balance.RealmProgression.SkillSlots;
+            if (slots == 0) { UIManager.Instance.ShowToast("메인 1-5에서 마탑이 열립니다."); return; }
+            _selectedSlot = Mathf.Clamp(focusSlot, 0, slots - 1);
             _pickingMode = true;
             _candidate = -1;
             if (!EnsureBuilt()) return;
@@ -119,6 +121,13 @@ namespace KingdomIdle.UGUI
 
             for (int i = 0; i < _slotViews.Count && i < MageTowerManager.SlotCount; i++)
             {
+                bool available = i < KingdomIdle.Balance.RealmProgression.SkillSlots;
+                _slotViews[i].button.interactable = available;
+                if (!available)
+                {
+                    _slotViews[i].Set(null, $"{Mathf.Max(1, i + 1)}-5", false, false);
+                    continue;
+                }
                 int skillId = mgr.GetEquippedSkillId(i);
                 var so = skillId >= 0 ? mgr.GetSkillById(skillId) : null;
                 bool active = _pickingMode && i == _selectedSlot;
@@ -195,6 +204,7 @@ namespace KingdomIdle.UGUI
             var mgr = MageTowerManager.Instance;
             if (mgr == null) return;
 
+            if (slotIndex >= KingdomIdle.Balance.RealmProgression.SkillSlots) return;
             _selectedSlot = slotIndex;
             _pickingMode = true;
             Refresh();

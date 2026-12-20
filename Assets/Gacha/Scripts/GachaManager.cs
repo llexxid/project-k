@@ -339,7 +339,7 @@ namespace KingdomIdle.Gacha
                     {
                         eCurrency type = reward.CurrencyType.HasValue ? (eCurrency)(int)reward.CurrencyType.Value : eCurrency.ArcaneKnowledge;
                         int amount = (int)Math.Min(int.MaxValue, Math.Max(0, reward.Amount));
-                        string name = type == eCurrency.ClassFragment ? "전직 파편 " + amount + "개" : type == eCurrency.ArcaneKnowledge ? "비전 지식 " + amount + "개" : type + " " + amount;
+                        string name = type == eCurrency.AncientCoin ? "고대주화" : type == eCurrency.ClassFragment ? "전직 파편 " + amount + "개" : type == eCurrency.ArcaneKnowledge ? "비전 지식 " + amount + "개" : type + " " + amount;
                         entries.Add(new GachaRewardEntry { nameKor = name, rewardType = eGachaRewardType.Currency, currency = type, amount = amount });
                         break;
                     }
@@ -351,7 +351,7 @@ namespace KingdomIdle.Gacha
         private static string DescribeRewards(List<GachaRewardDTO> rewards)
         {
             if (rewards == null) return "-";
-            int equipment = 0, pending = 0, reserve = 0, mailed = 0, dismantled = 0, fragments = 0, skills = 0, duplicates = 0, knowledge = 0;
+            int equipment = 0, pending = 0, reserve = 0, mailed = 0, dismantled = 0, fragments = 0, coins = 0, skills = 0, duplicates = 0, knowledge = 0;
             foreach (var reward in rewards)
             {
                 if (reward == null) continue;
@@ -365,9 +365,10 @@ namespace KingdomIdle.Gacha
                 }
                 else if (reward.Kind == RewardKind.Skill) { skills++; if (reward.IsDuplicate) duplicates++; }
                 else if (reward.CurrencyType == Protocol.Message.Data.eCurrency.ClassFragment) fragments += (int)reward.Amount;
+                else if (reward.CurrencyType == Protocol.Message.Data.eCurrency.AncientCoin) coins += (int)reward.Amount;
                 else knowledge += (int)reward.Amount;
             }
-            return $"equipment{equipment}+pending{pending}+reserve{reserve}+mail{mailed}+dismantled{dismantled},fragments{fragments},skills{skills}(dup{duplicates}),knowledge{knowledge}";
+            return $"equipment{equipment}+pending{pending}+reserve{reserve}+mail{mailed}+dismantled{dismantled},fragments{fragments},coins{coins},skills{skills}(dup{duplicates}),knowledge{knowledge}";
         }
     }
 }

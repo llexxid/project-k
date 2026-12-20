@@ -11,9 +11,8 @@ using Scripts.Core.Manager;
 namespace KingdomIdle.KingdomArmy
 {
     /// <summary>
-    /// 왕국군 전직 매니저. 전직은 서버가 확정한다: 미해금 직업은 OnGetJob(파편 40/120 차감·해금·선택), 보유 직업은 OnChangeJob(무료).
-    /// 응답의 JobCode·JobTrees(·CurrentClassFragment)를 플레이어 상태에 그대로 쓰고 그 캐릭터의 런타임 직업을 바로 적용한다.
-    /// 로컬 검사(파편·선행 직업·보스 웨이브)는 안내용이고 최종 판정은 서버다. 서버는 메인 사냥 중 변경을 허용하고 던전 진행 중만 1025로 거절한다.
+    /// 병사별 최초 해금은 서버가 경험의 서를 먼저 쓰고, 없으면 고대주화를 사용한다.
+    /// 이전 계약의 전직 파편과 이미 해금한 직업의 무료 전환은 기존 경로를 유지한다.
     /// </summary>
     public class KingdomArmyManager : MonoBehaviour
     {
@@ -32,6 +31,9 @@ namespace KingdomIdle.KingdomArmy
         };
 
         public JobDatabase JobDB => jobDatabase;
+#if UNITY_EDITOR || (REALM_DEVICE_QA && DEVELOPMENT_BUILD)
+        internal void SetReviewDatabase(JobDatabase database) => jobDatabase = database;
+#endif
         public EquipmentDatabase EquipDB => equipmentDatabase;
 
         /// <summary>파편 수량 / 전직 상태 변경 시 발생. UI 갱신에 사용.</summary>
@@ -46,7 +48,7 @@ namespace KingdomIdle.KingdomArmy
             public string Function;
             public bool Ok;
             public bool IsNewUnlock;
-            public long SpentClassFragment;
+            public long SpentClassFragment, SpentAncientCoin, SpentExperienceBook;
             public int ErrorCode;
             public string Failure;
             public string LogLine;
@@ -114,7 +116,7 @@ namespace KingdomIdle.KingdomArmy
         /// <summary>[QA 전용] 통합 전직 파편을 로컬 지갑에 더한다. 서버 잔액이 아니므로 다음 서버 응답에서 서버 값으로 덮인다.</summary>
         public void AddFragments(int amount)
         {
-            if (amount == 0) return;
+            if (amount == 0 || RealmProgression.Modern) return;
             EconomyBridge.Add(eCurrency.ClassFragment, amount);
             OnStateChanged?.Invoke();
         }
@@ -128,21 +130,33 @@ namespace KingdomIdle.KingdomArmy
         /// <summary>전직 1 회 비용(파편 수). 모든 전직에 동일 적용.</summary>
         public int GetFragmentCost() => 40;
 
-        /// <summary>안내용 비용(서버 GetJobService와 같은 규칙: 상위 120, 기본 40, 창병 0). 실제 차감은 서버 응답의 SpentClassFragment다.</summary>
-        public int GetFragmentCost(string jobName) => jobName != null && jobName.StartsWith("Elite_") ? 120 : jobName == "Spearman" ? 0 : 40;
+        public int GetFragmentCost(string jobName) => UnlockCost(jobName);
 
-        /// <summary>안내용 전직 가능 여부. 2차 전직은 1차 전직 완료 + 파편 충분. 최종 판정은 서버다(19·21·1018·1025).</summary>
-        /// <remarks>해당 플레이어가 이미 그 직업을 해금한 적이 있으면 파편 없이도 자유롭게 재전직 가능.</remarks>
+        private static int UnlockCost(string jobName) => jobName == "Spearman" ? 0 : GetPrerequisiteJob(jobName) != null ? 120 : 40;
+
+        internal static bool TierAvailable(string jobName) => !RealmProgression.Modern || jobName == "Spearman" ||
+            RealmProgression.JobTier >= (GetPrerequisiteJob(jobName) == null ? 1 : 2);
+
+        internal static bool NeedsTutorialBook => RealmProgression.Modern && RealmProgression.JobTier > 0 &&
+            RealmProgression.Current?.BookGranted == false;
+
+        // Show the projected coin balance, but recheck the confirmed wallet before a weapon is removed.
+        internal static (eCurrency Currency, int Cost, long Owned) Payment(string jobName, bool confirmed = false)
+        {
+            int cost = UnlockCost(jobName);
+            if (RealmProgression.Modern && cost > 0 && LocalProgression.Balance(eCurrency.ExperienceBook) > 0)
+                return (eCurrency.ExperienceBook, 1, LocalProgression.Balance(eCurrency.ExperienceBook));
+            var currency = RealmProgression.Modern ? eCurrency.AncientCoin : eCurrency.ClassFragment;
+            return (currency, cost, confirmed ? LocalProgression.Balance(currency) : EconomyBatchProgression.GetDisplayBalance(currency));
+        }
+
         public bool CanChangeJob(string jobName, Player player = null)
         {
-            if (!JobData.IsAvailable(jobName)) return false;
-            // 이미 해금된 직업이면 파편/선행 조건 무관 — 무료 재전직
-            if (!ChangeJob.CanQueueChange) return false;
-            if (player != null && HasCompletedPromotion(player, jobName))
-                return true;
+            if (!JobData.IsAvailable(jobName) || !TierAvailable(jobName) || !ChangeJob.CanQueueChange) return false;
+            if (player != null && HasCompletedPromotion(player, jobName)) return true;
 
-            if (GetFragments() < GetFragmentCost(jobName))
-                return false;
+            var price = Payment(jobName);
+            if (NeedsTutorialBook || price.Owned < price.Cost) return false;
 
             string prereq = GetPrerequisiteJob(jobName);
             if (prereq != null && player != null)
@@ -167,7 +181,7 @@ namespace KingdomIdle.KingdomArmy
         }
 
         /// <summary>
-        /// 전직 요청을 서버로 보낸다. 보유 직업이면 OnChangeJob(무료), 아니면 OnGetJob(파편 차감·해금). 새 직업이 쓸 수 없는 무기를 끼고 있으면
+        /// 전직 요청을 서버로 보낸다. 보유 직업이면 OnChangeJob(무료), 아니면 OnGetJob(최초 비용 차감·해금). 새 직업이 쓸 수 없는 무기를 끼고 있으면
         /// 먼저 OnUnequipEquipment를 요청한다(세션 요청은 한 번에 하나씩 보내므로 순서가 보장된다). 로컬 검사는 안내용이다.
         /// </summary>
         public JobChangeResult TryChangeJobEx(Player player, string jobName)
@@ -192,10 +206,16 @@ namespace KingdomIdle.KingdomArmy
 
             bool IsCurrent() => CurrentJobAccount && generation == _jobRequestGeneration;
 
-            string FragmentShortfall()
+            var quote = Payment(jobName).Currency;
+            string PaymentError()
             {
-                long shortfall = GetFragmentCost(jobName) - LocalProgression.Balance(eCurrency.ClassFragment);
-                return !unlocked && !HasCompletedPromotion(player, jobName) && shortfall > 0 ? $"전직 파편이 {shortfall:N0}개 부족합니다." : null;
+                if (!TierAvailable(jobName)) return "이번 환생에서 아직 열리지 않은 직업입니다.";
+                if (unlocked || HasCompletedPromotion(player, jobName)) return null;
+                var price = Payment(jobName, true);
+                if (NeedsTutorialBook || quote != price.Currency) return "전직 비용이 바뀌었습니다. 다시 확인해 주세요.";
+                long shortfall = price.Cost - price.Owned;
+                if (shortfall <= 0) return null;
+                return price.Currency == eCurrency.AncientCoin ? $"고대주화가 {shortfall:N0}개 부족합니다." : $"전직 파편이 {shortfall:N0}개 부족합니다.";
             }
 
             bool NeedsUnequip()
@@ -219,18 +239,18 @@ namespace KingdomIdle.KingdomArmy
                     network.Call<OnChangeJobRequestDTO, OnChangeJobResponseDTO>(new OnChangeJobRequestDTO { Index = slot, JobCode = code },
                         response => { if (IsCurrent()) ApplyServerResult(player, info, response, null); }, Reject);
                 else
-                    network.CallWithPreflight<OnGetJobRequestDTO, OnGetJobResponseDTO>(new OnGetJobRequestDTO { Index = slot, JobCode = code }, _ => FragmentShortfall(),
+                    network.CallWithPreflight<OnGetJobRequestDTO, OnGetJobResponseDTO>(new OnGetJobRequestDTO { Index = slot, JobCode = code }, _ => PaymentError(),
                         response => { if (IsCurrent()) ApplyServerResult(player, info, response, response); }, Reject);
                 return JobChangeResult.Pending;
             }
 
             // If the claim is needed to afford the job, verify it before any separately committed unequip.
-            if (NeedsUnequip() && FragmentShortfall() != null)
+            if (NeedsUnequip() && PaymentError() != null)
             {
                 if (EconomyBatchProgression.FlushBeforeWrite(ok =>
                 {
                     if (!IsCurrent()) return;
-                    string reason = ok ? FragmentShortfall() : "이전 입력의 처리를 확인한 뒤 다시 시도해 주세요.";
+                    string reason = ok ? PaymentError() : "이전 입력의 처리를 확인한 뒤 다시 시도해 주세요.";
                     if (reason == null)
                     {
                         var result = Send();
@@ -248,11 +268,28 @@ namespace KingdomIdle.KingdomArmy
             return started;
         }
 
-        /// <summary>서버가 확정한 직업·해금 트리(·파편 잔액)를 한 트랜잭션에 쓰고 그 캐릭터의 런타임 직업을 바로 적용한다.</summary>
+        internal static bool ValidPayment(OnGetJobResponseDTO result, string job)
+        {
+            if (result == null || result.SpentClassFragment != 0 || result.CurrentClassFragment != 0 ||
+                result.CurrentAncientCoin is not >= 0 || result.CurrentExperienceBook is not >= 0 ||
+                result.SpentAncientCoin is not >= 0 || result.SpentExperienceBook is not (0 or 1)) return false;
+            if (!result.IsNewUnlock) return result.SpentAncientCoin == 0 && result.SpentExperienceBook == 0;
+            return result.SpentExperienceBook == 1 ? result.SpentAncientCoin == 0 :
+                result.CurrentExperienceBook == 0 && result.SpentAncientCoin == UnlockCost(job);
+        }
+
+        /// <summary>서버가 확정한 직업·해금 트리·잔액을 한 트랜잭션에 쓰고 그 캐릭터의 런타임 직업을 바로 적용한다.</summary>
         private void ApplyServerResult(Player player, JobChangeInfo info, JobActionResponseDTO response, OnGetJobResponseDTO unlock)
         {
             long account = LocalProgression.AccountGeneration;
             string op = unlock != null ? "getjob" : "changejob";
+            bool modern = RealmProgression.Modern;
+            if (response == null || response.Index != info.Slot || response.JobCode != UserManager.JobCode(info.JobName) ||
+                modern && info.Function == "OnGetJob" && !ValidPayment(unlock, info.JobName))
+            {
+                RejectServerResult(info, NetworkManager.CreateError("InvalidResponse", "전직 결과를 확인하고 있습니다.", info.Function));
+                return;
+            }
             long fragmentBefore = LocalProgression.Balance(eCurrency.ClassFragment);
             bool saved;
             try
@@ -260,7 +297,12 @@ namespace KingdomIdle.KingdomArmy
                 saved = LocalProgression.Execute("server-job", s =>
                 {
                     UserManager.ApplyJob(s, response.Index, response.JobCode, response.JobTrees);
-                    if (unlock != null) s.Wallet[eCurrency.ClassFragment] = Math.Max(0, unlock.CurrentClassFragment);
+                    if (unlock != null && modern)
+                    {
+                        s.Wallet[eCurrency.AncientCoin] = unlock.CurrentAncientCoin.Value;
+                        s.Wallet[eCurrency.ExperienceBook] = unlock.CurrentExperienceBook.Value;
+                    }
+                    else if (unlock != null) s.Wallet[eCurrency.ClassFragment] = Math.Max(0, unlock.CurrentClassFragment);
                     return true;
                 });
             }
@@ -271,7 +313,11 @@ namespace KingdomIdle.KingdomArmy
             info.Ok = saved;
             info.IsNewUnlock = unlock != null && unlock.IsNewUnlock;
             info.SpentClassFragment = unlock != null ? unlock.SpentClassFragment : 0;
-            info.LogLine = $"[Job] {op} char={response.Index} job={info.JobName} code={response.JobCode} new={info.IsNewUnlock} spent={info.SpentClassFragment} fragmentBefore={fragmentBefore}" +
+            info.SpentAncientCoin = unlock?.SpentAncientCoin ?? 0;
+            info.SpentExperienceBook = unlock?.SpentExperienceBook ?? 0;
+            info.LogLine = modern
+                ? $"[Job] {op} char={response.Index} job={info.JobName} state={stateJob} new={info.IsNewUnlock} coins={info.SpentAncientCoin} books={info.SpentExperienceBook} saved={saved}"
+                : $"[Job] {op} char={response.Index} job={info.JobName} code={response.JobCode} new={info.IsNewUnlock} spent={info.SpentClassFragment} fragmentBefore={fragmentBefore}" +
                 $" | server job={response.JobCode} unlocked={UserManager.CountUnlocked(response.JobTrees)} fragment={serverFragment}" +
                 $" | state job={stateJob} unlocked={UserManager.CountUnlocked(state)} fragment={LocalProgression.Balance(eCurrency.ClassFragment)} | saved={saved}";
             Debug.Log(info.LogLine);
@@ -306,7 +352,7 @@ namespace KingdomIdle.KingdomArmy
             info.ErrorCode = code;
             info.LogLine = $"[Job] {(info.Function == "OnGetJob" ? "getjob" : "changejob")} char={info.Slot} job={info.JobName} rejected code={code} kind={kind} message={error?.ErrorMessage}";
             Debug.LogWarning(info.LogLine);
-            if (kind == "Timeout" || kind == "Transport")
+            if ((kind is "Timeout" or "Transport" or "InvalidResponse") && UserManager.Instance != null)
             {
                 // 응답 유실: 서버가 이미 바꿨을 수 있다. 재전송하지 않고 서버 상태를 다시 받아 적용한다.
                 int generation = _jobRequestGeneration;
@@ -314,7 +360,7 @@ namespace KingdomIdle.KingdomArmy
                 {
                     if (!CurrentJobAccount || generation != _jobRequestGeneration) return;
                     // 재조회로 확정된 편성·장비·오라는 UserManager가 함께 반영했다.
-                    info.Failure = ok ? "서버 응답이 없어 상태를 다시 불러왔습니다." : NetworkManager.DescribeFailure(error, "전직");
+                    info.Failure = ok ? "전직 결과를 서버에서 다시 확인했습니다." : NetworkManager.DescribeFailure(error, "전직");
                     OnStateChanged?.Invoke();
                     OnJobChangeCompleted?.Invoke(info);
                 });

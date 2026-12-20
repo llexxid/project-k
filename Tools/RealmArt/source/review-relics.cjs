@@ -32,19 +32,26 @@ function board(w,h){
 }
 (async()=>{
  const sheet=await loadImage('deliver/KingdomRelics.png'),clock=await loadImage('deliver/RebirthEssence.png');
- const frame=(id,f)=>id===5?Math.floor(f/2):f%8;
+ const frame=(id,f)=>id===5||id===14?Math.floor(f/2):f%8;
  for(let f=0;f<16;f++){
-   const c=board(896,858);
+   const c=board(1110,858);
    c.label('왕국의 유물',28,66,35,gold,'left');
-   c.label(names[12].name,755,61,23,paper,'right');
-   c.sprite(clock,0,f,770,4,2);
-   c.rect(26,105,844,2,bronze);
-   for(let n=0;n<12;n++){
-     const x=32+n%4*214,y=129+Math.floor(n/4)*241;
+   c.label(names[15].name,969,61,23,paper,'right');
+   c.sprite(clock,0,f,984,4,2);
+   c.rect(26,105,1058,2,bronze);
+   for(let n=0;n<15;n++){
+     const x=32+n%5*214,y=129+Math.floor(n/5)*241;
      c.tile(sheet,n,frame(n,f),x,y,4);
      c.label(names[n].name,x+96,y+222,19);
    }
    c.save('catalog-'+f);
+   const mining=board(888,332);
+   for(const [i,n] of [12,13,14].entries()){
+     const x=28+296*i;
+     mining.tile(sheet,n,frame(n,f),x,20,5);
+     mining.label(names[n].name,x+120,302,24,gold);
+   }
+   mining.save('mining-'+f);
    const watch=board(320,320);
    watch.tile(clock,0,f,16,16,6);
    watch.save('watch-'+f);
@@ -56,8 +63,8 @@ function board(w,h){
    }
    focus.save('focus-'+f);
  }
- const tiles=board(1152,1728);
- for(let x=0;x<8;x++)for(let y=0;y<12;y++){
+ const tiles=board(1152,2160);
+ for(let x=0;x<8;x++)for(let y=0;y<15;y++){
    tiles.rect(x*144,y*144,144,144,x%2?'#45372b':dark);
    tiles.sprite(sheet,y,x,x*144,y*144,3);
  }

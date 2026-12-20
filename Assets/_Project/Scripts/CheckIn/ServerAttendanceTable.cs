@@ -49,7 +49,11 @@ namespace KingdomIdle.CheckIn
         public static IReadOnlyList<RewardGrant> RewardsOf(int day)
         {
             if (day < 1 || day > Table.Length) return System.Array.Empty<RewardGrant>();
-            return RewardGrants.Copy(Table[day - 1]);
+            var rewards = RewardGrants.Copy(Table[day - 1]);
+            if (Balance.RealmProgression.Modern)
+                foreach (var reward in rewards)
+                    if (reward.Currency == eCurrency.ClassFragment) reward.Currency = eCurrency.AncientCoin;
+            return rewards;
         }
 
         /// <summary>칸에 대표로 보일 보상: 장비가 있으면 장비, 없으면 첫 보상.</summary>

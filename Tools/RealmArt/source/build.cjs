@@ -11,6 +11,7 @@ const gif=(rate,input,output)=>execFileSync(process.env.FFMPEG||'ffmpeg',[
 const film=process.argv.includes('--gif');
 run('atlas');
 run('relics');
+run('expedition');
 run('check-relics');
 run('review-relics');
 run('inspect','--verify',...(film?['--film']:[]));
@@ -19,5 +20,6 @@ if(film){
  gif(16,'dragon-%03d','AshenCrown');
  gif(8,'catalog-%d','KingdomRelics');
  gif(8,'watch-%d','RebirthEssence');
+ gif(8,'mining-%d','NewRelics');
  gif(8,'focus-%d','RelicDetails');
 }

@@ -50,7 +50,12 @@ namespace KingdomIdle.UGUI
         private static KingdomArmyManager _mgr;
         private static Scripts.Core.Manager.StageManager _stageEvents;
         private static string[] _displayedJobs;
-        private static int _displayedFragments;
+        private static (long Balance, long Books, int Tier, bool NeedsBook) _promotionState;
+
+        private static (long, long, int, bool) PromotionState() =>
+            RealmProgression.Modern ? (EconomyBatchProgression.GetDisplayBalance(eCurrency.AncientCoin),
+                LocalProgression.Balance(eCurrency.ExperienceBook), RealmProgression.JobTier, KingdomArmyManager.NeedsTutorialBook)
+                : (_mgr.GetFragments(), 0L, 2, false);
         private static string _detailEquipmentId;
         private static JobData _detailJob;
         private static bool _detailCanQueueJobChange;
@@ -107,8 +112,8 @@ namespace KingdomIdle.UGUI
                     PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
                     if (EquipmentManager.Instance != null) EquipmentManager.Instance.OnActionCompleted -= OnEquipmentActionCompleted;
                     if (_mgr != null) _mgr.OnJobChangeCompleted -= OnJobChangeCompleted;
-                    EconomyBridge.OnAmountChanged -= OnFragmentWalletChanged;
-                    EconomyBatchProgression.Changed -= OnProjectedFragmentsChanged;
+                    EconomyBridge.OnAmountChanged -= OnPromotionWalletChanged;
+                    EconomyBatchProgression.Changed -= OnPromotionStateChanged;
                     _view = null;
                     _memberTabButtons.Clear();
                     _navButtons.Clear();
@@ -125,7 +130,7 @@ namespace KingdomIdle.UGUI
             }
 
             _players = _mgr.GetPlayers();
-            _displayedFragments = _mgr.GetFragments();
+            _promotionState = PromotionState();
             PartyPassiveEffectController.PermanentInputsChanged += OnPermanentInputsChanged;
             _displayedJobs = _players.Select(p => p != null ? p.playerStatus?.JobName : null).ToArray();
             _stageEvents = Scripts.Core.Manager.StageManager.Instance;
@@ -133,10 +138,10 @@ namespace KingdomIdle.UGUI
             var equipment = EquipmentManager.Instance;
             if (equipment != null) { equipment.OnActionCompleted -= OnEquipmentActionCompleted; equipment.OnActionCompleted += OnEquipmentActionCompleted; }
             _mgr.OnJobChangeCompleted -= OnJobChangeCompleted; _mgr.OnJobChangeCompleted += OnJobChangeCompleted;
-            EconomyBridge.OnAmountChanged -= OnFragmentWalletChanged;
-            EconomyBridge.OnAmountChanged += OnFragmentWalletChanged;
-            EconomyBatchProgression.Changed -= OnProjectedFragmentsChanged;
-            EconomyBatchProgression.Changed += OnProjectedFragmentsChanged;
+            EconomyBridge.OnAmountChanged -= OnPromotionWalletChanged;
+            EconomyBridge.OnAmountChanged += OnPromotionWalletChanged;
+            EconomyBatchProgression.Changed -= OnPromotionStateChanged;
+            EconomyBatchProgression.Changed += OnPromotionStateChanged;
             _activeMemberIndex = pendingMember >= 0 && _players != null && _players.Count > 0
                 ? Mathf.Clamp(pendingMember, 0, _players.Count - 1)
                 : 0;
@@ -158,7 +163,9 @@ namespace KingdomIdle.UGUI
                 return;
             }
             string name = JobData.GetDisplayName(info.JobName);
-            ShowToast(info.IsNewUnlock ? $"{name} 전직 완료 (파편 {NumberNotation.Format(info.SpentClassFragment)}개 사용)" : $"{name} 전직 완료");
+            string spent = info.SpentExperienceBook > 0 ? "경험의 서 1권" :
+                info.SpentAncientCoin > 0 ? $"고대주화 {info.SpentAncientCoin:N0}개" : $"파편 {info.SpentClassFragment:N0}개";
+            ShowToast(info.IsNewUnlock ? $"{name} 전직 완료 · {spent} 사용" : $"{name} 전직 완료");
             _players = _mgr.GetPlayers();
             _displayedJobs = _players.Select(p => p != null ? p.playerStatus?.JobName : null).ToArray();
             BuildMemberTabs();
@@ -194,17 +201,18 @@ namespace KingdomIdle.UGUI
             _stageEvents = null;
         }
 
-        private static void OnFragmentWalletChanged(eCurrency currency, long amount)
+        private static void OnPromotionWalletChanged(eCurrency currency, long amount)
         {
-            if (currency == eCurrency.ClassFragment) OnProjectedFragmentsChanged();
+            if (currency is eCurrency.ClassFragment or eCurrency.AncientCoin or eCurrency.ExperienceBook)
+                OnPromotionStateChanged();
         }
 
-        private static void OnProjectedFragmentsChanged()
+        private static void OnPromotionStateChanged()
         {
             if (_view == null || _mgr == null) return;
-            int owned = _mgr.GetFragments();
-            if (owned == _displayedFragments) return;
-            _displayedFragments = owned;
+            var state = PromotionState();
+            if (_promotionState == state) return;
+            _promotionState = state;
             if (_contentPage == typeof(KAJobDetailView) && _detailJob != null) ShowJobDetail(_detailJob);
             else if (_contentPage == typeof(KAJobChangeView)) Refresh();
         }
@@ -214,6 +222,7 @@ namespace KingdomIdle.UGUI
         private static void OnPartyApplied(StageDefinition definition)
         {
             if (_view == null || _mgr == null) return;
+            if (_promotionState.Tier != RealmProgression.JobTier) OnPromotionStateChanged();
             var current = _mgr.GetPlayers();
             var jobs = current.Select(p => p != null ? p.playerStatus?.JobName : null).ToArray();
             if (_players != null && _players.SequenceEqual(current) && _displayedJobs != null && _displayedJobs.SequenceEqual(jobs))
@@ -1022,6 +1031,23 @@ namespace KingdomIdle.UGUI
         //  전직 메뉴 (왕국군전직메뉴)
         // ══════════════════════════════════════
 
+        private static void ReceiveTutorialBook(bool manual)
+        {
+            long account = LocalProgression.AccountGeneration;
+            if (!RealmProgression.ClaimBook(ok =>
+            {
+                if (account != LocalProgression.AccountGeneration) return;
+                if (ok)
+                {
+                    ShowToast("경험의 서 1권을 받았습니다.");
+                    OnPromotionStateChanged();
+                }
+                else if (manual) ShowToast("경험의 서를 받지 못했습니다. 다시 시도해 주세요.");
+            }) && manual) ShowToast("메인 전투 중에 다시 시도해 주세요.");
+        }
+
+        private static string OpenAt(bool elite) => elite ? "4-5" : "2-5";
+
         private static void BuildJobChangeView()
         {
             var jc = InstantiateContent<KAJobChangeView>(Cat != null ? Cat.panelKAJobChange : null);
@@ -1042,6 +1068,8 @@ namespace KingdomIdle.UGUI
 
             ClearChildren(jc.basicGrid);
             ClearChildren(jc.eliteGrid);
+
+            if (KingdomArmyManager.NeedsTutorialBook) ReceiveTutorialBook(false);
 
             // A column is one branch. Keep the unavailable branch visible without exposing retired jobs.
             foreach (string name in new[] { "Knight", "Mage", "Archer" })
@@ -1073,10 +1101,9 @@ namespace KingdomIdle.UGUI
             string prereq = KingdomArmyManager.GetPrerequisiteJob(job.jobName);
             bool prereqMet = prereq == null || (player != null && _mgr.HasCompletedPromotion(player, prereq));
 
-            // 통합 전직 파편 — 모든 직업이 동일한 파편 풀을 공유한다.
-            int owned = _mgr.GetFragments();
-            int cost = _mgr.GetFragmentCost(job.jobName);
-            bool fragReady = owned >= cost;
+            bool gated = !KingdomArmyManager.TierAvailable(job.jobName);
+            var (currency, cost, owned) = KingdomArmyManager.Payment(job.jobName);
+            bool fragReady = owned >= cost && !KingdomArmyManager.NeedsTutorialBook;
 
             // 카드 배경 색 (상태 변형)
             Color bg = isCurrent ? UguiTheme.RusticSurface : UguiTheme.RusticSurfaceDark;
@@ -1089,7 +1116,8 @@ namespace KingdomIdle.UGUI
 
             // 배지
             string badgeText; Color badgeColor;
-            if (isCurrent) { badgeText = "현재 전직"; badgeColor = UguiTheme.AccentGoldStrong; }
+            if (gated) { badgeText = $"{OpenAt(isElite)} 해금"; badgeColor = UguiTheme.AccentGoldStrong; }
+            else if (isCurrent) { badgeText = "현재 전직"; badgeColor = UguiTheme.AccentGoldStrong; }
             else if (isUnlocked) { badgeText = "보유"; badgeColor = new Color(120f / 255f, 180f / 255f, 1f, 1f); }
             else if (!prereqMet) { badgeText = "잠김"; badgeColor = UguiTheme.WarnRed; }
             else if (fragReady) { badgeText = "전직 가능"; badgeColor = UguiTheme.SuccessGreenBright; }
@@ -1098,6 +1126,11 @@ namespace KingdomIdle.UGUI
             string statText = job.jobName switch { "Knight" => "묵직한 근접 공격", "Elite_Knight" => "광역 베기 · 보호막", "Mage" => "원거리 마법", "Elite_Mage" => "파동 · 밀쳐내기", _ => "" };
             string fragText; Color fragColor;
             if (isUnlocked) { fragText = "무료 재전직"; fragColor = UguiTheme.SuccessGreenBright; }
+            else if (RealmProgression.Modern)
+            {
+                fragText = currency == eCurrency.ExperienceBook ? "경험의 서 1권" : $"고대주화 {cost}개";
+                fragColor = fragReady && !gated ? UguiTheme.SuccessGreenBright : UguiTheme.AccentGoldStrong;
+            }
             else { fragText = $"보유 {NumberNotation.Format(owned)} · 필요 {NumberNotation.Format(cost)}"; fragColor = fragReady ? UguiTheme.SuccessGreenBright : UguiTheme.AccentGoldStrong; }
             string prereqText = !prereqMet ? $"{JobData.GetDisplayName(prereq)} 전직 필요" : null;
 
@@ -1183,8 +1216,10 @@ namespace KingdomIdle.UGUI
             }
 
             // ── 전직 비용 / 조건 ──
-            int owned = _mgr.GetFragments();
-            int cost = _mgr.GetFragmentCost(job.jobName);
+            var (currency, cost, owned) = KingdomArmyManager.Payment(job.jobName);
+            bool book = currency == eCurrency.ExperienceBook;
+            bool gated = !KingdomArmyManager.TierAvailable(job.jobName);
+            bool claim = !isUnlocked && KingdomArmyManager.NeedsTutorialBook;
 
             if (isUnlocked)
             {
@@ -1197,9 +1232,12 @@ namespace KingdomIdle.UGUI
                 if (detail.freeLabel != null) detail.freeLabel.gameObject.SetActive(false);
 
                 if (detail.fragCondRow != null) detail.fragCondRow.gameObject.SetActive(true);
+                var condition = detail.fragCondRow?.Find("Name")?.GetComponent<TMP_Text>();
+                if (condition != null) condition.text = RewardPresentation.Name(currency);
                 if (detail.fragCondValue != null)
                 {
-                    detail.fragCondValue.text = $"보유 {NumberNotation.Format(owned)} · 필요 {NumberNotation.Format(cost)}";
+                    detail.fragCondValue.text = book ? $"보유 {NumberNotation.Format(owned)}권 · 1권 우선 사용" :
+                        $"보유 {NumberNotation.Format(owned)} · 필요 {NumberNotation.Format(cost)}";
                     detail.fragCondValue.color = owned >= cost ? UguiTheme.SuccessGreenBright : UguiTheme.TextPrimary;
                 }
 
@@ -1238,6 +1276,18 @@ namespace KingdomIdle.UGUI
                 btnColor = UguiTheme.DisabledGrey;
                 btnEnabled = false;
             }
+            else if (gated)
+            {
+                btnText = $"이번 회차 {OpenAt(prereq != null)} 도달 시 해금";
+                btnColor = UguiTheme.DisabledGrey;
+                btnEnabled = false;
+            }
+            else if (claim)
+            {
+                btnText = "경험의 서 1권 받기";
+                btnColor = UguiTheme.BtnConfirm;
+                btnEnabled = true;
+            }
             else if (!_detailCanQueueJobChange)
             {
                 btnText = "보스·던전 진행 중 전직 불가";
@@ -1252,13 +1302,14 @@ namespace KingdomIdle.UGUI
             }
             else if (canChange)
             {
-                btnText = isUnlocked ? "재전직 (무료)" : $"전직하기 (파편 {NumberNotation.Format(cost)}개)";
+                btnText = isUnlocked ? "무료 전직" : book ? "경험의 서 1권으로 전직" :
+                    RealmProgression.Modern ? $"고대주화 {cost}개로 전직" : $"전직하기 (파편 {NumberNotation.Format(cost)}개)";
                 btnColor = isUnlocked ? UguiTheme.BtnConfirm : UguiTheme.BtnSpend;
                 btnEnabled = true;
             }
             else
             {
-                btnText = !isUnlocked && owned < cost ? "전직 파편 부족" : "현재 전직할 수 없습니다";
+                btnText = !isUnlocked && owned < cost ? RewardPresentation.Name(currency) + " 부족" : "현재 전직할 수 없습니다";
                 btnColor = UguiTheme.DisabledGrey;
                 btnEnabled = false;
             }
@@ -1267,7 +1318,17 @@ namespace KingdomIdle.UGUI
             var capturedJob = job;
             ClearChildren(detail.changeRow);
             AddActionButton(detail.changeRow, btnText, btnColor, btnEnabled,
-                () => OnJobChangeClicked(capturedPlayer, capturedJob));
+                () =>
+                {
+                    if (claim) { ReceiveTutorialBook(true); return; }
+                    if (!isUnlocked && currency != KingdomArmyManager.Payment(capturedJob.jobName).Currency)
+                    {
+                        ShowJobDetail(capturedJob);
+                        ShowToast("전직 비용이 바뀌었습니다. 다시 확인해 주세요.");
+                        return;
+                    }
+                    OnJobChangeClicked(capturedPlayer, capturedJob);
+                });
         }
 
         /// <summary>

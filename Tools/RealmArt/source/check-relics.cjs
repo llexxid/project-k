@@ -4,8 +4,8 @@ process.chdir(require('node:path').dirname(__dirname));
 const icons = require('../review/relics-checks.json');
 const sheet = PNG.sync.read(fs.readFileSync('deliver/KingdomRelics.png'));
 const clock = PNG.sync.read(fs.readFileSync('deliver/RebirthEssence.png'));
-assert.deepEqual([sheet.width,sheet.height,clock.width,clock.height],[384,576,768,48]);
-assert.equal(icons.length,13);
+assert.deepEqual([sheet.width,sheet.height,clock.width,clock.height],[384,720,768,48]);
+assert.equal(icons.length,16);
 
 // Use four-neighbour connectivity. A single diagonal contact is too fragile at HUD scale.
 function regions(mask,ink) {
@@ -27,7 +27,7 @@ function regions(mask,ink) {
 }
 const heat = new Set([0xb31b21ff,0xd51f22ff,0xf62f24ff,0xff583aff,0xff9265ff]);
 function check(id) {
- const { name, unique }=icons[id],frames=id===12?16:8, im=id===12?clock:sheet;
+ const { name, unique }=icons[id],frames=id===15?16:8, im=id===15?clock:sheet;
  const colors=new Set(), cells=[], extent=[48,48,0,0], alpha=new Uint8Array(48*48);
  let holes=[], ink;
  const crestHeights = new Set();
@@ -37,7 +37,7 @@ function check(id) {
    let crestY=0;
    for(let y=0;y<48;y++)for(let x=0;x<48;x++){
      const i=y*48+x;
-     const j=(im.width*((id===12?0:id*48)+y)+48*f+x)*4;
+     const j=(im.width*((id===15?0:id*48)+y)+48*f+x)*4;
      const rgba=im.data.readUInt32BE(j);
      assert([0,255].includes(rgba&255),tag+' opacity');
      const visible=Number(Boolean(rgba&255));
@@ -51,10 +51,13 @@ function check(id) {
      if(f && cell[i]!==cells[0][i]){
        if(id===1) assert(heat.has(rgba)&&heat.has(cells[0][i]),tag+' heat outside the cracks');
        if(id===3) assert(x>14,tag+' moving flagpole');
-       if(id===12)assert(Math.hypot(x-23,y-27)<=11,tag+' winder or case moved');
+       if(id===12)assert(x>=34 || y<=19,tag+' moving haft');
+       if(id===13)assert(y<15,tag+' moving cart');
+       if(id===14)assert(x>=19&&x<=33&&y>=26&&y<=40,tag+' drifting ember');
+       if(id===15)assert(Math.hypot(x-23,y-27)<=11,tag+' winder or case moved');
      }
      if(id===3 && rgba===0xff8953ff) crestY=y;
-     if(id===12 && rgba===0xda4032ff) red.push([x-23,y-27]);
+     if(id===15 && rgba===0xda4032ff) red.push([x-23,y-27]);
    }
    if(id===3){
      assert(crestY>0,tag+' missing crest jewel');
@@ -64,7 +67,7 @@ function check(id) {
      const x=23+[0,5,7,5,0,-5,-7,-5][f],y=37-[0,1,2,1,0,1,2,1][f];
      for(const dx of [-4,4])assert.equal(cell[48*y+x+dx],0x784027ff,tag+' clapper position or size');
    }
-   if(id===12){
+   if(id===15){
      const a=Math.PI*f/8;
      const [u,v]=[Math.sin(a),-Math.cos(a)];
      // Exclude the pivot from the test. The whole long hand must be opaque red or shadow.

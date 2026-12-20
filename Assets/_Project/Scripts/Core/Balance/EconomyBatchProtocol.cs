@@ -353,7 +353,7 @@ namespace KingdomIdle.Balance
                 (state.Level == BalanceMath.AccountCap ? state.Exp != 0 : state.Exp >= BalanceMath.NextExp(state.Level)) ||
                 state.StageState == null || state.Currency == null ||
                 state.Currency.Gold < 0 || state.Currency.Ruby < 0 || state.Currency.AncientCoin < 0 || state.Currency.ArcaneKnowledge < 0 ||
-                state.Currency.ClassFragment < 0 || state.Currency.EquipmentStone < 0 || state.Currency.EquipmentTicket < 0 || state.Currency.MageTicket < 0)
+                state.Currency.ExperienceBook < 0 || state.Currency.ClassFragment < 0 || state.Currency.EquipmentStone < 0 || state.Currency.EquipmentTicket < 0 || state.Currency.MageTicket < 0)
                 Invalid("Invalid economy current state.");
             if (state.MainBattle != null)
             {

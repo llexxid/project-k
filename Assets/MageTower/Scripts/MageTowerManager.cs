@@ -22,6 +22,9 @@ namespace KingdomIdle.MageTower
         [SerializeField, FormerlySerializedAs("skillList")]
         private MageTowerSkillRegistrySO skillRegistry;
 
+#if UNITY_EDITOR || (REALM_DEVICE_QA && DEVELOPMENT_BUILD)
+        internal void SetReviewRegistry(MageTowerSkillRegistrySO registry) => skillRegistry = registry;
+#endif
         public const int SlotCount = 5;
         private readonly MageTowerSpellCast[] _activeSpells = new MageTowerSpellCast[SlotCount];
 
@@ -107,7 +110,7 @@ namespace KingdomIdle.MageTower
             bool prechecked = false;
             for (int i = 0; i < SlotCount; i++)
             {
-                if (_equipped[i] < 0) continue;
+                if (GetEquippedSkillId(i) < 0) continue;
                 if (IsOnCooldown(i)) continue;
                 if (_casting[i]) continue;
 
@@ -179,7 +182,7 @@ namespace KingdomIdle.MageTower
 
         public int GetEquippedSkillId(int slotIndex)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount) return -1;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots) return -1;
             return MageSkillRules.IsAvailable(_equipped[slotIndex]) ? _equipped[slotIndex] : -1;
         }
 
@@ -249,7 +252,7 @@ namespace KingdomIdle.MageTower
         public bool Equip(int slotIndex, int skillId) => TryEquipEx(slotIndex, skillId) == MageActionResult.Pending;
         public MageActionResult TryEquipEx(int slotIndex, int skillId)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount || GetSkillById(skillId) == null) return MageActionResult.InvalidRequest;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots || GetSkillById(skillId) == null) return MageActionResult.InvalidRequest;
             if (!IsOwned(skillId)) return MageActionResult.NotOwned;
             if (_equipped[slotIndex] == skillId) return MageActionResult.NoChange;
             if (IsBusy) return MageActionResult.Busy;
@@ -264,7 +267,7 @@ namespace KingdomIdle.MageTower
         public bool Unequip(int slotIndex) => TryUnequipEx(slotIndex) == MageActionResult.Pending;
         public MageActionResult TryUnequipEx(int slotIndex)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount) return MageActionResult.InvalidRequest;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots) return MageActionResult.InvalidRequest;
             if (_equipped[slotIndex] < 0) return MageActionResult.NoChange;
             if (IsBusy) return MageActionResult.Busy;
             int[] loadout = (int[])_equipped.Clone();
@@ -289,7 +292,7 @@ namespace KingdomIdle.MageTower
         {
             for (int i = 0; i < SlotCount; i++)
             {
-                if (_equipped[i] == skillId) return true;
+                if (GetEquippedSkillId(i) == skillId) return true;
             }
             return false;
         }
@@ -396,7 +399,7 @@ namespace KingdomIdle.MageTower
         // ===== 쿨타임 =====
         public bool IsOnCooldown(int slotIndex)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount) return false;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots) return false;
             int id = _equipped[slotIndex];
             return _cooldownTimers[slotIndex] > 0f || (id >= 0 && _skillCooldownTimers[id] > 0f);
         }
@@ -410,7 +413,7 @@ namespace KingdomIdle.MageTower
 
         public float GetCooldownRatio(int slotIndex)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount) return 0f;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots) return 0f;
             int id = _equipped[slotIndex];
             float slot = _cooldowns[slotIndex] > 0 ? _cooldownTimers[slotIndex] / _cooldowns[slotIndex] : 0;
             float skill = id >= 0 && _skillCooldowns[id] > 0 ? _skillCooldownTimers[id] / _skillCooldowns[id] : 0;
@@ -433,7 +436,7 @@ namespace KingdomIdle.MageTower
 
         public bool CastSkillAt(int slotIndex, Vector3 position)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount || !IsValidAimPoint(position)) return false;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots || !IsValidAimPoint(position)) return false;
             var skill = GetSkillById(_equipped[slotIndex]);
             return skill != null && skill.CanAimWithBloom(IsBloomEnabled(skill.id)) && TryCast(slotIndex, position);
         }
@@ -448,7 +451,7 @@ namespace KingdomIdle.MageTower
 
         private bool TryCast(int slotIndex, Vector3? position)
         {
-            if (slotIndex < 0 || slotIndex >= SlotCount || StageManager.Instance?.CurrentRunState != eStageRunState.Running || IsOnCooldown(slotIndex) || _casting[slotIndex]) return false;
+            if (slotIndex < 0 || slotIndex >= RealmProgression.SkillSlots || StageManager.Instance?.CurrentRunState != eStageRunState.Running || IsOnCooldown(slotIndex) || _casting[slotIndex]) return false;
             int skillId = _equipped[slotIndex];
             var skill = GetSkillById(skillId);
             if (skill == null || skill.prefab == null || !IsOwned(skillId)) return false;

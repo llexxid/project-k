@@ -480,12 +480,13 @@ namespace KingdomIdle.UGUI
             }
         }
 
-        /// <summary>재화 그룹 분류: 프리미엄=고대주화, 무료=골드·비전지식·전직파편.</summary>
+        /// <summary>재화 그룹 분류: 고대주화는 별도 표시하고 전직 파편은 이전 계약에서만 표시한다.</summary>
         private static bool IsGroupCurrency(eCurrency c, bool premium)
         {
             bool isPremium = c == eCurrency.AncientCoin;
             if (premium) return isPremium;
-            return c == eCurrency.Gold || c == eCurrency.ArcaneKnowledge || c == eCurrency.ClassFragment || c == eCurrency.Ruby || c == eCurrency.EquipmentStone;
+            return c == eCurrency.Gold || c == eCurrency.ArcaneKnowledge || c == eCurrency.Ruby ||
+                c == eCurrency.EquipmentStone || c == eCurrency.ClassFragment && !RealmProgression.Modern;
         }
 
         private CurrencyLineItemView AddCurrencyLine(RectTransform parent, Sprite icon, string name, string value, bool isTitle)

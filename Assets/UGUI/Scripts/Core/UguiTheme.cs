@@ -101,22 +101,22 @@ namespace KingdomIdle.UGUI
         public static readonly Color HudTopBg = Rgba(0, 0, 0, 0.35f);
 
         // ── 러스틱 판타지 테마 (따뜻한 나무/가죽/청동) — 평평한 검정 배경 대신 리치한 웜톤 ──
-        public static readonly Color RusticPanel = Rgba(48, 39, 31, 1f);
-        public static readonly Color RusticPanelDeep = Rgba(33, 28, 24, 1f);
-        public static readonly Color RusticBar = Rgba(33, 28, 24, 1f);
-        public static readonly Color RusticBarDeep = Rgba(27, 23, 20, 1f);
-        public static readonly Color RusticSurface = Rgba(72, 58, 44, 1f);
+        public static readonly Color RusticPanel = Rgba(50, 37, 35, 1f);
+        public static readonly Color RusticPanelDeep = Rgba(34, 26, 28, 1f);
+        public static readonly Color RusticBar = Rgba(34, 26, 28, 1f);
+        public static readonly Color RusticBarDeep = Rgba(25, 19, 24, 1f);
+        public static readonly Color RusticSurface = Rgba(78, 56, 44, 1f);
         public static readonly Color RusticSurfaceDark = Rgba(29, 24, 20, 1f);
-        public static readonly Color Bronze = Rgba(156, 122, 75, 1f);
-        public static readonly Color BronzeLight = Rgba(200, 156, 86, 1f);
+        public static readonly Color Bronze = Rgba(174, 127, 73, 1f);
+        public static readonly Color BronzeLight = Rgba(225, 170, 91, 1f);
         public static readonly Color Parchment = Rgba(255, 244, 219, 1f);
         public static readonly Color NavMuted = Rgba(213, 196, 165, 1f);
         // 청동 원정대: 정보·선택·행동의 역할을 분리한다. 밝은 면에는 InfoInk를 함께 사용한다.
         public static readonly Color InfoSurface = Rgba(239, 226, 195, 1f);
         public static readonly Color InfoInk = Rgba(40, 36, 28, 1f);
         public static readonly Color InfoMuted = Rgba(98, 81, 60, 1f);
-        public static readonly Color ActionGold = Rgba(244, 200, 107, 1f);
-        public static readonly Color RoyalBlue = Rgba(39, 91, 122, 1f);
+        public static readonly Color ActionGold = Rgba(255, 210, 119, 1f);
+        public static readonly Color RoyalBlue = Rgba(33, 83, 120, 1f);
         public static readonly Color SelectedBorder = Rgba(159, 195, 214, 1f);
         public static readonly Color RewardReady = Rgba(255, 218, 129, 1f);
         public static readonly Color DropdownBg = Rgba(38, 29, 21, 0.98f);
@@ -181,6 +181,17 @@ namespace KingdomIdle.UGUI
             cb.colorMultiplier = 1f;
             cb.fadeDuration = 0.1f;
             return cb;
+        }
+
+        // Use the existing Image and its input state. Native PPU is 100, so the
+        // multiplier is reciprocal to the on-screen size of one authored pixel.
+        internal static void Trim(Image image, Sprite sprite, Color tint, float pixelSize = 3f)
+        {
+            if (image == null || sprite == null) return;
+            image.sprite = sprite;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = 1f / pixelSize;
+            image.color = tint;
         }
 
         private static Color Rgba(int r, int g, int b, float a)

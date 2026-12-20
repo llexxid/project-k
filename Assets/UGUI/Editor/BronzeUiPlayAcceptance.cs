@@ -146,12 +146,14 @@ namespace KingdomIdle.UGUI.Editor
                         if (SessionState.GetString(ModeKey, "") == "progression")
                         {
                             filePrefix = "progression";
+                            SaveSimulationReport("cycle-tutorial", ServerTutorialAcceptance.Run());
                             SaveSimulationReport("stage-variation", Scripts.Core.StageProgressionAcceptance.Run());
                             SaveSimulationReport("raid", KingdomIdle.Raid.CrownRaidAcceptance.Run());
                             SaveSimulationReport("rebirth", ServerReincarnationAcceptance.Run());
                             SaveSimulationReport("ruby", new { checks = RubyServerAcceptance.Run(), passed = true });
                             SaveSimulationReport("dungeon", ServerDungeonAcceptance.Run());
                             SaveSimulationReport("progression-ui", EconomyGrowthUiAcceptance.RunProgressionPreview(SessionState.GetString(OutputKey, "")));
+                            SaveSimulationReport("inventory-items", InventoryCurrencyAcceptance.Run());
                             _lootLifetime = CheckMainFields();
                             Routines.Push(_lootLifetime);
                             EditorApplication.update += TickLootLifetime;

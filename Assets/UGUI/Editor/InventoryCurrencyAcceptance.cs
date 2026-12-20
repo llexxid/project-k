@@ -65,7 +65,7 @@ namespace KingdomIdle.UGUI.Editor
                     Check(SetBalances(7, 2, 3), "Seed three balances only in the isolated account");
                     var page = CurrentPage(content);
                     var cards = Cards(page);
-                    Check(cards.Select(x => Field<TMP_Text>(x, "nameLabel").text).SequenceEqual(new[] { "장비 뽑기권", "마탑 뽑기권" }),
+                    Check(cards.Select(CardName).SequenceEqual(new[] { "장비 뽑기권", "마탑 뽑기권" }),
                         "Miscellaneous slots contain both tickets in the agreed order");
                     Check(Field<UnityEngine.UI.Image>(cards[0], "icon").sprite == catalog.iconChest &&
                         Field<UnityEngine.UI.Image>(cards[1], "icon").sprite == catalog.iconSkillWand &&
@@ -84,20 +84,27 @@ namespace KingdomIdle.UGUI.Editor
                     Check(popup.transform.IsChildOf(view.transform) && popup.transform.parent == view.transform &&
                         popup.transform.GetSiblingIndex() == view.transform.childCount - 1,
                         "Item information is the inventory's top sibling so an external lower popup layer cannot hide it");
-                    Check(popup.title.text == "장비 뽑기권" && popup.description.text.Contains("사용 기능은 준비 중") &&
+                    Check(popup.title.text == "장비 뽑기권" && popup.description.text.Contains("고대주화보다 먼저") &&
                         popup.GetComponentInChildren<RewardSlotView>().quantity.text == NumberNotation.Format(5),
                         "Clicking shows the shared item explanation and the current balance");
                     popup.Close();
                     Check(SetBalances(7, 0, 3) && Cards(CurrentPage(content)).Length == 1 &&
-                        Field<TMP_Text>(Cards(CurrentPage(content))[0], "nameLabel").text == "마탑 뽑기권",
+                        CardName(Cards(CurrentPage(content))[0]) == "마탑 뽑기권",
                         "A ticket reaching zero removes only its slot");
                     Check(SetBalances(7, 0, 0) && Cards(CurrentPage(content)).Length == 0,
                         "Removing the final ticket restores the empty miscellaneous page");
+                    Check(LocalProgression.Execute("qa-grant-book", s => { s.Wallet[eCurrency.ExperienceBook] = 1; return true; }),
+                        "Receive one tutorial book");
+                    var book = Cards(CurrentPage(content)).Single();
+                    Check(CardName(book) == "경험의 서" && Field<TMP_Text>(book, "subLabel").text.Contains("1권") &&
+                        Field<UnityEngine.UI.Image>(book, "icon").sprite == catalog.iconExperienceBook, "Experience book has its own icon and unit");
+                    Check(LocalProgression.Execute("qa-spend-book", s => LocalProgression.Spend(s, eCurrency.ExperienceBook, 1)) &&
+                        Cards(CurrentPage(content)).Length == 0, "The spent book leaves no empty placeholder slot");
 
                     tabs[2].onClick.Invoke();
                     page = CurrentPage(content);
                     cards = Cards(page);
-                    Check(cards.Length == 1 && Field<TMP_Text>(cards[0], "nameLabel").text == "강화석" &&
+                    Check(cards.Length == 1 && CardName(cards[0]) == "강화석" &&
                         Field<UnityEngine.UI.Image>(cards[0], "icon").sprite == catalog.iconEquipmentStone &&
                         Field<TMP_Text>(cards[0], "subLabel").text.Contains("7"), "Materials display enhancement stones as one icon card");
                     Check(SetBalances(9, 2, 3) && CurrentPage(content) == page && Field<TMP_Text>(cards[0], "subLabel").text.Contains("9"),
@@ -145,6 +152,14 @@ namespace KingdomIdle.UGUI.Editor
         });
         private static InventoryListPageView CurrentPage(Transform content) => content.GetComponentsInChildren<InventoryListPageView>(false).Last();
         private static EquipCellView[] Cards(InventoryListPageView page) => page.GetComponentsInChildren<EquipCellView>(false);
+        private static string CardName(EquipCellView card)
+        {
+            // EquipCellView는 단어마다 <nobr>를 넣으므로 실제 표시되는 이름을 비교한다.
+            var label = Field<TMP_Text>(card, "nameLabel");
+            Canvas.ForceUpdateCanvases();
+            label.ForceMeshUpdate(true, true);
+            return label.GetParsedText();
+        }
         private static string Text(InventoryListPageView page) => string.Join("|", new[] { "sectionTitle", "subsectionTitle", "placeholder" }
             .Select(name => Field<TMP_Text>(page, name)).Select(label => label.gameObject.activeSelf ? label.text : ""));
         private static void Close(InventoryPanelView view) => ((Action)typeof(BottomSheetView).GetField("OnClosed", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view))?.Invoke();

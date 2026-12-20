@@ -36,6 +36,7 @@ namespace KingdomIdle.UGUI
         {
             if (_initialized) return;
             _initialized = true;
+            UguiTheme.Trim(background, UIManager.Instance?.Catalog?.expeditionPlate, Color.clear);
             if (icon != null) _iconRest = icon.rectTransform.anchoredPosition;
         }
 
@@ -81,7 +82,7 @@ namespace KingdomIdle.UGUI
         {
             if (background != null)
                 background.color = Color.Lerp(Color.clear, UguiTheme.RoyalBlue, amount);
-            var ink = Color.Lerp(UguiTheme.NavMuted, UguiTheme.Parchment, amount);
+            var ink = Color.Lerp(UguiTheme.Parchment, UguiTheme.RewardReady, amount);
             if (icon != null)
             {
                 icon.color = ink;

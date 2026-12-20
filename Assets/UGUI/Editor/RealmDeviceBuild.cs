@@ -32,11 +32,13 @@ namespace KingdomIdle.UGUI.Editor
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = UguiTheme.RusticPanel;
                 var demo = new GameObject("Local review").AddComponent<RealmDeviceReview>();
+                demo.jobDatabase = Asset<JobDatabase>("Assets/_Project/Scripts/Player/Job/SO/JobDatabase.asset");
+                demo.registry = Asset<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
                 demo.jobs = Array.ConvertAll(new[]{"Spearman","Elite_Knight","Elite_Mage"}, id =>
                     Asset<JobData>($"Assets/_Project/Scripts/Player/Job/SO/{id}.asset"));
                 demo.spells = Array.ConvertAll(new[]{"Lightning","ArcaneVolley","Sanctuary"}, id =>
                     Asset<MageTowerSkillSO>($"Assets/MageTower/SO/{id}/MageTowerSkill_{id}.asset"));
-                demo.blooms = Array.ConvertAll(new[]{"FireTornado","VoidRift","Sanctuary"}, id =>
+                demo.blooms = Array.ConvertAll(new[]{"Sanctuary","FireTornado","Lightning"}, id =>
                     Asset<MageTowerSkillSO>($"Assets/MageTower/SO/{id}/MageTowerSkill_{id}.asset"));
                 demo.missile = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/Mage/MagicMissile.prefab");
                 demo.pulse = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/EliteMage/EnergyPulseVFX.prefab");

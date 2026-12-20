@@ -4,6 +4,7 @@ using KingdomIdle.Balance;
 using KingdomIdle.MageTower;
 using KingdomIdle.Raid;
 using KingdomIdle.UI;
+using Protocol.Message.Dto;
 using Scripts.Core;
 using Scripts.Core.Manager;
 using TMPro;
@@ -82,6 +83,12 @@ namespace KingdomIdle.UGUI
         internal static void Show()
         {
             if (!Unlocked) { UIManager.Instance.ShowToast("메인 2-11 보스를 쓰러뜨리면 열립니다."); return; }
+            if (RealmProgression.Modern)
+            {
+                var best = History();
+                RealmLoadoutPanel.Show(true, record: best.week == Week ? best.best : 0);
+                return;
+            }
             var panel = Open("고룡 레이드",.75f);
             var root = panel.Body;
             var record = History();
@@ -117,40 +124,41 @@ namespace KingdomIdle.UGUI
         private static void Change(RealmPanel panel)
         {
             panel.Close();
-            UIManager.Instance.PushPanel(UIPanelId.KingdomArmy, clearBefore:true, isTabPanel:true);
+            if (RealmProgression.Modern) Show();
+            else UIManager.Instance.PushPanel(UIPanelId.KingdomArmy, clearBefore:true, isTabPanel:true);
         }
 
-        private static void Enter(RealmPanel panel)
+        internal static void Enter(RealmPanel panel, RealmPresetDTO preset = null)
         {
             var stage = StageManager.Instance;
             var ui = UIManager.Instance;
-            bool Ready() => stage != null && stage.CanPauseForRealm &&
-                !RealmProgression.IsBusy && GameManager.Instance?.Reincarnation?.IsBusy != true;
+            bool Ready() => stage != null && stage.CanPauseForRealm && !RealmProgression.IsBusy &&
+                GameManager.Instance?.Reincarnation?.IsBusy != true;
             if (!Unlocked || !Ready()) { ui.ShowToast("메인 전투 중에 도전해 주세요."); return; }
             long account = LocalProgression.AccountGeneration;
-            var blocker = Box(ui.LayerOverlays,"RaidPending",0,0,1,1,DimHeavy,true);
-            var gate = blocker.gameObject.AddComponent<RealmPanel>();
+            var gate = Box(ui.LayerOverlays,"RaidPending",0,0,1,1,DimHeavy,true).gameObject.AddComponent<RealmPanel>();
             LocalProgression.AccountChanged += gate.Close;
-            Label(blocker,"전투 정산 중",0,.4f,1,.2f,36,Parchment);
+            Label((RectTransform)gate.transform,"전장 준비 중",0,.4f,1,.2f,36,Parchment);
             ModalBackHandler.Bind(gate.gameObject,gate.Close);
-            bool waiting = true;
             void Settled(bool ok)
             {
-                if (gate == null || !gate.isActiveAndEnabled || !waiting) return;
-                waiting = false;
+                if (gate == null || !gate.isActiveAndEnabled) return;
                 gate.Close();
                 if (account != LocalProgression.AccountGeneration || panel == null || !panel.isActiveAndEnabled) return;
-                if (!ok || !Ready()) { ui.ShowToast("전투 정산을 마친 후 다시 도전해 주세요."); return; }
+                if (!ok || !Ready()) { ui.ShowToast("편성과 전투 정산을 확인한 뒤 다시 도전해 주세요."); return; }
                 string week = Week;
-                var names = Party();
-                var host = Box(ui.LayerOverlays,"Raid",0,0,1,1,RusticBarDeep,true).gameObject.AddComponent<RealmPanel>();
+                var names = preset == null ? Party() :
+                    Array.ConvertAll(preset.Jobs, n => JobData.GetDisplayName(UserManager.JobName((ulong)n)));
+                var host = Box(ui.LayerOverlays,"Raid",0,0,1,1,Color.clear,true).gameObject.AddComponent<RealmPanel>();
                 LocalProgression.AccountChanged += host.Close;
                 stage.PauseForRaid(true);
                 host.Closed = () => { if (stage != null) stage.PauseForRaid(false); };
                 try
                 {
-                    var battle = CrownRaidBattle.StartBattle((RectTransform)host.transform, result =>
+                    CrownRaidBattle battle = null;
+                    battle = CrownRaidBattle.Create((RectTransform)host.transform,RaidLineup.Capture(preset),ui.Catalog,result =>
                     {
+                        bool verified = preset == null || battle.Verified;
                         host.Close();
                         if (account != LocalProgression.AccountGeneration) return;
                         var record = History();
@@ -159,11 +167,11 @@ namespace KingdomIdle.UGUI
                         record.last = result.Damage;
                         record.week = week;
                         record.runs++;
-                        bool saved = LocalProgression.SetModule(Key,JsonUtility.ToJson(record));
-                        Summary(result,names,last,saved);
-                    },host.Close);
+                        bool saved = verified && LocalProgression.SetModule(Key,JsonUtility.ToJson(record));
+                        Summary(result,names,last,saved,preset,verified);
+                    },host.Close,false);
+                    battle.BindRun(preset == null ? null : RealmProgression.Current.RaidRunId, panel.Close);
                     ModalBackHandler.Bind(host.gameObject,battle.RequestExit);
-                    panel.Close();
                 }
                 catch (Exception e)
                 {
@@ -172,10 +180,15 @@ namespace KingdomIdle.UGUI
                     ui.ShowToast("왕국군이나 전장을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
                 }
             }
-            if (!stage.FlushPendingHunts(Settled)) Settled(false);
+            if (preset != null)
+            {
+                if (!RealmProgression.Begin(RealmProgression.StartRaid,-1,0,(r,_)=>Settled(r != null),
+                    new RealmIntent { Preset = preset })) Settled(false);
+            }
+            else if (!stage.FlushPendingHunts(Settled)) Settled(false);
         }
 
-        internal static RealmPanel Summary(CrownRaidResult result,string[] names,long? last,bool saved)
+        internal static RealmPanel Summary(CrownRaidResult result,string[] names,long? last,bool saved, RealmPresetDTO preset = null, bool verified = true)
         {
             var panel = Open("잿빛 왕관  ·  전투 기록",.815f);
             var root = panel.Body;
@@ -187,7 +200,7 @@ namespace KingdomIdle.UGUI
                 if (last.Value > 0) change += $"  ({100m*diff/last.Value:+0.0;-0.0;0}%)";
             }
             Label(root,$"{result.Damage:N0}",.04f,.107f,.92f,.09f,67,ActionGold);
-            Label(root,saved ? change : "기기에 기록을 저장하지 못했습니다.",.035f,.202f,.93f,.055f,31,Parchment);
+            Label(root,!verified ? "서버에서 피해 기록을 확인하지 못했습니다." : saved ? change : "기기에 기록을 저장하지 못했습니다.",.035f,.202f,.93f,.055f,31,Parchment);
             Label(root,$"{(result.Wiped ? "전멸" : "시간 종료")}   ·   {result.Elapsed:0.0}초   ·   DPS {result.Dps:N0}",.025f,.266f,.95f,.061f,29,NavMuted);
             var paper = Frame(root,"Breakdown",.037f,.35f,.926f,.405f,Bronze,InfoSurface);
             for (int i=0;i<4;i++)
@@ -202,8 +215,10 @@ namespace KingdomIdle.UGUI
                 var bar = Box(paper,"Track",.04f,y+.15f,.92f,.033f,new Color32(203,185,154,255));
                 Box(bar,"Share",0,0,Mathf.Clamp01((float)damage/Math.Max(1,result.Damage)),1,i==3?Bronze:RoyalBlue);
             }
-            Label(root,$"회복 {result.Healing:N0}   ·   보호막 흡수 {result.Shielding:N0}",.03f,.762f,.94f,result.Wiped ? .043f : .067f,30,Parchment);
-            if (result.Wiped)
+            Label(root,$"회복 {result.Healing:N0}   ·   보호막 흡수 {result.Shielding:N0}",.03f,.762f,.94f,result.Wiped || preset != null ? .043f : .067f,30,Parchment);
+            if (preset != null && verified)
+                Label(root,RealmLoadoutPanel.CrownProgress(),.03f,.805f,.94f,.047f,26,ActionGold);
+            else if (result.Wiped)
                 Label(root,"체력을 강화하거나 회복의 성역을 장착해 보세요.",.03f,.805f,.94f,.047f,26,ActionGold);
             ButtonAt(root,"메인 복귀",.035f,.862f,.273f,.104f,()=>{
                 panel.Close();
@@ -211,7 +226,7 @@ namespace KingdomIdle.UGUI
                 if (ui.HasActiveTabPanel && ui.ActiveTabPanelId==UIPanelId.Dungeon) ui.PopPanel();
             });
             ButtonAt(root,"편성 변경",.325f,.862f,.273f,.104f,()=>Change(panel));
-            ButtonAt(root,"다시 측정",.615f,.862f,.35f,.104f,()=>Enter(panel),true);
+            ButtonAt(root,"다시 측정",.615f,.862f,.35f,.104f,()=>Enter(panel,preset),true);
             return panel;
         }
     }

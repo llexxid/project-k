@@ -162,11 +162,11 @@ namespace KingdomIdle.UGUI
 
             }
             else if (entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Currency
-                     && entry.currency == eCurrency.ClassFragment)
+                     && entry.currency is eCurrency.ClassFragment or eCurrency.AncientCoin)
             {
-                frameColor = UguiTheme.RarityClassFragment;
-                fallbackText = "전직 파편";
-                fallbackColor = UguiTheme.RarityClassFragment;
+                frameColor = UguiTheme.CurrencyAccentColor(entry.currency);
+                fallbackText = RewardPresentation.Name(entry.currency);
+                fallbackColor = frameColor;
             }
             else if (entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Currency
                      && entry.currency == eCurrency.ArcaneKnowledge)

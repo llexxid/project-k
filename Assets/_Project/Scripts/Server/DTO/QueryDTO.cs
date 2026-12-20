@@ -399,6 +399,7 @@ namespace Protocol.Message.Dto
 		// 장비·마탑 뽑기권(2026-11-01, 상점 일일 광고 보상). 광고 보상 이전 서버에는 없으므로 필수로 두지 않는다.
 		public long EquipmentTicket { get; set; }
 		public long MageTicket { get; set; }
+		public long ExperienceBook { get; set; }
 		[JsonProperty(Required = Required.Always)]
 		public long Ruby { get; set; } //특별 무료재화
 		[JsonProperty(Required = Required.Always)]
@@ -656,8 +657,34 @@ namespace Protocol.Message.Dto
 		[JsonProperty(Required = Required.Always)]
 		public bool IsFinished { get; set; }
 	}
+	[Serializable]
+	public sealed class RealmPresetDTO
+	{
+		public int[] Jobs { get; set; }
+		public long[] Equipment { get; set; }
+		public int[] Skills { get; set; }
+		public int[] Relics { get; set; }
+
+		public RealmPresetDTO Copy() => new()
+		{
+			Jobs = Jobs?.ToArray(), Equipment = Equipment?.ToArray(),
+			Skills = Skills?.ToArray(), Relics = Relics?.ToArray()
+		};
+	}
+
 	public sealed class RealmStateDTO
 	{
+		public int[] EquippedRelics { get; set; }
+		public RealmPresetDTO[] RaidPresets { get; set; }
+		public RealmPresetDTO[] ReturnPresets { get; set; }
+		public int ReturnPreset { get; set; } = -1;
+		public int ReturnAppliedMilestone { get; set; }
+		public bool PresetGuideSeen { get; set; }
+		public bool BookGranted { get; set; }
+		public long RaidDamageTotal { get; set; }
+		public string RaidRunId { get; set; }
+		public long RaidStartedUtc { get; set; }
+		public long CycleStartStage { get; set; }
 		[JsonProperty(Required = Required.Always)] public int Version { get; set; }
 		[JsonProperty(Required = Required.Always)] public int BestArmyLevel { get; set; }
 		[JsonProperty(Required = Required.Always)] public long RebirthExp { get; set; }
@@ -679,6 +706,9 @@ namespace Protocol.Message.Dto
 			copy.Relics = (int[])Relics?.Clone();
 			copy.Jobs = (int[])Jobs?.Clone();
 			copy.LastDraw = (int[])LastDraw?.Clone();
+			copy.EquippedRelics = EquippedRelics?.ToArray();
+			copy.RaidPresets = RaidPresets?.Select(p => p?.Copy()).ToArray();
+			copy.ReturnPresets = ReturnPresets?.Select(p => p?.Copy()).ToArray();
 			return copy;
 		}
 	}

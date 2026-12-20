@@ -899,6 +899,16 @@ namespace KingdomIdle.UGUI
         {
             if (view == null) return;
 
+            var frame = view.Sheet?.Find("ExpeditionFrame");
+            if (frame != null && catalog != null)
+            {
+                UguiTheme.Trim(frame.GetComponent<Image>(), catalog.expeditionFrame, Color.white, 2f);
+                if (view.Sheet.TryGetComponent<Image>(out var body))
+                    body.color = view is InventoryPanelView ? UguiTheme.RusticPanel : UguiTheme.RusticPanelDeep;
+                if (view.closeButton != null)
+                    UguiTheme.Trim(view.closeButton.GetComponent<Image>(), catalog.expeditionPlate, UguiTheme.RusticSurface);
+            }
+
             if (view.backdrop != null)
             {
                 view.backdrop.onClick.AddListener(() =>

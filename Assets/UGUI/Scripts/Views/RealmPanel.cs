@@ -63,7 +63,9 @@ namespace KingdomIdle.UGUI
             var body = Frame(parent, title, x,y,w,h, enabled ? BronzeLight : RusticSurface,
                 enabled ? gold ? ActionGold : RoyalBlue : RusticPanel, 3);
             var button = body.gameObject.AddComponent<Button>();
-            button.targetGraphic = body.GetComponent<Image>();
+            var face = body.GetComponent<Image>();
+            Trim(face, UIManager.Instance.Catalog.expeditionPlate, face.color, 2f);
+            button.targetGraphic = face;
             button.targetGraphic.raycastTarget = true;
             button.onClick.AddListener(() => action());
             button.interactable = enabled;
@@ -78,8 +80,11 @@ namespace KingdomIdle.UGUI
             var wood = Frame(root, "Wood", .035f,(1-height)/2,.93f,height,RusticBarDeep,RusticSurface,8);
             panel.Body = Frame(wood, "Bronze", .007f,.005f,.986f,.99f,BronzeLight,RusticBar,4);
             var bar = Box(panel.Body,"Header",0,0,1,.082f,RusticSurface);
-            Box(bar,"Rule",0,.97f,1,.03f,Bronze);
-            Box(bar,"Accent",.017f,.28f,.005f,.44f,BronzeLight);
+            var catalog = UIManager.Instance.Catalog;
+            Trim(bar.GetComponent<Image>(), catalog.expeditionRail, Color.white);
+            var trim = Box(wood,"ExpeditionFrame",0,0,1,1,Color.white);
+            Trim(trim.GetComponent<Image>(), catalog.expeditionFrame, Color.white, 2f);
+            Box(bar,"Accent",.024f,.31f,.005f,.38f,BronzeLight);
             Label(bar,title,.043f,0,.79f,1,41,Parchment,TextAlignmentOptions.Left);
             if (close)
             {

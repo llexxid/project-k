@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using KingdomIdle.MageTower;
 using Protocol.Message.Dto;
 using Scripts.Core;
 using Scripts.Core.Manager;
@@ -13,23 +15,38 @@ namespace KingdomIdle.Balance
         public string Id;
         public long Sequence, Cycle;
         public int Kind, Target, Count, ExpectedLevel;
-        public RealmIntent Copy() => (RealmIntent)MemberwiseClone();
+        public RealmPresetDTO Preset;
+        public string RaidRunId;
+        public int[] EquippedRelics;
+        public int RaidTick, RaidAliveMask, RaidClaws, RaidBreaths, RaidEruptions;
+        public long RaidDamage;
+        public RealmIntent Copy()
+        {
+            var copy = (RealmIntent)MemberwiseClone();
+            copy.Preset = Preset?.Copy();
+            copy.EquippedRelics = EquippedRelics?.ToArray();
+            return copy;
+        }
         public OnRealmActionRequestDTO Action() => new()
         {
             RequestId = Id, Sequence = Sequence, ExpectedCount = Cycle, Kind = Kind,
-            Target = Target, Count = Count, ExpectedLevel = ExpectedLevel
+            Target = Target, Count = Count, ExpectedLevel = ExpectedLevel, Preset = Preset?.Copy(),
+            EquippedRelics = EquippedRelics?.ToArray(), RaidRunId = RaidRunId, RaidTick = RaidTick,
+            RaidDamage = RaidDamage, RaidAliveMask = RaidAliveMask, RaidClaws = RaidClaws,
+            RaidBreaths = RaidBreaths, RaidEruptions = RaidEruptions
         };
     }
 
-    // Realm versions 1 and 2. These tables are indexed by the stable server IDs, independent of display order.
+    // Realm versions 1–3. These tables are indexed by the stable server IDs, independent of display order.
     public static class RealmProgression
     {
         public const int Rebirth = 0, Draw = 1, Train = 2;
         public static readonly string[] RelicNames = { "선왕의 검집", "그을린 벽돌", "용이빨", "선봉기", "깨진 수정구", "순은 경종",
-            "금빛 저울", "잉크병", "귀환 나침반", "낡은 지도", "청동 방패", "경비대 나팔" };
+            "금빛 저울", "잉크병", "귀환 나침반", "낡은 지도", "청동 방패", "경비대 나팔",
+            "흑요석 곡괭이", "낡은 광차", "잿빛 왕관의 파편" };
         public static readonly string[] Effects = { "왕국군 공격력", "왕국군 최대 체력", "보스에게 주는 피해", "일반 적에게 주는 피해",
-            "마탑 피해", "성역 회복량", "사냥·재접속 골드", "사냥·재접속 경험치", "복귀 구간 골드", "복귀 구간 경험치",
-            "보스 피해 감소", "일반 적 피해 감소" };
+            "마탑 피해", "왕국군이 받는 회복량", "사냥·재접속 골드", "사냥·재접속 경험치", "복귀 구간 골드", "복귀 구간 경험치",
+            "보스 피해 감소", "일반 적 피해 감소", "보스·던전 루비", "복귀 구간 보스 루비", "환생 시작 지점" };
         public static readonly string[] Lore =
         {
             "선왕은 마지막 출정에 빈 검집만을 남겼다.",
@@ -43,18 +60,89 @@ namespace KingdomIdle.Balance
             "북쪽 대신 옛 왕성의 불빛을 가리킨다.",
             "정찰병이 숯으로 그린 왕성의 샛길이 남아 있다.",
             "성문을 지킨 기사의 방패에 발톱 자국이 깊게 패였다.",
-            "첫 경보를 울린 파수꾼의 이 자국이 남아 있다."
+            "첫 경보를 울린 파수꾼의 이 자국이 남아 있다.",
+            "용암이 식자 광부들은 검은 돌을 깨 첫 곡괭이를 벼렸다.",
+            "피란민을 태웠던 광차가 이제는 왕성으로 루비를 나른다.",
+            "고룡의 이마에서 떨어진 쇳조각. 재를 털어도 옛 성문이 비친다."
         };
-        private static readonly int[] Caps = { 10, 10, 15, 15, 10, 15, 20, 20, 30, 30, 5, 5 };
+        private static readonly int[] Caps = { 10, 10, 15, 15, 10, 15, 20, 20, 30, 30, 5, 5, 30, 45 };
         public static RealmStateDTO Current => LocalProgression.TryGetCommittedState(out var s) ? s.Realm : null;
-        public static decimal Bonus(int id, int count) => Caps[id] / 100m * count / (count + 4m);
+        public const int EquipRelics = 3, SaveRaid = 4, SaveReturn = 5, SelectReturn = 6,
+            StartRaid = 7, FinishRaid = 8, Book = 9, Guide = 10, CheckRaid = 11;
+        public const int Pick = 12, Cart = 13, Crown = 14;
+        public static readonly long[] CrownGoals = { 100000, 1000000, 5000000 };
+        public static readonly long[] Starts = { 0x200010001, 0x200010005, 0x200020001, 0x200020005 };
+        public static string StageName(long stage) => $"{StageParser.GetStageNumber((eStage)stage)}-{StageParser.GetWaveNumber((eStage)stage)}";
+        public static bool Modern => Current?.Version >= 3;
+        public static bool Passive(int id) => id is >= 6 and <= 9 or Pick or Cart or Crown;
+        public static bool Active(int id) => id is >= 0 and < Pick && !Passive(id);
+        public static int Milestone(ProgressionState s)
+        {
+            if (s.Realm?.Version is not >= 3) return 5;
+            long stage = Math.Max(s.MainStage, s.CycleFrontierStage);
+            return stage >= 0x200050005 ? 5 : stage >= 0x200040005 ? 4 : stage >= 0x200030005 ? 3 :
+                stage >= 0x200020005 ? 2 : stage >= 0x200010005 ? 1 : 0;
+        }
+        public static int SkillSlots => Modern ? Slots(Milestone(LocalProgression.State)) : 5;
+        public static int Slots(int milestone) => milestone == 1 ? 2 : milestone;
+        public static int JobTier => !Modern ? 2 : Milestone(LocalProgression.State) / 2;
+        public static int RelicSlots => Modern ? Math.Max(0, Milestone(LocalProgression.State) - 2) : 3;
+        public static int Bosses(ProgressionState s) => Math.Max(0, UserManager.CycleBossClears(Math.Max(s.MainStage, s.CycleFrontierStage)) -
+            (s.Realm?.Version >= 3 ? UserManager.CycleBossClears(s.Realm.CycleStartStage) : 0));
+
+        private static bool Unique(int[] ids, int empty) =>
+            ids.Where(i => i != empty).Distinct().Count() == ids.Count(i => i != empty);
+        public static bool ValidPreset(RealmPresetDTO p, bool raid) =>
+            p?.Jobs?.Length == 3 && p.Jobs.All(j => j is 1 or 4 or 8 or 16 or 32) &&
+            p.Equipment?.Length == 3 && p.Equipment.All(i => i >= 0) &&
+            p.Equipment.Where(i => i != 0).Distinct().Count() == p.Equipment.Count(i => i != 0) &&
+            p.Skills?.Length == (raid ? 3 : 5) && Unique(p.Skills, -1) &&
+            p.Skills.All(i => i == -1 || MageSkillRules.IsAvailable(i)) &&
+            ValidLoadout(p.Relics);
+
+        private static bool ValidLoadout(int[] ids) => ids?.Length == 3 && Unique(ids, -1) && ids.All(i => i == -1 || Active(i));
+        private static bool ValidModern(RealmStateDTO r)
+        {
+            if (!ValidLoadout(r.EquippedRelics) || r.EquippedRelics.Any(i => i >= 0 && r.Relics[i] <= 0) ||
+                r.RaidPresets?.Length != 3 || r.ReturnPresets?.Length != 3 ||
+                r.RaidPresets.Any(p => p != null && !ValidPreset(p, true)) ||
+                r.ReturnPresets.Any(p => p != null && !ValidPreset(p, false)) ||
+                r.ReturnAppliedMilestone is < 0 or > 5 || r.ReturnPreset is < -1 or > 2 || r.ReturnPreset >= 0 && r.ReturnPresets[r.ReturnPreset] == null ||
+                r.RaidDamageTotal < 0 || r.RaidStartedUtc < 0 || r.Relics[Crown] != CrownGoals.Count(t => r.RaidDamageTotal >= t) ||
+                !Starts.Take(r.Relics[Crown] + 1).Contains(r.CycleStartStage)) return false;
+            int sets = r.Relics[0] - (r.DrawnMask & 1);
+            int newer = r.Relics[Pick] - (r.DrawnMask >> Pick & 1);
+            if (newer < 0 || newer > sets) return false;
+            for (int i = 0; i < Crown; i++)
+                if (r.Relics[i] < 0 || r.Relics[i] - (i < Pick ? sets : newer) != (r.DrawnMask >> i & 1)) return false;
+            return true;
+        }
+
+        public static bool ClaimBook(Action<bool> complete)
+        {
+            if (!Modern || JobTier == 0 || Current.BookGranted) return false;
+            var before = KingdomIdle.Rewards.LootNotifications.Capture(false, false);
+            return Begin(Book, 0, 0, (r, _) =>
+            {
+                if (r?.BookGranted == true)
+                    KingdomIdle.Rewards.LootNotifications.PublishCurrency(before, eCurrency.ExperienceBook, 1, r.LastRequestId);
+                complete?.Invoke(r?.BookGranted == true);
+            });
+        }
+
+        public static decimal Relic(RealmStateDTO realm, int id, int[] equipped) =>
+            realm?.Relics == null || id < 0 || id >= realm.Relics.Length || id == Crown ||
+            realm.Version >= 3 && Active(id) && Array.IndexOf(equipped, id) < 0 ? 0 : Bonus(id, realm.Relics[id]);
+
+        public static decimal Bonus(int id, int count) => id < 0 || id >= Caps.Length || count <= 0
+            ? 0 : Caps[id] / 100m * count / (count + (id >= Pick ? 2m : 4m));
         public static decimal HuntGold(ProgressionState state, long stage)
         {
             var realm = state.Realm;
             if (realm == null || StageParser.GetStageType((eStage)stage) != eStageType.Main) return 0;
             return Bonus(6,realm.Relics[6]) + (stage <= realm.ReturnStage ? Bonus(8,realm.Relics[8]) : 0);
         }
-        public static decimal Relic(int id) => Current is { } r ? Bonus(id, r.Relics[id]) : 0;
+        public static decimal Relic(int id) => Current is { } r ? Relic(r, id, r.EquippedRelics) : 0;
         public static ulong Strike(ulong raw, string job, bool boss, bool basic = false, bool? primary = null)
         {
             if (Current == null || raw == 0) return raw;
@@ -75,27 +163,30 @@ namespace KingdomIdle.Balance
         public static (int Level, long Remainder, long Gain, long Essence) Preview(ProgressionState s)
         {
             var frontier = (eStage)Math.Max(s.MainStage, s.CycleFrontierStage);
-            int bosses = Math.Max(0, StageParser.GetStageNumber(frontier) - 1);
-            long points = bosses * 100L + 6L * Math.Clamp(StageParser.GetWaveNumber(frontier) - 1, 0, 10);
+            int bosses = Bosses(s);
+            bool modern = s.Realm?.Version >= 3;
+            int startWave = modern ? StageParser.GetWaveNumber((eStage)s.Realm.CycleStartStage) : 1;
+            long points = Math.Max(100, bosses * 100L + 6L * (StageParser.GetWaveNumber(frontier) - startWave));
             long x = bosses == 0 ? 0 : Math.Min(points, (long)Math.Sqrt(300L * points));
             long gain = 3 * x;
             int level = s.ReincarnationLevel;
             long xp = (s.Realm?.RebirthExp ?? 0) + gain;
             while (level < BalanceMath.ReincarnationCap && xp >= NextExp(level)) xp -= NextExp(level++);
             if (level == BalanceMath.ReincarnationCap) gain -= xp;
-            return (level, level == BalanceMath.ReincarnationCap ? 0 : xp, gain, x / 10 + Math.Clamp(bosses - 1, 0, 10));
+            return (level, level == BalanceMath.ReincarnationCap ? 0 : xp, gain, x / 10 + (modern ? 4 : 1) * Math.Clamp(bosses - 1, 0, 10));
         }
 
         public static bool Valid(ReincarnationStateDTO value)
         {
             var r = value?.Realm;
-            if (r == null || r.Version is not (1 or 2) || value.Level < 0 || value.Level > BalanceMath.ReincarnationCap ||
+            if (r == null || r.Version is not (1 or 2 or 3) || value.Level < 0 || value.Level > BalanceMath.ReincarnationCap ||
                 value.Count < 0 || value.TodayCount < 0 || value.TodayCount > 3 || value.LastUtc < 0 ||
                 r.BestArmyLevel < 1 || r.BestArmyLevel > BalanceMath.AccountCap || r.RebirthExp < 0 ||
                 (value.Level == BalanceMath.ReincarnationCap ? r.RebirthExp != 0 : r.RebirthExp >= NextExp(value.Level)) ||
-                r.Essence < 0 || r.ReturnStage < 0 || r.NextSequence < 1 || r.DrawnMask < 0 || r.DrawnMask >= 4095 ||
-                r.Relics?.Length != 12 || r.Jobs?.Length != 6 || r.Jobs.Any(n => n < 0 || n > (r.Version == 2 ? 0 : 5)) ||
-                (r.LastDraw != null && (r.LastDraw.Length > 10 || r.LastDraw.Any(i => i < 0 || i >= 12)))) return false;
+                r.Essence < 0 || r.ReturnStage < 0 || r.NextSequence < 1 || r.DrawnMask < 0 || r.DrawnMask >= (r.Version == 3 ? 16383 : 4095) ||
+                r.Relics?.Length != (r.Version == 3 ? 15 : 12) || r.Jobs?.Length != 6 || r.Jobs.Any(n => n < 0 || n > (r.Version >= 2 ? 0 : 5)) ||
+                (r.LastDraw != null && (r.LastDraw.Length > 10 || r.LastDraw.Any(i => i < 0 || i >= (r.Version == 3 ? Crown : 12))))) return false;
+            if (r.Version == 3) return ValidModern(r);
             int sets = r.Relics.Min();
             if (sets < 0) return false;
             for (int i = 0; i < 12; i++)
@@ -121,7 +212,7 @@ namespace KingdomIdle.Balance
             }
             // A v2 snapshot includes the server sequence. Old training IDs that never ran
             // cannot execute after this transition, and committed IDs advanced the sequence.
-            if (r.Version == 2 && s.PendingRealm is { Kind: Train } old && old.Sequence == r.NextSequence)
+            if (r.Version >= 2 && s.PendingRealm is { Kind: Train } old && old.Sequence == r.NextSequence)
                 s.PendingRealm = null;
             s.Realm = r.Copy();
             if (s.PendingRealm != null && (r.NextSequence > s.PendingRealm.Sequence || value.Count != s.PendingRealm.Cycle))
@@ -129,16 +220,20 @@ namespace KingdomIdle.Balance
         }
 
         // Persist one intent before dispatch. An uncertain retry must retain every field of the original request.
-        internal static RealmIntent Prepare(int kind, int target, int count)
+        internal static RealmIntent Prepare(int kind, int target, int count, RealmIntent details = null)
         {
             var s = LocalProgression.State;
             if (s.Realm == null || kind == Train) return null;
             if (s.PendingRealm is { } previous)
-                return previous.Kind == kind && previous.Target == target && previous.Count == count ? previous.Copy() : null;
+                return previous.Kind == kind && previous.Target == target && previous.Count == count &&
+                    (details == null || SamePayload(previous, details)) ? previous.Copy() : null;
             var command = new RealmIntent
             {
                 Id = Guid.NewGuid().ToString("N"), Kind = kind, Target = target, Count = count,
-                ExpectedLevel = 0,
+                ExpectedLevel = 0, Preset = details?.Preset?.Copy(), EquippedRelics = details?.EquippedRelics?.ToArray(),
+                RaidRunId = details?.RaidRunId, RaidTick = details?.RaidTick ?? 0, RaidDamage = details?.RaidDamage ?? 0,
+                RaidAliveMask = details?.RaidAliveMask ?? 0, RaidClaws = details?.RaidClaws ?? 0,
+                RaidBreaths = details?.RaidBreaths ?? 0, RaidEruptions = details?.RaidEruptions ?? 0,
                 Cycle = s.ReincarnationCount, Sequence = s.Realm.NextSequence
             };
             return LocalProgression.Execute("realm-intent", d =>
@@ -147,6 +242,56 @@ namespace KingdomIdle.Balance
                 d.PendingRealm = command.Copy();
                 return true;
             }) ? command : null;
+        }
+
+        private static bool SamePreset(RealmPresetDTO a, RealmPresetDTO b) => a == b ||
+            a != null && b != null && a.Jobs.SequenceEqual(b.Jobs) && a.Equipment.SequenceEqual(b.Equipment) &&
+            a.Skills.SequenceEqual(b.Skills) && a.Relics.SequenceEqual(b.Relics);
+
+        private static bool SamePayload(RealmIntent a, RealmIntent b) =>
+            SamePreset(a.Preset, b.Preset) && (a.EquippedRelics ?? Array.Empty<int>()).SequenceEqual(b.EquippedRelics ?? Array.Empty<int>()) &&
+            a.RaidRunId == b.RaidRunId && a.RaidTick == b.RaidTick && a.RaidDamage == b.RaidDamage &&
+            a.RaidAliveMask == b.RaidAliveMask && a.RaidClaws == b.RaidClaws && a.RaidBreaths == b.RaidBreaths &&
+            a.RaidEruptions == b.RaidEruptions;
+
+        internal static bool ApplyParty(ProgressionState state, System.Collections.Generic.List<CharacterDataQuery> characters,
+            EquipmentInventoryDTO equipment, MageTowerStateDTO tower)
+        {
+            if (characters?.Count != 3 || equipment == null || tower?.Skills == null ||
+                tower.EquippedSkillIds?.Length != 5 || !Unique(tower.EquippedSkillIds, -1) ||
+                tower.EquippedSkillIds.Any(id => id != -1 && (!MageSkillRules.IsAvailable(id) ||
+                    !tower.Skills.Any(skill => skill != null && skill.SkillId == id))) ||
+                characters.Any(c => c == null || c.Index is < 0 or > 2 || c.JobCode is not (1 or 4 or 8 or 16 or 32)) ||
+                characters.Select(c => c.Index).Distinct().Count() != 3) return false;
+            UserManager.ApplyJobs(state, characters, null);
+            UserManager.ApplyEquipment(state, equipment);
+            UserManager.ApplyMageTower(state, tower);
+            return true;
+        }
+
+        private static bool ConfirmChange(ProgressionState state, OnRealmActionResponseDTO result)
+        {
+            var p = state.PendingRealm;
+            var r = result.Reincarnation.Realm;
+            var before = state.Realm;
+            if (r.Version != 3 || r.Essence != before.Essence || r.DrawnMask != before.DrawnMask ||
+                !r.Relics.Take(Crown).SequenceEqual(before.Relics.Take(Crown)) ||
+                p.Kind != FinishRaid && r.RaidDamageTotal != before.RaidDamageTotal) return false;
+            return p.Kind switch
+            {
+                EquipRelics => p.EquippedRelics != null && r.EquippedRelics.SequenceEqual(p.EquippedRelics),
+                SaveRaid => p.Target is >= 0 and < 3 && SamePreset(r.RaidPresets[p.Target], p.Preset),
+                SaveReturn => p.Target is >= 0 and < 3 && SamePreset(r.ReturnPresets[p.Target], p.Preset),
+                SelectReturn => r.ReturnPreset == p.Target && (p.Target == -1 ||
+                    ApplyParty(state, result.Characters, result.Equipment, result.MageTowerState)),
+                StartRaid => !string.IsNullOrEmpty(r.RaidRunId) && r.RaidRunId != before.RaidRunId,
+                CheckRaid => r.RaidRunId == p.RaidRunId && !string.IsNullOrEmpty(p.RaidRunId),
+                FinishRaid => before.RaidRunId == p.RaidRunId && r.RaidDamageTotal - before.RaidDamageTotal == p.RaidDamage,
+                Book => r.BookGranted && !before.BookGranted &&
+                    result.Currency.ExperienceBook == state.Wallet.GetValueOrDefault(eCurrency.ExperienceBook) + 1,
+                Guide => r.PresetGuideSeen,
+                _ => false
+            };
         }
 
         internal static bool Matches(ProgressionState state, string id, ReincarnationStateDTO next)
@@ -180,7 +325,7 @@ namespace KingdomIdle.Balance
         internal static bool ValidCurrency(CurrencyQueryDTO wallet) => wallet != null && wallet.Gold >= 0 &&
             wallet.Ruby >= 0 && wallet.AncientCoin >= 0 && wallet.ArcaneKnowledge >= 0 && wallet.ClassFragment >= 0 &&
             wallet.KingdomSupply >= 0 && wallet.TrainingTome >= 0 && wallet.EquipmentStone >= 0 &&
-            wallet.EquipmentTicket >= 0 && wallet.MageTicket >= 0;
+            wallet.EquipmentTicket >= 0 && wallet.MageTicket >= 0 && wallet.ExperienceBook >= 0;
 
         internal static bool ApplyAction(ProgressionState state, OnRealmActionResponseDTO result)
         {
@@ -201,11 +346,11 @@ namespace KingdomIdle.Balance
                     if ((mask & 1 << id) != 0) return false;
                     counts[id]++;
                     mask |= 1 << id;
-                    if (mask == 4095) mask = 0;
+                    if (mask == (before.Version >= 3 ? 16383 : 4095)) mask = 0;
                 }
                 if (mask != next.DrawnMask || !counts.SequenceEqual(next.Relics)) return false;
             }
-            else return false;
+            else if (!ConfirmChange(state, result)) return false;
             if (!EconomyBatchProgression.ApplyBatchMetadata(state, result.EconomyBatchState, result.EconomyRevision.Value)) return false;
             UserManager.ApplyCurrency(state, result.Currency);
             UserManager.ApplyReincarnation(state, result.Reincarnation);
@@ -217,14 +362,18 @@ namespace KingdomIdle.Balance
         private static NetworkManager _activeNetwork;
         public static bool IsBusy => _activeGeneration == LocalProgression.AccountGeneration && _activeNetwork != null &&
             _activeNetwork == NetworkManager.Instance && _activeSession == _activeNetwork.AccountGeneration;
-        public static bool Begin(int kind, int target, int count, Action<RealmStateDTO, string> complete)
+        public static bool Begin(int kind, int target, int count, Action<RealmStateDTO, string> complete, RealmIntent details = null)
         {
             var network = NetworkManager.Instance;
+            // Only a live raid may bypass the main hunt settlement. Recovery replays the durable envelope.
+            bool recovery = details?.Id != null && details.Id == LocalProgression.State.PendingRealm?.Id;
+            bool checkpoint = !recovery && (kind is CheckRaid or FinishRaid);
             var stage = StageManager.Instance;
             if (Current == null || IsBusy || network == null || !network.IsGameDataReady || stage == null ||
-                !stage.CanPauseForRealm || GameManager.Instance?.Reincarnation?.IsBusy == true ||
+                (checkpoint ? !stage.RaidPaused : !stage.CanPauseForRealm) || GameManager.Instance?.Reincarnation?.IsBusy == true ||
                 RubyProgression.IsBusy || RubyProgression.HasPendingRequest || EconomyBatchProgression.HasHeldSpending ||
-                kind != Draw || target != 0 || count != 1 && count != 10)
+                (kind == Draw ? target != 0 || count != 1 && count != 10 :
+                    !Modern || kind is < EquipRelics or > CheckRaid || count != 0))
                 return false;
             long account = _activeGeneration = LocalProgression.AccountGeneration;
             _activeNetwork = network;
@@ -239,14 +388,14 @@ namespace KingdomIdle.Balance
                 if (paused && stage != null && account == LocalProgression.AccountGeneration) stage.PauseForRealm(false);
                 complete(result, error);
             }
-            bool started = stage.FlushPendingHunts(ok =>
+            void Send(bool ok)
             {
                 if (!Live()) return;
-                if (!ok || !stage.CanPauseForRealm) { Finish(null, "전투 보상과 강화 결과를 먼저 확인해 주세요."); return; }
-                var p = Prepare(kind, target, count);
+                if (!ok || (checkpoint ? !stage.RaidPaused : !stage.CanPauseForRealm)) { Finish(null, "전투 보상과 강화 결과를 먼저 확인해 주세요."); return; }
+                var p = Prepare(kind, target, count, details);
                 if (p == null) { Finish(null, "이전 요청을 확인하거나 저장 공간을 확인해 주세요."); return; }
-                paused = true;
-                stage.PauseForRealm(true);
+                paused = !checkpoint;
+                if (paused) stage.PauseForRealm(true);
                 void Recover()
                 {
                     if (UserManager.Instance == null) { Finish(null, "다시 접속해 결과를 확인해 주세요."); return; }
@@ -261,7 +410,12 @@ namespace KingdomIdle.Balance
                 {
                     if (!Live()) return;
                     if (!LocalProgression.Execute("realm-result", d => ApplyAction(d, r))) { Recover(); return; }
-                    StatEnhanceManager.Instance?.ApplyToAllPlayers();
+                    if (kind == SelectReturn && target >= 0)
+                    {
+                        UserManager.Instance?.RestorePartyInputs();
+                        MageTowerManager.Instance?.NotifyCommitted();
+                    }
+                    else if (kind is Draw or EquipRelics) StatEnhanceManager.Instance?.ApplyToAllPlayers();
                     Finish(Current, null);
                 }, error =>
                 {
@@ -273,10 +427,12 @@ namespace KingdomIdle.Balance
                     {
                         1080 => "시간의 티끌이 부족합니다.", 1081 => "첫 환생 후에 유물을 뽑을 수 있습니다.",
                         1077 => "강화 단계가 바뀌었습니다. 다시 확인해 주세요.",
-                        _ => NetworkManager.DescribeFailure(error, "유물 뽑기")
+                        _ => NetworkManager.DescribeFailure(error, kind == Draw ? "유물 뽑기" : kind is StartRaid or CheckRaid or FinishRaid ? "레이드" : "편성 저장")
                     });
                 });
-            });
+            }
+            if (checkpoint) { Send(true); return true; }
+            bool started = stage.FlushPendingHunts(Send);
             if (!started && !done) { _activeGeneration = -1; _activeNetwork = null; }
             return started || done;
         }

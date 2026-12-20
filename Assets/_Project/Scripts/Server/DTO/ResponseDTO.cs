@@ -298,6 +298,10 @@ public sealed class OnGetJobResponseDTO : JobActionResponseDTO
     public long SpentClassFragment { get; set; }
     [JsonProperty(Required = Required.Always)]
     public long CurrentClassFragment { get; set; }
+    public long? SpentExperienceBook { get; set; }
+    public long? SpentAncientCoin { get; set; }
+    public long? CurrentAncientCoin { get; set; }
+    public long? CurrentExperienceBook { get; set; }
 }
 public sealed class OnChangeJobResponseDTO : JobActionResponseDTO { }
 public sealed class OnSetJobTreeResponseDTO : ApiResponseDTO
@@ -370,6 +374,9 @@ public sealed class OnClaimQuestRewardResponseDTO : QuestActionResponseDTO
 // 환생·오프라인·루비
 public sealed class OnRealmActionResponseDTO : ApiResponseDTO
 {
+    public List<CharacterDataQuery> Characters { get; set; }
+    public EquipmentInventoryDTO Equipment { get; set; }
+    public MageTowerStateDTO MageTowerState { get; set; }
     [JsonProperty(Required = Required.Always)] public string RequestId { get; set; }
     [JsonProperty(Required = Required.Always)] public ReincarnationStateDTO Reincarnation { get; set; }
     [JsonProperty(Required = Required.Always)] public CurrencyQueryDTO Currency { get; set; }
@@ -377,6 +384,9 @@ public sealed class OnRealmActionResponseDTO : ApiResponseDTO
 }
 public sealed class OnReincarnationResponseDTO : ApiResponseDTO
 {
+    public List<CharacterDataQuery> Characters { get; set; }
+    public EquipmentInventoryDTO Equipment { get; set; }
+    public MageTowerStateDTO MageTowerState { get; set; }
     public RubyGrowthStateDTO RubyGrowthState { get; set; }
     public string RequestId { get; set; }
     public int Level { get; set; }
@@ -399,6 +409,7 @@ public sealed class OnReincarnationResponseDTO : ApiResponseDTO
 }
 public sealed class OnClaimOfflineRewardResponseDTO : ApiResponseDTO
 {
+    public long Ruby { get; set; }
     // 기준 시각부터 지난 실제 시간과 보상에 적용한 시간(최대 8시간). 5분 미만이면 0 보상이다.
     [JsonProperty(Required = Required.Always)]
     public long ElapsedSeconds { get; set; }

@@ -14,8 +14,8 @@ namespace KingdomIdle.UGUI
     {
         private static RelicCollection _open;
         private RectTransform _content;
-        private readonly RawImage[] _icons = new RawImage[12];
-        private readonly int[] _rows = new int[12];
+        private readonly RawImage[] _icons = new RawImage[SheetRows];
+        private readonly int[] _rows = new int[SheetRows];
         private int _frame = -1;
         private TMP_Text _detail;
         private int _selected;
@@ -46,10 +46,16 @@ namespace KingdomIdle.UGUI
             if (_frame == frame) return;
             _frame = frame;
             for (int i = 0; i < _icons.Length; i++)
-                if (_icons[i] != null) _icons[i].uvRect = Cell(_rows[i], _rows[i] == 5 ? frame / 2 : frame % 8);
+                if (_icons[i] != null) _icons[i].uvRect = Cell(_rows[i], frame);
         }
 
-        private static Rect Cell(int row, int frame) => new(frame / 8f, (11-row) / 12f, .125f, 1/12f);
+        private const int SheetRows = 15;
+
+        internal static Rect Cell(int row, int frame)
+        {
+            int column = (row is 5 or 14 ? frame / 2 : frame) % 8;
+            return new Rect(column / 8f, (SheetRows - 1 - row) / (float)SheetRows, .125f, 1f / SheetRows);
+        }
 
         internal static RawImage Icon(Transform parent, Texture texture, float x, float y, float w, float h)
         {
@@ -74,6 +80,137 @@ namespace KingdomIdle.UGUI
 
         private static string Pct(int id, int count) => $"{RealmProgression.Bonus(id,count) * 100:0.##}%";
 
+        private bool _passive;
+        private bool _saving;
+
+        private void DrawModern(RectTransform root, Texture sheet, RealmStateDTO r)
+        {
+            const int pool = RealmProgression.Crown;
+            int remaining = pool - Enumerable.Range(0,pool).Count(i => (r.DrawnMask & 1 << i) != 0);
+            int slots = RealmProgression.RelicSlots;
+            TimeMoteIcon.Attach(Box(root,"Essence",.026f,.007f,.101f,.066f,Color.clear));
+            Label(root,$"시간의 티끌  {r.Essence:N0}",.14f,.006f,.48f,.067f,35,ActionGold,TextAlignmentOptions.Left);
+            ButtonAt(root,"귀환 프리셋",.636f,.008f,.33f,.064f,()=>RealmLoadoutPanel.Show(false));
+            void Tab(bool passive)
+            {
+                if (_passive == passive || _saving) return;
+                _passive = passive;
+                _selected = passive ? 6 : 0;
+                DrawCollection();
+            }
+            ButtonAt(root,$"액티브  ·  장착 {r.EquippedRelics.Count(v=>v>=0)}/{slots}",.027f,.088f,.465f,.069f,()=>Tab(false),!_passive);
+            ButtonAt(root,"패시브  ·  상시 적용",.506f,.088f,.465f,.069f,()=>Tab(true),_passive);
+            var info = Frame(root,"Description",.027f,.55f,.944f,.207f,Bronze,InfoSurface,4);
+            var name = Label(info,"",.028f,.03f,.637f,.257f,35,InfoInk,TextAlignmentOptions.Left);
+            var chance = Label(info,"",.674f,.03f,.294f,.257f,25,InfoMuted,TextAlignmentOptions.Right);
+            _detail = Label(info,"",.028f,.292f,.944f,.218f,30,RoyalBlue,TextAlignmentOptions.Left);
+            var extra = Label(info,"",.028f,.51f,.944f,.194f,25,InfoMuted,TextAlignmentOptions.Left);
+            Box(info,"Rule",.028f,.719f,.944f,.008f,Bronze);
+            var lore = Label(info,"",.028f,.734f,.944f,.23f,27,InfoMuted,TextAlignmentOptions.Left);
+            var action=Box(root,"Action",.027f,.771f,.944f,.059f,Color.clear);
+            int pos=0;
+            _selectedBorder=null;
+            for (int i=0;i<r.Relics.Length;i++)
+            {
+                if (_passive!=RealmProgression.Passive(i)) continue;
+                int id=i, owned=r.Relics[id], slot=Array.IndexOf(r.EquippedRelics,id);
+                var tile=Frame(root,RealmProgression.RelicNames[id],.027f+pos%4*.239f,.176f+pos/4*.183f,
+                    .227f,.172f,RusticSurface,RusticPanel,4);
+                var button=tile.gameObject.AddComponent<Button>();
+                button.targetGraphic=tile.GetComponent<Image>();
+                button.targetGraphic.raycastTarget=true;
+                AddIcon(Box(tile,"Icon",.11f,.015f,.78f,.712f,Color.clear),sheet,pos++,id,owned>0);
+                Label(tile,RealmProgression.RelicNames[id],.018f,.731f,.964f,.237f,27,owned>0 ? Parchment : NavMuted);
+                if(slot>=0)
+                    Label(Box(tile,"Equipped",.017f,.018f,.238f,.215f,ActionGold),$"{slot+1}",0,0,1,1,27,InfoInk);
+                void Select()
+                {
+                    if(_saving) return;
+                    _selected=id;
+                    if(_selectedBorder!=null)
+                    {
+                        _selectedBorder.color=RusticSurface;
+                        _selectedBorder.transform.GetChild(0).GetComponent<Image>().color=RusticPanel;
+                    }
+                    _selectedBorder=tile.parent.GetComponent<Image>();
+                    _selectedBorder.color=BronzeLight;
+                    button.targetGraphic.color=RoyalBlue;
+                    bool special=id==RealmProgression.Crown;
+                    name.text=$"{RealmProgression.RelicNames[id]}   Lv. {owned}";
+                    chance.text=special ? "레이드 전용" : (r.DrawnMask & (1<<id))==0 ? $"뽑기 확률  1/{remaining}" : "이번 묶음 획득";
+                    string Stage(int n)=>RealmProgression.StageName(RealmProgression.Starts[n]);
+                    _detail.text=special ? $"환생 시작 지점    {Stage(owned)}" + (owned<3 ? $"  →  {Stage(owned+1)}" : "  ·  최고 단계") :
+                        $"{RealmProgression.Effects[id]}    {Pct(id,owned)}  →  {Pct(id,owned+1)}";
+                    extra.text=id switch
+                    {
+                        RealmProgression.Crown => RealmLoadoutPanel.CrownProgress(),
+                        RealmProgression.Pick => $"2-5 완료 후 재접속 루비   시간당 {(owned==0?0:1+4m*owned/(owned+3m)):0.##} → {1+4m*(owned+1)/(owned+4m):0.##}개",
+                        8 or 9 or RealmProgression.Cart => "직전 회차의 최고 지점까지 적용됩니다.",
+                        10 or 11 => "장착하면 왕국군이 받는 피해가 줄어듭니다.",
+                        _ => _passive ? "보유한 순간부터 적용됩니다." : "장착 중인 유물만 전투에 적용됩니다."
+                    };
+                    lore.text=RealmProgression.Lore[id];
+                    for (int j=action.childCount-1;j>=0;j--)
+                    {
+                        var old=action.GetChild(j).gameObject;
+                        old.SetActive(false);
+                        Destroy(old);
+                    }
+                    if (_passive)
+                        Label(action,special ? "잿빛 왕관에서 누적 피해를 쌓아 획득합니다." : "패시브 유물은 장착 칸을 차지하지 않습니다.",0,0,1,1,27,Parchment);
+                    else
+                    {
+                        int empty=Array.IndexOf(r.EquippedRelics,-1);
+                        bool full=slot<0 && (empty<0 || empty>=slots);
+                        string hint=slots==0 ? "3-5부터 매 장 한 칸씩 개방" : $"{slots}칸 개방  ·  최대 3칸";
+                        Label(action,hint,0,0,.605f,1,27,Parchment,TextAlignmentOptions.Left);
+                        ButtonAt(action,slot>=0 ? "해제" : owned==0 ? "미보유" : full ? "교체" : "장착",.64f,0,.36f,1,()=>
+                        {
+                            if (slot>=0) Equip(slot,-1);
+                            else if (!full) Equip(empty,id);
+                            else
+                            {
+                                var swap=Open("교체할 유물",.46f);
+                                for (int j=0;j<slots;j++)
+                                {
+                                    int k=j;
+                                    ButtonAt(swap.Body,RealmProgression.RelicNames[r.EquippedRelics[k]],.065f,.165f+k*.267f,.87f,.22f,
+                                        ()=>{swap.Close(); Equip(k,id);});
+                                }
+                            }
+                        },slot<0,owned>0 && slots>0);
+                    }
+                }
+                button.onClick.AddListener(Select);
+                if(id==_selected) Select();
+            }
+            Label(root,$"일반 유물 14종 중 {remaining}종 남음   ·   모두 뽑기 전에는 중복 없음",.026f,.833f,.947f,.051f,26,NavMuted);
+            for (int i=0;i<2;i++)
+            {
+                int count=i==0?1:10;
+                var pending=LocalProgression.State.PendingRealm;
+                bool retry=pending?.Kind==RealmProgression.Draw && pending.Count==count;
+                ButtonAt(root,retry?"뽑기 결과 확인":$"{count}회 뽑기  ·  티끌 {count*10}개",.027f+i*.48f,.892f,.465f,.088f,()=>Buy(count),
+                    i==1,retry || pending==null && r.Essence>=count*10);
+            }
+        }
+
+        private void Equip(int slot, int id)
+        {
+            if (_saving) return;
+            var next=RealmProgression.Current.EquippedRelics.ToArray();
+            next[slot]=id;
+            _saving=true;
+            void Finish(RealmStateDTO value,string error)
+            {
+                _saving=false;
+                if (value==null) UIManager.Instance.ShowToast(error);
+                if (this!=null && isActiveAndEnabled) DrawCollection();
+            }
+            if(!RealmProgression.Begin(RealmProgression.EquipRelics,0,0,Finish,new RealmIntent{EquippedRelics=next}))
+                Finish(null,"메인 전투 중에 다시 시도해 주세요.");
+        }
+
         private void DrawCollection()
         {
             var s = LocalProgression.State;
@@ -86,6 +223,7 @@ namespace KingdomIdle.UGUI
             }
             var root = Box(_content,"Collection",0,.082f,1,.918f,Color.clear);
             var sheet = Resources.Load<Texture2D>("Realm/KingdomRelics");
+            if (r.Version>=3) { DrawModern(root,sheet,r); return; }
             int remaining = 12 - Enumerable.Range(0,12).Count(i => (r.DrawnMask & (1 << i)) != 0);
             TimeMoteIcon.Attach(Box(root,"Essence",.024f,.006f,.096f,.065f,Color.clear));
             Label(root,$"시간의 티끌  {r.Essence:N0}",.13f,.005f,.48f,.068f,35,ActionGold,TextAlignmentOptions.Left);
@@ -172,7 +310,7 @@ namespace KingdomIdle.UGUI
             var view = panel.gameObject.AddComponent<RelicCollection>();
             var sheet = Resources.Load<Texture2D>("Realm/KingdomRelics");
             var root = panel.Body;
-            Label(root,single ? RealmProgression.Lore[ids[0]] : "환생해도 유물의 효과는 남습니다.",.03f,.087f,.94f,.07f,31,Parchment);
+            Label(root,single ? RealmProgression.Lore[ids[0]] : r.Version>=3 ? "액티브는 장착 시, 패시브는 보유 시 적용됩니다." : "환생해도 유물의 효과는 남습니다.",.03f,.087f,.94f,.07f,31,Parchment);
             for (int i = 0; i < ids.Length; i++)
             {
                 int id = ids[i], n = r.LastDraw.Count(x => x == id), total = r.Relics[id];
@@ -181,7 +319,7 @@ namespace KingdomIdle.UGUI
                 view.AddIcon(Box(card,"Icon",.02f,.04f,single?.96f:.34f,single?.51f:.9f,Color.clear),sheet,i,id,true);
                 float x = single ? .02f : .36f, y = single ? .54f : .04f, h = single ? .143f : .30f;
                 Label(card,$"{RealmProgression.RelicNames[id]} ×{n}",x,y,.98f-x,h,32,InfoInk);
-                Label(card,RealmProgression.Effects[id],x,y+h,.98f-x,h,26,InfoMuted);
+                Label(card,(r.Version>=3 ? RealmProgression.Passive(id) ? "상시 · " : "장착 · " : "") + RealmProgression.Effects[id],x,y+h,.98f-x,h,26,InfoMuted);
                 Label(card,$"{Pct(id,total-n)} → {Pct(id,total)}",x,y+2*h,.98f-x,h,28,RoyalBlue);
             }
             ButtonAt(root,"확인",.23f,.865f,.54f,.108f,panel.Close,true);

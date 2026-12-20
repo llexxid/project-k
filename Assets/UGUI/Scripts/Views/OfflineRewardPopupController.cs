@@ -49,8 +49,8 @@ namespace KingdomIdle.UGUI
             }
 
             _view.progressLabel.text =
-                $"성장 결과  Lv.{result.CurrentLevel:N0} · EXP {NumberNotation.Format(result.CurrentExp)}\n" +
-                $"획득 EXP +{NumberNotation.Format(result.ExperienceGained)} · 전투 처치 기록과 별도";
+                $"왕국군 Lv.{result.CurrentLevel:N0}   ·   경험치 +{NumberNotation.Format(result.ExperienceGained)}" +
+                (result.RubyGained > 0 ? $"\n흑요석 곡괭이   ·   루비 +{result.RubyGained:N0}" : "");
             _view.gameObject.SetActive(true);
             _view.transform.SetAsLastSibling();
             RefreshButtons();

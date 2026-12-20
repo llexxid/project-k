@@ -58,10 +58,10 @@ namespace Direction
         public bool Interactive => Completion != GuideCompletion.Confirm || Context != GuideContext.Main || GrantPracticeCoins;
 
         /// <summary>정의의 표시 정보와 이번 실행의 순번을 복사한다. 원본 에셋 참조는 보관하지 않는다.</summary>
-        public GameDirectStep(GameDirectStepData data, int number, int count)
+        public GameDirectStep(GameDirectStepData data, int number, int count, string description = null)
         {
             Id = data.id; Target = data.target; Title = data.title;
-            Description = data.description; Placement = data.placement;
+            Description = description ?? data.description; Placement = data.placement;
             Number = number; Count = count;
             Completion = data.completion; Context = data.context; Destination = data.destination;
             Action = data.action; AllowedTargets = (GameDirectTarget[])(data.allowedTargets ?? Array.Empty<GameDirectTarget>()).Clone();

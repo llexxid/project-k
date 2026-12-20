@@ -75,6 +75,7 @@ namespace Scripts.Core.Manager
             !_mainBatchRollback && !_mainBatchAdvanceStarted && !_pauseForRealm && !_pauseForRaid && !_pauseForOffline && !_pauseForRepeat && Time.timeScale > 0 &&
             GameManager.Instance?.OfflineReward?.IsBusy != true;
 
+        internal bool RaidPaused => _pauseForRaid;
         internal void PauseForRaid(bool paused) => PauseMainBattle(ref _pauseForRaid, paused);
         internal void PauseForRealm(bool paused) => PauseMainBattle(ref _pauseForRealm, paused);
 

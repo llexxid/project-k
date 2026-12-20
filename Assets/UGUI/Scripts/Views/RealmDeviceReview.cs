@@ -3,6 +3,7 @@ using System;
 using KingdomIdle.Balance;
 using KingdomIdle.MageTower;
 using KingdomIdle.Raid;
+using KingdomIdle.KingdomArmy;
 using Protocol.Message.Dto;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,6 +16,8 @@ namespace KingdomIdle.UGUI
     public sealed class RealmDeviceReview : MonoBehaviour
     {
         public JobData[] jobs;
+        public JobDatabase jobDatabase;
+        public MageTowerSkillRegistrySO registry;
         public MageTowerSkillSO[] spells, blooms;
         private bool _bloom;
         public GameObject missile, pulse;
@@ -41,6 +44,40 @@ namespace KingdomIdle.UGUI
                 };
                 return true;
             })) throw new InvalidOperationException("Local review state unavailable");
+            if (KingdomArmyManager.Instance == null)
+            {
+                var army = new GameObject("Review army").AddComponent<KingdomArmyManager>();
+                army.SetReviewDatabase(jobDatabase);
+            }
+            if (MageTowerManager.Instance == null)
+            {
+                var tower = new GameObject("Review tower").AddComponent<MageTowerManager>();
+                tower.SetReviewRegistry(registry);
+                tower.SetAutoEnabled(false);
+            }
+            if (!LocalProgression.Execute("review-loadouts",s=>
+            {
+                s.EquipmentSchemaVersion=EquipmentManager.InstanceSchemaVersion;
+                s.Realm.Version=3;
+                s.Realm.Relics=new[]{2,2,2,1,1,1,1,1,1,1,1,1,1,1,1};
+                s.Realm.EquippedRelics=new[]{0,5,10};
+                s.Realm.CycleStartStage=0x200010005;
+                s.MainStage=s.CycleFrontierStage=0x200050005;
+                s.HighestMainClear=0x20005000b;
+                s.Realm.RaidDamageTotal=210884;
+                s.Realm.RaidPresets=new RealmPresetDTO[3];
+                s.Realm.ReturnPresets=new RealmPresetDTO[3];
+                s.Realm.ReturnPreset=0;
+                s.Realm.BookGranted=true;
+                var loadout=new RealmPresetDTO{ Jobs=new[]{8,32,16},Equipment=new long[3],Skills=new[]{0,3,7},Relics=new[]{0,5,10} };
+                s.Realm.RaidPresets[0]=loadout;
+                var auto=loadout.Copy();
+                auto.Skills=s.MageSlots=new[]{0,3,7,1,9};
+                s.Realm.ReturnPresets[0]=auto;
+                foreach (int i in auto.Skills) s.MageSkills[i]=new MageSave();
+                for(int i=0;i<3;i++) s.UnlockedJobs[i]=new System.Collections.Generic.HashSet<string>{"Spearman","Knight","Mage","Elite_Knight","Elite_Mage"};
+                return true;
+            })) throw new InvalidOperationException("Review loadout missing");
             var panel=Open("왕국군 키우기  ·  기기 검수",.84f,false);
             panel.Back = ()=>Application.Quit();
             Label(panel.Body,"로컬 검수용 편성  ·  서버 연결 없음",.04f,.11f,.92f,.07f,32,NavMuted);
@@ -48,8 +85,10 @@ namespace KingdomIdle.UGUI
             ButtonAt(panel.Body,"새벽의 성역",.52f,.21f,.36f,.126f,()=>{ _bloom=true; Fight(); },true);
             ButtonAt(panel.Body,"유물 도감",.06f,.36f,.42f,.118f,RelicCollection.Show);
             ButtonAt(panel.Body,"유물 결과 예시",.52f,.36f,.42f,.118f,()=>RelicCollection.Result(RealmProgression.Current,null));
-            ButtonAt(panel.Body,"루비 강화",.06f,.50f,.88f,.118f,Training);
-            ButtonAt(panel.Body,"환생 미리보기",.06f,.64f,.88f,.118f,Offer);
+            ButtonAt(panel.Body,"루비 강화",.06f,.50f,.42f,.118f,Training);
+            ButtonAt(panel.Body,"레이드 편성",.52f,.50f,.42f,.118f,()=>RealmLoadoutPanel.Show(true,210884));
+            ButtonAt(panel.Body,"환생 미리보기",.06f,.64f,.42f,.118f,Offer);
+            ButtonAt(panel.Body,"귀환 프리셋",.52f,.64f,.42f,.118f,()=>RealmLoadoutPanel.Show(false));
             ButtonAt(panel.Body,"루비 던전",.06f,.82f,.42f,.10f,()=>
             {
                 if (_rubyDetail != null)
@@ -122,7 +161,7 @@ namespace KingdomIdle.UGUI
                 int awaken = _bloom ? MageSkillRules.BloomAwakening : 0;
                 float period = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awaken);
                 long power = _bloom ? BalanceMath.MageDamage((long)skill.BaseDamage, 0, awaken, atk[0]+atk[1]+atk[2]) : (long)skill.BaseDamage;
-                lineup.Spells.Add(new RaidLineup.Spell(skill, period * (_bloom ? skill.bloomCooldownMultiplier : 1), awaken, power, _bloom));
+                lineup.Spells.Add(new RaidLineup.Spell(skill, period * (_bloom && skill.SupportsBloom ? skill.bloomCooldownMultiplier : 1), awaken, power, _bloom));
             }
             _frames=_slow=0;
             _start=Time.realtimeSinceStartup;

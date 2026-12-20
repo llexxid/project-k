@@ -135,9 +135,10 @@ namespace KingdomIdle.OfflineRewards
                 LastFailure = NetworkManager.CreateError("ApplyFailed", "서버 오프라인 보상 결과를 저장하지 못했습니다: " + LocalProgression.LastError);
                 UIManager.Instance?.ShowToast("오프라인 보상 결과를 저장하지 못했습니다. 다시 로그인하면 서버 값으로 맞춰집니다.");
             }
-            else if (r.GainedGold > 0 || r.GainedExp > 0)
+            else if (r.GainedGold > 0 || r.GainedExp > 0 || r.Ruby > 0)
             {
                 LootNotifications.PublishCurrency(loot, eCurrency.Gold, r.GainedGold);
+                if (r.Ruby > 0) LootNotifications.PublishCurrency(loot, eCurrency.Ruby, r.Ruby);
                 // 팝업은 서버가 돌려준 정산 값만 보여 준다.
                 var plan = new OfflineRewardPlan
                 {
@@ -146,7 +147,7 @@ namespace KingdomIdle.OfflineRewards
                     estimatedKillCount = r.KillCount > int.MaxValue ? int.MaxValue : (int)r.KillCount
                 };
                 LastClaimResult = new OfflineRewardClaimResult("server-offline:" + LocalProgression.UtcNow, plan, r.GainedGold, r.GainedExp, 0,
-                    state.AccountLevel, state.Experience, state.Kills);
+                    state.AccountLevel, state.Experience, state.Kills, r.Ruby);
                 OfflineRewardPopupController.Show(LastClaimResult);
             }
             FinishClaim(onCompleted);

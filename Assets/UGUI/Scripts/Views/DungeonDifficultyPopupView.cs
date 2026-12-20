@@ -202,8 +202,11 @@ namespace KingdomIdle.UGUI
                 if (type == eStageType.RubyDungeon)
                 {
                     var bonus = state.RubyDungeonClear < selectedDifficulty ? record.Encounter.FirstClearRuby : 0;
-                    description.text = $"보스 {enemies}명 연속 처치  ·  각 {record.TimeLimitSec:0}초\n클리어  {record.Encounter.ClearRuby} 루비\n" +
-                        (bonus > 0 ? $"첫 클리어  +{bonus} 루비" : "첫 클리어 보상 수령 완료");
+                    decimal baseRuby = record.Encounter.ClearRuby + bonus;
+                    long total = BalanceMath.Round(baseRuby * (1m + RealmProgression.Relic(RealmProgression.Pick)));
+                    string detail = bonus > 0 ? $"기본 {record.Encounter.ClearRuby}개  ·  최초 +{bonus}개" : $"기본 {record.Encounter.ClearRuby}개  ·  최초 보상 수령 완료";
+                    description.text = $"보스 {enemies}명 연속 처치  ·  각 {record.TimeLimitSec:0}초\n{detail}\n" +
+                        (total > baseRuby ? $"총 {total} 루비  ·  곡괭이 +{total-baseRuby}개 포함" : $"총 {total} 루비");
                 }
                 else
                 {

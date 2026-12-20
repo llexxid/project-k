@@ -4,6 +4,7 @@ using System.Threading;
 using Cysharp.Threading.Tasks;
 using KingdomIdle.Balance;
 using KingdomIdle.UGUI;
+using Scripts.Core;
 using Scripts.Core.Manager;
 using UnityEngine;
 
@@ -29,6 +30,8 @@ namespace Direction
         private string _activeId;
         private Request _activeRequest;
         private long _guideLoginGeneration = -1;
+        private readonly List<string> _waitingForStage = new();
+        private bool _stageChanged;
         private static readonly string[] GuideIds = {
             "guide_development", "guide_kingdom_army", "guide_dungeon", "guide_gacha", "guide_mage_tower"
         };
@@ -56,7 +59,23 @@ namespace Direction
         }
 
         /// <summary>활성 기간에만 계정 변경을 관찰한다. 계정마다 별도 실행 세대를 사용한다.</summary>
-        private void OnEnable() => LocalProgression.AccountChanged += HandleAccountChanged;
+        private void OnEnable()
+        {
+            LocalProgression.AccountChanged += HandleAccountChanged;
+            LocalProgression.Changed += OnProgressChanged;
+        }
+
+        private void OnProgressChanged() => _stageChanged = _waitingForStage.Count != 0;
+
+        // Do not queue a guide while its target is locked. In particular, waiting for
+        // the tower inside TutorialPlayer would keep later guides from starting.
+        internal static bool GuideAvailable(string id) => !RealmProgression.Modern || (id switch
+        {
+            "guide_gacha" or "guide_mage_tower" => RealmProgression.SkillSlots >= 2,
+            "guide_kingdom_army" => RealmProgression.JobTier >= 1,
+            "guide_dungeon" => StageManager.DungeonUnlocked(eStage.RubyDungeon1_1),
+            _ => true
+        });
 
         private void Update()
         {
@@ -64,12 +83,25 @@ namespace Direction
             if (_activeRequest != null && !_activeRequest.Preview &&
                 (!GameDirectProgressStore.Available || !GameDirectProgressStore.IsCurrent(_activeRequest.AccountGeneration, _activeRequest.NetworkGeneration)))
                 ClearRequests();
+
+            if (!_stageChanged || _pumping || _waitingForStage.Count == 0 || !GameDirectProgressStore.Available ||
+                NetworkManager.Instance?.AccountGeneration != _guideLoginGeneration ||
+                StageManager.Instance == null || !StageManager.Instance.CanPauseForRealm) return;
+            _stageChanged = false;
+            for (int i = 0; i < _waitingForStage.Count; )
+            {
+                string id = _waitingForStage[i];
+                if (!GuideAvailable(id)) { i++; continue; }
+                _waitingForStage.RemoveAt(i);
+                RequestPlay(id);
+            }
         }
 
         /// <summary>비활성화 시 모든 요청을 취소한다. 잠시 비활성화한 컴포넌트가 보이지 않는 연출을 계속하지 않게 한다.</summary>
         private void OnDisable()
         {
             LocalProgression.AccountChanged -= HandleAccountChanged;
+            LocalProgression.Changed -= OnProgressChanged;
             ClearRequests();
         }
 
@@ -92,6 +124,7 @@ namespace Direction
             if (!GameDirectProgressStore.Available) { LastError = GameDirectProgressStore.NotReadyMessage; return; }
             // 던전 복귀 등 같은 로그인 내 씬 재진입으로 중단한 안내를 다시 띄우지 않는다.
             _guideLoginGeneration = network.AccountGeneration;
+            _waitingForStage.Clear();
             foreach (string id in GuideIds)
             {
                 if (!_store.TryLoad(id, LocalProgression.AccountGeneration, out var progress))
@@ -101,6 +134,11 @@ namespace Direction
                     return;
                 }
                 if (progress.Completed || progress.Skipped) continue;
+                if (!GuideAvailable(id))
+                {
+                    _waitingForStage.Add(id);
+                    continue;
+                }
                 if (!RequestPlay(id))
                 {
                     Debug.LogError("[GameDirect] " + LastError);
@@ -138,7 +176,12 @@ namespace Direction
                 if (progress.Completed || progress.Skipped) { LastError = "이미 확인하거나 건너뛴 안내입니다."; return false; }
             }
             var steps = new GameDirectStep[sequence.steps.Length];
-            for (int i = 0; i < steps.Length; i++) steps[i] = new GameDirectStep(sequence.steps[i], i + 1, steps.Length);
+            for (int i = 0; i < steps.Length; i++)
+            {
+                var source = sequence.steps[i];
+                string copy = RealmProgression.Modern ? CycleHint(sequence.sequenceId, source.id) : null;
+                steps[i] = new GameDirectStep(source, i + 1, steps.Length, copy);
+            }
             _requestedIds.Add(sequence.sequenceId);
             _queue.Enqueue(new Request { Id = sequence.sequenceId, Steps = steps, Preview = preview, Interactive = sequence.IsInteractive,
                 AccountGeneration = generation, NetworkGeneration = NetworkManager.Instance != null ? NetworkManager.Instance.AccountGeneration : -1,
@@ -146,6 +189,19 @@ namespace Direction
             if (!_pumping) PumpAsync().Forget();
             return true;
         }
+
+        // Keep stored step IDs stable across contracts and leave the legacy script intact.
+        private static string CycleHint(string sequence, string step) => (sequence, step) switch
+        {
+            ("guide_kingdom_army", "jobs_tab") => "2-5부터 전직할 수 있습니다. 전직 탭을 눌러 경험의 서 1권과 전직 비용을 확인해 보세요.",
+            ("guide_kingdom_army", "job_detail") => "기사를 눌러 보세요. 새 직업은 경험의 서 1권을 먼저 쓰고, 없으면 고대주화로 엽니다. 상세 정보만 볼 때는 무료입니다.",
+            ("guide_kingdom_army", "job_skills") => "이 병사에게 열어 둔 직업은 다시 선택해도 무료입니다. 환생하면 1차는 2-5, 2차는 4-5부터 다시 쓸 수 있습니다.",
+            ("guide_gacha", "equipment_once") => "체험용 고대주화 50개를 한 번 드립니다. 장비 1회 뽑기를 누르면 장비 또는 고대주화를 얻습니다.",
+            ("guide_gacha", "equipment_done") => "장비는 왕국군의 장비 탭에서 착용하세요. 고대주화는 뽑기와 전직에 씁니다.",
+            ("guide_mage_tower", "open") => "1-5에 도달해 마탑의 두 칸이 열렸습니다. 전장의 마탑을 눌러 보세요.",
+            ("guide_mage_tower", "equip") => "빈칸을 고르고 보유한 스킬을 눌러 장착하세요. 3-5, 4-5, 5-5에서 한 칸씩 더 열립니다.",
+            _ => null
+        };
 
         /// <summary>현재 연출만 중단한다. 확인한 단계는 유지하고 나머지 대기 요청은 순서대로 진행한다.</summary>
         public void CancelCurrent() { GameDirectInteraction.End(); _currentCancellation?.Cancel(); }
@@ -159,6 +215,7 @@ namespace Direction
             _executionGeneration++;
             GameDirectInteraction.End();
             _queue.Clear();
+            _waitingForStage.Clear();
             _requestedIds.Clear();
             _currentCancellation?.Cancel();
         }
@@ -205,6 +262,16 @@ namespace Direction
             if (!request.Preview && !_store.TryLoad(request.Id, request.AccountGeneration, out progress))
                 throw new InvalidOperationException("안내 진행 상태를 읽을 수 없습니다.");
             if (progress.Completed || progress.Skipped) return;
+            if (request.Id == "guide_kingdom_army" && !request.Preview && KingdomIdle.KingdomArmy.KingdomArmyManager.NeedsTutorialBook)
+            {
+                // The server grants once. Skipping the guide cannot spend the book.
+                // A failed attempt is available again in the job panel.
+                RealmProgression.ClaimBook(ok =>
+                {
+                    if (ok && request.AccountGeneration == LocalProgression.AccountGeneration)
+                        UIManager.Instance?.ShowToast("경험의 서 1권을 받았습니다.");
+                });
+            }
             foreach (var step in request.Steps)
             {
                 token.ThrowIfCancellationRequested();

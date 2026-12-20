@@ -12,6 +12,7 @@ namespace KingdomIdle.OfflineRewards
         public long AccountGeneration { get; }
         public long NetworkGeneration { get; }
         public long GoldGained { get; }
+        public long RubyGained { get; }
         public long ExperienceGained { get; }
         public long AncientCoinGained { get; }
         public int CurrentLevel { get; }
@@ -26,7 +27,7 @@ namespace KingdomIdle.OfflineRewards
             long ancientCoinGained,
             int currentLevel,
             long currentExp,
-            long currentKillScore)
+            long currentKillScore, long rubyGained = 0)
         {
             ClaimId = claimId;
             AccountKey = LocalProgression.AccountKey;
@@ -34,6 +35,7 @@ namespace KingdomIdle.OfflineRewards
             NetworkGeneration = NetworkManager.Instance?.AccountGeneration ?? -1;
             Plan = plan;
             GoldGained = goldGained;
+            RubyGained = rubyGained;
             ExperienceGained = experienceGained;
             AncientCoinGained = ancientCoinGained;
             CurrentLevel = currentLevel;

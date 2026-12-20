@@ -119,7 +119,7 @@ namespace KingdomIdle.UGUI
         internal static void ShowOffer(ReincarnationPopupView target, ReincarnationPreview preview)
         {
             var state = LocalProgression.State;
-            int bosses = UserManager.CycleBossClears(System.Math.Max(state.MainStage, state.CycleFrontierStage));
+            int bosses = RealmProgression.Bosses(state);
             int today = state.ReincarnationDay == LocalProgression.KstDay ? state.ReincarnationsToday : 0;
             SetText(target.statusLabel, $"이번 회차 보스 {bosses:N0}명  ·  오늘 {3 - today}회 남음");
             target.statusLabel.color = UguiTheme.SuccessGreenBright;
@@ -137,7 +137,7 @@ namespace KingdomIdle.UGUI
                     $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>   (유물 1개당 10개)\n" +
                     ResetSummary());
                 target.confirmButton.interactable = state.PendingRealm == null || state.PendingRealm.Kind == RealmProgression.Rebirth;
-                if (!target.confirmButton.interactable) SetText(target.statusLabel, "진행 중인 유물 뽑기를 먼저 확인해 주세요.");
+                if (!target.confirmButton.interactable) SetText(target.statusLabel, "이전 요청의 결과를 확인하고 있습니다.");
                 return;
             }
             SetText(target.infoLabel,
@@ -200,7 +200,7 @@ namespace KingdomIdle.UGUI
         internal static RealmPanel ShowCompletion(Protocol.Message.Dto.RealmStateDTO r, int level)
         {
             var done = RealmPanel.Open("환생 완료",.49f);
-            RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1로 메인 1-1에서 시작합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
+            RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1  ·  메인 {(r.Version >= 3 ? RealmProgression.StageName(r.CycleStartStage) : "1-1")}에서 출발합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
             TimeMoteIcon.Attach(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear));
             RealmPanel.Label(done.Body,$"시간의 티끌 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
             RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
@@ -211,7 +211,17 @@ namespace KingdomIdle.UGUI
         {
             // 환생 요청 직전의 전투 정산으로 값이 바뀔 수 있어 현재 확정값만 안내한다.
             var state = LocalProgression.State;
-            if (state.Realm?.Version == 2)
+            if (state.Realm?.Version >= 3)
+            {
+                string start = RealmProgression.StageName(RealmProgression.Starts[state.Realm.Relics[RealmProgression.Crown]]);
+                return $"\n<color={HeadingColor}>다시 출발</color>    메인 {start}  ·  왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 0\n" +
+                    $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))}  ·  루비 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Ruby))} → 0\n" +
+                    "골드·루비 강화 초기화  ·  전직과 장착 칸은 다시 개방\n\n" +
+                    $"<color={HeadingColor}>유지</color>    고대주화, 시간의 티끌, 비전 지식, 경험의 서\n" +
+                    "환생 레벨·경험치, 전직 해금, 장비와 강화 단계\n" +
+                    "강화석, 뽑기권, 유물, 마탑, 프리셋, 최초 클리어 기록";
+            }
+            if (state.Realm?.Version >= 2)
             {
                 string retired = LocalProgression.Balance(eCurrency.KingdomSupply) > 0 ||
                     LocalProgression.Balance(eCurrency.TrainingTome) > 0 ? "  ·  왕국 보급품과 훈련서 0" : "";

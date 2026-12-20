@@ -345,7 +345,8 @@ namespace KingdomIdle.Balance
                 "Ticket overflow rejects the whole transaction including daily usage");
             Check(RewardGrants.IsValid(new RewardGrant(eCurrency.EquipmentTicket, 2)) &&
                 RewardGrants.IsValid(new RewardGrant(eCurrency.MageTicket, 2)) &&
-                !RewardGrants.IsValid(new RewardGrant((eCurrency)10, 2)), "Shared reward validation supports exactly the new ticket IDs");
+                RewardGrants.IsValid(new RewardGrant(eCurrency.ExperienceBook, 1)) &&
+                !RewardGrants.IsValid(new RewardGrant((eCurrency)11, 2)), "Shared reward validation supports the tickets and experience book");
             return new Dictionary<string, object> { { "passed", checks.Count }, { "checks", checks } };
         }
     }

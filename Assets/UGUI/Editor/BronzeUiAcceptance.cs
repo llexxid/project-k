@@ -50,6 +50,15 @@ namespace KingdomIdle.UGUI.Editor
         {
             var catalog = AssetDatabase.LoadAssetAtPath<UIViewCatalog>(PrefabGenUtil.CatalogPath);
             check(catalog != null, "UIViewCatalog exists");
+            check(catalog.iconExperienceBook != null && catalog.iconExperienceBook.rect.size == new Vector2(48, 48) &&
+                RewardPresentation.Icon(eCurrency.ExperienceBook, catalog) == catalog.iconExperienceBook, "Experience book has a dedicated 48px reward icon");
+            foreach (var trim in new[] { catalog.expeditionFrame, catalog.expeditionPlate, catalog.expeditionRail })
+                check(trim != null && trim.border.x > 0 && trim.border.y > 0 && trim.texture.filterMode == FilterMode.Point,
+                    "Pixel trim retains its 9-slice border and point filter");
+            var sheet = Resources.Load<Texture2D>("Realm/KingdomRelics");
+            check(sheet != null && sheet.width == 384 && sheet.height == 720 &&
+                Mathf.Approximately(RelicCollection.Cell(14, 15).xMax, 1) && RelicCollection.Cell(14, 15).yMin == 0 &&
+                Mathf.Approximately(RelicCollection.Cell(0, 0).yMax, 1), "Relics occupy 15 full rows in the atlas");
             var root = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/UGUI/Prefabs/UGUI_UIRoot.prefab");
             check(root != null && root.GetComponent<UIManager>() != null, "Generated UI root retains its manager");
             var settings = new SerializedObject(root.GetComponent<UIManager>());

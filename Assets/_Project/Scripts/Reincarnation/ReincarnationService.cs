@@ -38,7 +38,7 @@ namespace Reincarnation
         {
             if (s.Realm == null && s.ReincarnationLevel >= BalanceMath.ReincarnationCap) return eReincarnationFailureReason.MaximumLevel;
             if (s.ReincarnationDay == LocalProgression.KstDay && s.ReincarnationsToday >= 3) return eReincarnationFailureReason.DailyLimit;
-            if (UserManager.CycleBossClears(Math.Max(s.MainStage, s.CycleFrontierStage)) < 1) return eReincarnationFailureReason.StageRequirementNotMet;
+            if (RealmProgression.Bosses(s) < 1) return eReincarnationFailureReason.StageRequirementNotMet;
             if (LocalProgression.UtcNow - s.LastReincarnationUtc < 600) return eReincarnationFailureReason.Cooldown;
             return eReincarnationFailureReason.None;
         }
@@ -50,7 +50,7 @@ namespace Reincarnation
             if (!manager.CanPauseForRealm) return new(false, eReincarnationFailureReason.StateIsNotRunning);
             var s = LocalProgression.State; var error = Eligibility(s);
             if (error != eReincarnationFailureReason.None) return new(false, error);
-            if (s.Realm == null) return new ReincarnationPolicy().Evaluate(CurrentState, true, UserManager.CycleBossClears(Math.Max(s.MainStage, s.CycleFrontierStage)));
+            if (s.Realm == null) return new ReincarnationPolicy().Evaluate(CurrentState, true, RealmProgression.Bosses(s));
             var offer = RealmProgression.Preview(s);
             return new ReincarnationPreview(true, currentState: CurrentState,
                 nextState: new ReincarnationState(offer.Level, s.ReincarnationCount + 1L), levelGain: offer.Level - s.ReincarnationLevel);
@@ -132,7 +132,12 @@ namespace Reincarnation
                 return;
             }
             KingdomIdle.Rewards.LootNotifications.PublishCurrencyIncreases(loot, "reincarnation:" + r.Reincarnation.Count);
-            StatEnhanceManager.Instance?.ApplyToAllPlayers();
+            if (RealmProgression.Modern)
+            {
+                UserManager.Instance?.RestorePartyInputs();
+                KingdomIdle.MageTower.MageTowerManager.Instance?.NotifyCommitted();
+            }
+            else StatEnhanceManager.Instance?.ApplyToAllPlayers();
             FinishRequest();
             MoveToServerStage();
             OnReincarnationCompleted?.Invoke(true, $"환생 완료! 환생 레벨 +{r.GainedLevel}");
@@ -145,7 +150,7 @@ namespace Reincarnation
             {
                 if (s.PendingRealm?.Kind != RealmProgression.Rebirth || !RealmProgression.Matches(s, r.RequestId, r.Reincarnation) ||
                     r.Level != 1 || r.Exp != 0 || !r.EconomyRevision.HasValue || !RealmProgression.ValidCurrency(r.Currency) ||
-                    s.Realm?.Version == 2 && (r.Currency is not { Gold: 0, Ruby: 0, KingdomSupply: 0, TrainingTome: 0, ClassFragment: 0 } ||
+                    s.Realm?.Version >= 2 && (r.Currency is not { Gold: 0, Ruby: 0, KingdomSupply: 0, TrainingTome: 0, ClassFragment: 0 } ||
                         r.RubyGrowthState is not
                         { GoldLevel: 0, ExpLevel: 0, GoldSpent: 0, ExpSpent: 0 } ||
                         !RubyProgression.ApplyServerState(s, r.RubyGrowthState)) ||
@@ -156,6 +161,9 @@ namespace Reincarnation
                 s.ExpRemainder = 0;
             }
             if (!MainWaveProgression.ApplyServerState(s, r.MainBattle)) return false;
+            if (s.Realm?.Version >= 3 && (r.Reincarnation.Realm.CycleStartStage != stage ||
+                stage != RealmProgression.Starts[s.Realm.Relics[RealmProgression.Crown]] ||
+                !RealmProgression.ApplyParty(s, r.Characters, r.Equipment, r.MageTowerState))) return false;
             UserManager.ApplyReincarnation(s, r.Reincarnation);
             UserManager.ApplyCurrency(s, r.Currency);
             s.AttackLevel = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, r.EnchantATKCount));
