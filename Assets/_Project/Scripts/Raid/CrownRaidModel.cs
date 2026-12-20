@@ -77,7 +77,7 @@ namespace KingdomIdle.Raid
                 if (setup.Pulse == null && players[i].EnergyPulseVFXPrefab != null)
                     setup.Pulse = players[i].EnergyPulseVFXPrefab.gameObject;
                 // The dragon is always the sole primary target. Party stats already include gear, aura and permanent growth.
-                setup.Party[i] = new Member(jobs.GetJob(status.JobName), status.MaxHP, status.Atk,
+                setup.Party[i] = new Member(jobs.GetJob(status.JobName), players[i].Combatant.Stats.Permanent.MaxHP, players[i].Combatant.Stats.Permanent.Attack,
                     RealmProgression.Relic(2), 0m, RealmProgression.Relic(10));
             }
             var tower = MageTowerManager.Instance;
@@ -515,7 +515,6 @@ namespace KingdomIdle.Raid
                             windup = spell.Bloom ? 95 : 29;
                             if (spell.Bloom) cast.Total = 1 + Mathf.CeilToInt(data.bloomDuration / data.bloomTickInterval);
                             break;
-                        case MageSpellKind.FireTornado when spell.Bloom: windup = Ticks(MageSkillRules.PhoenixWindup); break;
                         case MageSpellKind.Sanctuary: windup = spell.Bloom ? Ticks(MageSkillRules.DawnWindup) : 19; break;
                         case MageSpellKind.StoneSeal: windup = 34; break;
                         case MageSpellKind.VoidRift: cast.Total++; windup = 9; break;
@@ -546,7 +545,6 @@ namespace KingdomIdle.Raid
                 int period = data.spellKind switch
                 {
                     MageSpellKind.StoneSeal => Ticks(.45f),
-                    MageSpellKind.FireTornado when spell.Bloom => Ticks(data.bloomTickInterval),
                     _ => Ticks(data.tickInterval)
                 };
                 decimal ratio = spell.Bloom ? (decimal)data.bloomPowerMultiplier : 1m;

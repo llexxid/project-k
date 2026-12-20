@@ -13,8 +13,7 @@ namespace KingdomIdle.UGUI
         public static decimal CharacterDps(Player player)
         {
             if (player?.playerStatus == null) return 0;
-            var status = player.playerStatus;
-            return CharacterDps(status.JobName, status.Atk);
+            return CharacterDps(player.playerStatus.JobName, player.Combatant.Stats.Permanent.Attack);
         }
 
         private static decimal CharacterDps(string jobName, long attack)
@@ -33,18 +32,27 @@ namespace KingdomIdle.UGUI
             return BalanceMath.Damage(attack,multiplier) / Math.Max(.01m,interval) * uptime + special;
         }
         public static long CalculateCharacterPowerV1(Player player) => player?.playerStatus == null ? 0 :
-            CalculateCharacterPowerV1(player.playerStatus.JobName, player.playerStatus.Atk, player.playerStatus.MaxHP);
+            CalculateCharacterPowerV1(player.playerStatus.JobName, player.Combatant.Stats.Permanent.Attack, player.Combatant.Stats.Permanent.MaxHP);
         public static long CalculateCharacterPowerV1(string jobName, long attack, long maxHp) =>
             BalanceMath.Round(5m * CharacterDps(jobName, attack) + .25m * maxHp);
         public static long CalculatePartyPowerV1(IReadOnlyList<Player> players)
         {
             if (players == null) return 0;
             decimal dps = 0, health = 0;
-            foreach(var player in players.Take(3)) if(player?.playerStatus != null) { dps += CharacterDps(player); health += player.playerStatus.MaxHP; }
+            long partyAttack = 0;
+            for (int i = 0; i < Math.Min(3, players.Count); i++)
+            {
+                var player = players[i];
+                if (player == null || player.playerStatus == null) continue;
+                var stats = player.Combatant.Stats.Permanent;
+                partyAttack = checked(partyAttack + stats.Attack);
+                dps += CharacterDps(player.playerStatus.JobName, stats.Attack);
+                health += stats.MaxHP;
+            }
             var mage = MageTowerManager.Instance;
             if (mage != null) foreach(int id in LocalProgression.State.MageSlots.Where(x => x >= 0).Distinct())
             {
-                dps += mage.SingleTargetDps(id);
+                dps += mage.SingleTargetDps(id, partyAttack);
             }
             return BalanceMath.Round(5m * dps + .25m * health);
         }

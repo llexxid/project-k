@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using KingdomIdle.Balance;
 using Newtonsoft.Json;
 using UnityEngine;
@@ -24,7 +25,7 @@ namespace KingdomIdle.Combat
             var positions = actors.Select(x => x.transform.position).ToArray();
             var scale = player.transform.localScale;
             var system = player.skillSystem;
-            var oldTarget = player.currentTarget;
+            var oldTarget = player.CurrentTarget;
             var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var attackLock = typeof(Player).GetField("_attackAnimEndTime", flags);
             var generation = typeof(Scripts.Monster.Monster).GetField("_allocGen", flags);
@@ -35,7 +36,7 @@ namespace KingdomIdle.Combat
             { Vector2 delta = feet - CombatMotion.Ground(actor); actor.transform.position += new Vector3(delta.x, delta.y, 0); }
             PlayerDetection Arrange(float facing, Vector2 far, Vector2 near)
             {
-                player.ResetTarget(player.currentTarget);
+                player.ResetTarget(player.CurrentTarget);
                 attackLock.SetValue(player, 0f);
                 var s = scale; s.x = Mathf.Abs(s.x) * facing; player.transform.localScale = s;
                 Place(player, Vector2.zero); Place(target, far); Place(blocker, near);
@@ -55,42 +56,46 @@ namespace KingdomIdle.Combat
                     {
                         var detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.7f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " forward blocker " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " forward blocker " + facing);
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " target remains stable " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " target remains stable " + facing);
                         detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.3f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, melee ? blocker : target), job.jobName + " close blocker can be approached " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, melee ? blocker : target), job.jobName + " close blocker can be approached " + facing);
                         detection = Arrange(facing, new Vector2(.8f * facing, 0), new Vector2(.6f * facing, 0));
                         detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, target), job.jobName + " attackable target retained " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " attackable target retained " + facing);
                         foreach (var near in new[] { new Vector2(-.7f * facing, 0), new Vector2(.7f * facing, .3f), new Vector2(4.5f * facing, 0) })
                         {
                             detection = Arrange(facing, new Vector2(4 * facing, 0), near); detection.Detect();
-                            Check(ReferenceEquals(player.currentTarget, target), job.jobName + " reject rear, other lane or distant enemy " + near);
+                            Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " reject rear, other lane or distant enemy " + near);
                         }
                         detection = Arrange(facing, new Vector2(4 * facing, 0), new Vector2(.7f * facing, 0));
                         attackLock.SetValue(player, Time.time + 1); detection.Detect();
-                        Check(ReferenceEquals(player.currentTarget, target), job.jobName + " committed attack retains target " + facing);
+                        Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " committed attack retains target " + facing);
                     }
                 }
                 player.skillSystem.Setup(jobs.First(x => x.basicAttack.type != BasicAttackType.Projectile));
                 var cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0));
                 blocker.enabled = false; CombatMotion.Monsters.Add(blocker); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, target), "Disabled candidate is rejected");
+                Check(ReferenceEquals(player.CurrentTarget, target), "Disabled candidate is rejected");
                 blocker.enabled = blockerEnabled;
                 cached = Arrange(1, new Vector2(.8f, 0), new Vector2(.6f, 0));
                 generation.SetValue(target, oldGeneration + 1); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, blocker), "Reallocated target invalidates the cached acquisition");
+                Check(ReferenceEquals(player.CurrentTarget, blocker), "Reallocated target invalidates the cached acquisition");
                 generation.SetValue(target, oldGeneration);
                 cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0)); cached.Detect();
                 player.ResetTarget(blocker); CombatMotion.Monsters.Remove(blocker); cached.Detect();
-                Check(ReferenceEquals(player.currentTarget, target), "Removed selected enemy permits reacquisition");
+                Check(ReferenceEquals(player.CurrentTarget, target), "Removed selected enemy permits reacquisition");
+                player.SetTarget(blocker);
+                player.ResetTarget(target);
+                Check(ReferenceEquals(player.CurrentTarget, blocker) && player.TargetGeneration == blocker.AllocGen,
+                    "Late death of previous target preserves current acquisition");
             }
             finally
             {
                 generation.SetValue(target, oldGeneration); blocker.enabled = blockerEnabled;
-                player.ResetTarget(player.currentTarget); if (oldTarget != null) player.SetTarget(oldTarget);
+                player.ResetTarget(player.CurrentTarget); if (oldTarget != null) player.SetTarget(oldTarget);
                 player.skillSystem = system; attackLock.SetValue(player, oldLock);
                 for (int i = 0; i < actors.Length; i++) actors[i].transform.position = positions[i];
                 player.transform.localScale = scale;
@@ -103,26 +108,29 @@ namespace KingdomIdle.Combat
         {
             var checks = new List<string>(); var failed = new List<string>();
             void Check(bool ok, string name) { checks.Add(name); if (!ok) failed.Add(name); }
-            var monster = CombatMotion.Monsters.Where(m => m != null && m.MonAction != Scripts.Core.eMonsterAction.Dead)
-                .OrderByDescending(m => m.MaxHp).First();
+            var monster = CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead)
+                .OrderByDescending(m => m.Combatant.Stats.Final.MaxHP).First();
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, 1.2f, .25f);
             MonsterCCState.Apply(monster, CrowdControlKind.Stun, .35f, 0);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .7f, .1f);
             var cc = monster.GetComponent<MonsterCCState>();
-            Check(cc.DiagnosticKind == "Stun" && Mathf.Approximately((float)monster.SpeedMultiplier, .75f), "Stun and strongest slow coexist");
+            var effects = monster.Combatant.Effects;
+            Check(cc != null && (effects.State & CombatState.Stun) != 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
             Check(monster.MonAction == Scripts.Core.eMonsterAction.Idle, "Stun cancels the visible attack pose");
             yield return new WaitForSeconds(.45f);
-            Check(cc.DiagnosticKind == "Slow" && Mathf.Approximately((float)monster.SpeedMultiplier, .75f), "Original poison survives stun expiry");
+            Check((effects.State & CombatState.Stun) == 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
             yield return new WaitForSeconds(.85f);
-            Check(!cc.enabled && monster.SpeedMultiplier == 1, "Control expires without a permanent movement penalty");
+            Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed, "Control expires without a permanent movement penalty");
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .25f, .4f);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .8f, .2f);
-            Check(Mathf.Approximately((float)monster.SpeedMultiplier, .6f), "Weaker slow cannot overwrite stronger slow");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
             yield return new WaitForSeconds(.35f);
-            Check(Mathf.Approximately((float)monster.SpeedMultiplier, .8f), "Longer weaker slow resumes after stronger expiry");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
-            Check(monster.SpeedMultiplier == 1 && !cc.enabled, "Pool release clears every control clock");
+            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed && !cc.enabled, "Pool release clears every control clock");
             var prefab = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).prefab;
             var first = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f); int generation = first.SpawnGen;
             first.Release(); var second = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f);
@@ -137,8 +145,8 @@ namespace KingdomIdle.Combat
         {
             var checks=new List<string>();
             void Check(bool ok,string name) { if(!ok)throw new InvalidOperationException(name);checks.Add(name); }
-            var players=CombatMotion.Players.Where(p=>p!=null && !p.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
-            var monster=CombatMotion.Monsters.First(m=>m!=null && m.MonAction!=Scripts.Core.eMonsterAction.Dead);
+            var players=CombatMotion.Players.Where(p=>p!=null && !p.Combatant.Health.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
+            var monster=CombatMotion.Monsters.First(m=>m!=null && !m.Combatant.Health.IsDead);
             var knight=players[0];var other=players[1];var mage=players[2];
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             Check(monster.TryTaunt(knight) && monster.TauntOwner==knight,"First living taunt owner acquired");
@@ -146,23 +154,24 @@ namespace KingdomIdle.Combat
             monster.SetTarget(other);
             Check(ReferenceEquals(monster.Target,knight),"Ordinary retarget cannot override taunt");
             knight.TakeDamage(new ActiveSkill.DamageProxy(ulong.MaxValue,other));
-            Check(knight.IsDead && !monster.HasTaunt,"Owner death releases taunt");
+            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt,"Owner death releases taunt");
             knight.Revive();
             Check(!monster.HasTaunt,"Revived instance cannot reclaim old taunt");
             Check(monster.TryTaunt(other),"New taunt accepted after former owner died");
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             Check(!monster.HasTaunt,"Pool disable clears taunt ownership");
             knight.GrantShield(100,5);
-            float hp=knight.HPRatio;
+            float hp=knight.Combatant.Health.Ratio;
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));
-            Check(knight.ShieldHP==60 && Mathf.Approximately(hp,knight.HPRatio),"Shield absorbs damage before health");
+            Check(knight.Combatant.Health.ShieldHP==60 && Mathf.Approximately(hp,knight.Combatant.Health.Ratio),"Shield absorbs damage before health");
             mage.transform.position=Vector3.zero;monster.transform.position=new Vector3(.6f,0,0);
             var pulse = new EnergyPulse(mage,null,1,12,10,0);
             pulse.Execute();
             yield return new WaitForSeconds(.21f);
             pulse.Tick();
             var cc=monster.GetComponent<MonsterCCState>();
-            Check(monster.IsBalanceBoss ? cc==null || cc.DiagnosticKind!="Stun" : cc!=null && cc.DiagnosticKind=="Stun",
+            bool stunned = (monster.Combatant.Effects.State & CombatState.Stun) != 0;
+            Check(monster.IsBalanceBoss ? !stunned : cc!=null && stunned,
                 monster.IsBalanceBoss ? "Boss immune to EnergyPulse stun" : "Ordinary enemy stunned by EnergyPulse");
             var start = monster.transform.position;
             yield return new WaitForSeconds(.3f);
@@ -172,19 +181,24 @@ namespace KingdomIdle.Combat
 
         public static object RunHealth()
         {
+            if (CombatMotion.Players.Count == 0)
+                throw new InvalidOperationException("RunHealth requires at least one active player.");
             var rows = new List<object>();
             foreach (var player in CombatMotion.Players.ToArray())
             {
                 player.Revive();
-                long maximum = player.playerStatus.MaxHP;
-                // Reproduce a stat/job clamp without touching the legacy PlayerData HP.
-                player.playerStatus.HP = maximum / 2;
+                var unit = player.Combatant;
+                long maximum = unit.Stats.Final.MaxHP;
+                long half = maximum / 2;
+                player.TakeDamage(new ActiveSkill.DamageProxy((ulong)(maximum - half), null));
+                if (unit.Health.CurrentHP != half)
+                    throw new InvalidOperationException("Initial HP loss diverged for " + player.playerStatus.JobName);
                 player.TakeDamage(new ActiveSkill.DamageProxy(1, null));
-                if (player.playerStatus.HP != maximum / 2 - 1 ||
-                    Mathf.Abs(player.HPRatio - (float)player.playerStatus.HP / maximum) > .0001f)
+                if (unit.Health.CurrentHP != half - 1 || player.Combatant.Stats.Final.MaxHP != maximum ||
+                    Mathf.Abs(unit.Health.Ratio - (float)unit.Health.CurrentHP / maximum) > .0001f)
                     throw new InvalidOperationException("Live HP and displayed HP diverged for " + player.playerStatus.JobName);
                 player.Heal(long.MaxValue);
-                if (player.playerStatus.HP != maximum) throw new InvalidOperationException("Healing exceeded maximum HP");
+                if (unit.Health.CurrentHP != maximum) throw new InvalidOperationException("Healing exceeded maximum HP");
                 rows.Add(new { job = player.playerStatus.JobName, maximum, passed = true });
                 player.Revive();
             }
@@ -208,28 +222,85 @@ namespace KingdomIdle.Combat
             string account="combat-acceptance-"+Guid.NewGuid().ToString("N");
             LocalProgression.OpenTestAccount(account);
             var daily = QuestCatalog.Instance.Get(20003);
+            Check(daily != null && daily.Category == eQuestCategory.Daily &&
+                daily.ObjectiveType == eQuestObjectiveType.BattleTime && daily.TargetId == 0,
+                "Daily battle-time fixture uses the live catalog");
+            long now = LocalProgression.UtcNow;
             Check(LocalProgression.Execute("seed",s=>{
                 s.Wallet[eCurrency.Gold]=100;s.Equipment.Add(new EquipmentSave{Id="copy-test"});
                 s.MainClears.Add(0x20001000B);
                 s.MageSkills[0]=new MageSave();s.UnlockedJobs[0]=new HashSet<string>{"Spearman"};
                 s.CompletedQuests.Add(QuestCatalog.Instance.Definitions.First().QuestId);
-                QuestEconomy.Count(s,eQuestObjectiveType.BattleTime,0,daily.RequiredCount);return true;
+                // 서버 집계로 이관된 이전 로컬 저장 형태를 격리 계정에서만 재현한다.
+                QuestEconomy.Before(s, now);
+                QuestEconomy.Count(s, daily.ObjectiveType, daily.TargetId, daily.RequiredCount);
+                QuestEconomy.After(s, now);
+                return true;
             }),"Durable isolated fixture");
-            var state=LocalProgression.State;var copy=state.DeepClone();
+            var saved = LocalProgression.State;
+            var state = saved.DeepClone();
+            Check(saved.MainBattle == null && saved.PendingMainCompletion == null &&
+                state.MainBattle == null && state.PendingMainCompletion == null,
+                "Absent main battle and completion stay null");
+            Check(JsonConvert.SerializeObject(saved) == JsonConvert.SerializeObject(state),
+                "Empty battle snapshot preserves every serialized field");
+
+            // 저장된 계정과 분리한 대조군에서 선택 필드까지 모두 채워 참조 공유를 검사한다.
+            string run = Guid.NewGuid().ToString("N");
+            state.MainBattle = new MainBattleSave { RunId = run, Stage = state.MainStage, AcceptedKills = { [1] = 1 } };
+            state.PendingMainCompletion = new MainWaveCompletionSave
+            {
+                RunId = run, RequestId = Guid.NewGuid().ToString("N"), Stage = state.MainStage, TotalKills = { [1] = 2 }
+            };
+            var copy = state.DeepClone();
             string pendingKey=QuestEconomy.Key(daily,state);
             Check(JsonConvert.SerializeObject(state)==JsonConvert.SerializeObject(copy),"Deep clone preserves every serialized field");
             Check(typeof(ProgressionState).GetFields().Where(f=>!f.FieldType.IsValueType && f.FieldType!=typeof(string)).All(f=>!ReferenceEquals(f.GetValue(state),f.GetValue(copy))),"All mutable top-level collections copied");
+            copy.MainBattle.AcceptedKills.Clear();
+            copy.PendingMainCompletion.TotalKills.Clear();
+            Check(state.MainBattle.AcceptedKills[1] == 1 && state.PendingMainCompletion.TotalKills[1] == 2,
+                "Battle and completion kill maps are independent copies");
+            Check(QuestProgressEvaluator.Read(state, "D" + state.QuestDay, daily.ObjectiveType, daily.TargetId) == daily.RequiredCount &&
+                state.PendingQuests.TryGetValue(pendingKey, out var pending) && pending.Rewards.Count > 0,
+                "Daily battle-time counter produced a pending reward");
             long rewardAmount=state.PendingQuests[pendingKey].Rewards[0].Amount;
             copy.Equipment[0].Level=10;copy.MageSkills[0].Enhance=10;copy.UnlockedJobs[0].Add("Knight");copy.PendingQuests[pendingKey].Gold=5;
             copy.CompletedQuests.Clear();copy.PendingQuests[pendingKey].Rewards[0].Amount++;copy.PendingQuests[pendingKey].Rewards.Clear();
             Check(state.Equipment[0].Level==0 && state.MageSkills[0].Enhance==0 && !state.UnlockedJobs[0].Contains("Knight") && state.PendingQuests[pendingKey].Gold==0,"Nested draft mutations cannot leak");
             Check(state.CompletedQuests.Count>0 && state.PendingQuests[pendingKey].Rewards[0].Amount==rewardAmount,
                 "Completed quests, pending reward lists and reward items are independent copies");
-            LocalProgression.RecordSkillCast(0);LocalProgression.RecordSkillCast(1);LocalProgression.RecordSkillCast(1);
-            LocalProgression.TickSkillCounters(); // Write an immutable snapshot on a worker.
-            LocalProgression.RecordSkillCast(2); // A newer event arrives during that write.
+            // 실제 시전은 승인만 한다. 이전 버전의 미저장 집계만 격리 계정에 주입해 저장 순서를 검사한다.
+            const BindingFlags fields = BindingFlags.Static | BindingFlags.NonPublic;
+            var dirty = typeof(LocalProgression).GetField("_countersDirty", fields);
+            var sequence = typeof(LocalProgression).GetField("_counterSequence", fields);
+            var deadline = typeof(LocalProgression).GetField("_nextCounterSave", fields);
+            var worker = typeof(LocalProgression).GetField("_counterSave", fields);
+            string total = QuestProgressEvaluator.CounterKey("L", eQuestObjectiveType.SkillCast, 0);
+            void LegacyCast(int id)
+            {
+                if (!LocalProgression.IsTestAccount) throw new InvalidOperationException("Requires an isolated QA account");
+                var current = LocalProgression.State;
+                long previous = (long)sequence.GetValue(null);
+                bool wasDirty = (bool)dirty.GetValue(null);
+                string counters = JsonConvert.SerializeObject(current.Counters);
+                Check(LocalProgression.RecordSkillCast(id) && counters == JsonConvert.SerializeObject(current.Counters) &&
+                    (long)sequence.GetValue(null) == previous && (bool)dirty.GetValue(null) == wasDirty,
+                    $"Cast {id} is accepted without local aggregation");
+                QuestEconomy.Count(current, eQuestObjectiveType.SkillCast, id, 1);
+                sequence.SetValue(null, checked(previous + 1));
+                dirty.SetValue(null, true);
+            }
+            void StartSave()
+            {
+                deadline.SetValue(null, 0f);
+                LocalProgression.TickSkillCounters();
+                Check(worker.GetValue(null) != null, "A real asynchronous counter save started");
+            }
+
+            LegacyCast(0); LegacyCast(1); LegacyCast(1);
+            StartSave();
+            LegacyCast(2);
             Check(LocalProgression.Execute("credit-during-autosave",s=>{LocalProgression.Credit(s,eCurrency.Gold,7);return true;}),"Economic transaction orders behind pending autosave");
-            string total="L|"+(int)eQuestObjectiveType.SkillCast+"|0";
             Check(LocalProgression.State.Counters[total]==4 && LocalProgression.Balance(eCurrency.Gold)==107,"In-flight save neither loses events nor overwrites currency");
             LocalProgression.FlushSkillCounters();LocalProgression.OpenTestAccount(account);
             Check(LocalProgression.State.Counters[total]==4 && LocalProgression.Balance(eCurrency.Gold)==107,"Counters and economic transaction survive reopen");
@@ -239,18 +310,19 @@ namespace KingdomIdle.Combat
             LocalProgression.Changed+=onChanged;
             try
             {
-                LocalProgression.RecordSkillCast(0);
+                LegacyCast(0);
                 Check(notifications==0,"Skill collection does not publish before saving");
-                // 저장 간격을 기다리는 대신 실제 worker 저장을 시작해 거절 거래와의 순서를 재현한다.
-                typeof(LocalProgression).GetField("_nextCounterSave",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).SetValue(null,0f);
-                LocalProgression.TickSkillCounters();
+                StartSave();
                 Check(!LocalProgression.Execute("rejected-after-autosave",_=>false) && notifications==1,
                     "Successful autosave still notifies when the following transaction is rejected");
-                LocalProgression.RecordSkillCast(0);
+                LegacyCast(0);
                 Check(LocalProgression.FlushSkillCounters() && notifications==2,
                     "Explicit counter flush publishes its saved revision exactly once");
             }
             finally { LocalProgression.Changed-=onChanged; }
+            LocalProgression.OpenTestAccount(account);
+            Check(LocalProgression.State.Counters[total] == 6 && LocalProgression.Balance(eCurrency.Gold) == 107,
+                "Rejected transaction and explicit flush preserve the six legacy casts and gold");
             return new {passed=checks.Count,checks};
         }
     }

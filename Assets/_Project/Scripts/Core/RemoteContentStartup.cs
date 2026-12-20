@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
-using UnityEngine.AddressableAssets.ResourceLocators;
-using UnityEngine.Networking;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
@@ -17,32 +13,16 @@ namespace Scripts.Core
 {
     internal static class RemoteContentStartup
     {
-        private const string Bucket =
-            "https://6b4fd624-cf3e-4e97-981a-c0f38d984bf4.client-api.unity3dusercontent.com/client_api/v1/environments/production/buckets/eb191b71-d80d-4333-8d3e-b3ffc04f28be";
+        private const string BadgeRoute = "/release_by_badge/";
         private const string EntryPath = "/entry_by_path/content/?path=";
-        private const string ProductionBadge = "Remote";
         private const string TestBadge = "latest";
         private const string TestDeviceFile = "ccd-test-device";
         private const string RemoteLabel = "Remote";
 
         private static readonly SemaphoreSlim Preparation = new(1);
-        private static IResourceLocator _catalog;
-        private static IResourceLocator _preparedCatalog;
-        private static string _preparedHash;
-        private static IResourceLocation _hashLocation;
+        private static ResourceLocatorInfo _catalogInfo;
+        private static string _badgeRoot;
         private static string _badge;
-        private static string _release;
-
-        // Used by the Addressables profile. Catalog and bundle URLs stay identical across content updates.
-        public static string RemoteLoadPath => Bucket + "/release_by_badge/" + ProductionBadge + EntryPath;
-
-        private static string ReleasePath(string release) => Bucket + "/releases/" + release + EntryPath;
-
-        [Serializable]
-        private sealed class ReleaseResponse
-        {
-            public string releaseid;
-        }
 
         internal static async UniTask PrepareAsync(
             Func<long, UniTask> confirm, Action<long, long> progress, CancellationToken cancellationToken)
@@ -53,134 +33,86 @@ namespace Scripts.Core
             await Preparation.WaitAsync(cancellationToken);
             try
             {
-                if (_catalog != null) return;
-                _badge ??= File.Exists(Path.Combine(Application.persistentDataPath, TestDeviceFile))
-                    ? TestBadge : ProductionBadge;
-                if (_hashLocation == null)
+                if (_catalogInfo == null)
                 {
-                    _preparedCatalog = await Complete(Addressables.InitializeAsync(false), cancellationToken);
-                    var initial = Addressables.GetLocatorInfo(_preparedCatalog);
-                    if (initial == null || !initial.CanUpdateContent)
-                        throw new InvalidOperationException("The player has no updatable Addressables catalog.");
-                    _hashLocation = initial.HashLocation;
+                    var locator = await Complete(Addressables.InitializeAsync(false), cancellationToken);
+                    var info = Addressables.GetLocatorInfo(locator);
+                    if (info == null || !info.CanUpdateContent)
+                        throw new RemoteContentStartupException(true);
+
+                    ConfigureBadge(info.HashLocation.InternalId);
+                    // 원격 카탈로그 해시가 없거나 비어 있으면 타이틀 화면에서 다시 시도할 수 있도록 오류를 전달한다.
+                    if (info.HashLocation.Data is ProviderLoadRequestOptions options)
+                        options.IgnoreFailures = false;
+                    _catalogInfo = info;
                 }
 
-                string release = await ReadBadge(cancellationToken);
-                Addressables.InternalIdTransformFunc = PinToRelease;
-                while (true)
+                var updates = await Complete(Addressables.CheckForCatalogUpdates(false), cancellationToken);
+                if (updates.Count > 0)
                 {
-                    _release = release;
-                    string hash = await SelectCatalog(cancellationToken);
-                    if (!_preparedCatalog.Locate(RemoteLabel, typeof(object), out var locations) || locations.Count == 0)
-                        throw new InvalidOperationException("The selected catalog has no Remote entries.");
+                    bool updatingMain = updates.Contains(_catalogInfo.Locator.LocatorId);
+                    string previousHash = _catalogInfo.LocalHash;
+                    await Complete(Addressables.UpdateCatalogs(updates, false), cancellationToken);
+                    // 갱신 도중 원격 해시가 사라지면 어드레서블이 로컬 카탈로그를 다시 사용할 수 있어 해시가 바뀌었는지 확인한다.
+                    if (updatingMain && _catalogInfo.LocalHash == previousHash)
+                        throw new RemoteContentStartupException(true);
+                }
 
-                    long bytes = await Complete(Addressables.GetDownloadSizeAsync(locations), cancellationToken);
-                    Debug.Log($"[RemoteContent] badge={_badge} release={_release} hash={hash} downloadBytes={bytes}");
-                    if (bytes > 0)
-                    {
-                        await confirm(bytes);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        await Download(locations, bytes, progress, cancellationToken);
-                    }
-                    if (await Complete(Addressables.GetDownloadSizeAsync(locations), cancellationToken) != 0)
+                long bytes = await Complete(Addressables.GetDownloadSizeAsync(RemoteLabel), cancellationToken, false);
+                Debug.Log($"[RemoteContent] badge={_badge} hash={_catalogInfo.LocalHash} downloadBytes={bytes}");
+                if (bytes > 0)
+                {
+                    await confirm(bytes);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await Download(bytes, progress, cancellationToken);
+                    if (await Complete(Addressables.GetDownloadSizeAsync(RemoteLabel), cancellationToken, false) != 0)
                         throw new RemoteContentStartupException(false);
-
-                    release = await ReadBadge(cancellationToken);
-                    if (release != _release) continue;
-
-                    await Complete(Addressables.CleanBundleCache(new[] { _preparedCatalog.LocatorId }), cancellationToken);
-                    ClearSupersededVersions(_preparedCatalog);
-                    _catalog = _preparedCatalog;
-                    Debug.Log($"[RemoteContent] ready badge={_badge} release={_release}");
-                    return;
                 }
+
+                await Complete(Addressables.CleanBundleCache(), cancellationToken, false);
+                Debug.Log($"[RemoteContent] ready badge={_badge} hash={_catalogInfo.LocalHash}");
             }
             finally
             {
                 Preparation.Release();
             }
         }
-
-        private static async UniTask<string> ReadBadge(CancellationToken cancellationToken)
+        
+        private static void ConfigureBadge(string hashUrl)
         {
-            byte[] payload = await Read(Bucket + "/release_by_badge/" + _badge + "/", cancellationToken);
-            string json = Encoding.UTF8.GetString(payload);
-            var response = JsonUtility.FromJson<ReleaseResponse>(json);
-            if (!Guid.TryParseExact(response?.releaseid, "D", out var release) || release == Guid.Empty)
-                throw new RemoteContentStartupException(true);
-            return release.ToString("D");
-        }
-
-        private static async UniTask<string> SelectCatalog(CancellationToken cancellationToken)
-        {
-            string hashUrl = Addressables.ResourceManager.TransformInternalId(_hashLocation);
-            if (!hashUrl.StartsWith(ReleasePath(_release), StringComparison.Ordinal) ||
-                !hashUrl.EndsWith(".hash", StringComparison.Ordinal))
-                throw new InvalidOperationException("The player catalog uses an unexpected CCD endpoint.");
-            string expected = Encoding.UTF8.GetString(await Read(hashUrl, cancellationToken)).Trim();
-            if (!Guid.TryParseExact(expected, "N", out var hash) || hash == Guid.Empty)
+            var endpoint = Regex.Match(hashUrl ?? string.Empty, @"\A(?<bucket>https://[^/?#]+/[^?#]+)" + BadgeRoute
+                + @"(?<badge>[^/?#]+)" + Regex.Escape(EntryPath));
+            if (!endpoint.Success || !hashUrl.EndsWith(".hash", StringComparison.Ordinal))
                 throw new RemoteContentStartupException(true);
 
-            if (_preparedHash == expected) return expected;
+            _badge = endpoint.Groups["badge"].Value;
+            if (!File.Exists(Path.Combine(Application.persistentDataPath, TestDeviceFile))) return;
 
-            var catalogDirectory = Path.Combine(Application.persistentDataPath, "ccd-catalogs");
-            var catalogFile = Path.Combine(catalogDirectory, expected + ".bin");
-            if (!File.Exists(catalogFile) || Hash128.Compute(File.ReadAllBytes(catalogFile)).ToString() != expected)
-            {
-                string catalogUrl = hashUrl.Substring(0, hashUrl.Length - ".hash".Length) + ".bin";
-                byte[] catalog = await Read(catalogUrl, cancellationToken);
-                if (Hash128.Compute(catalog).ToString() != expected)
-                    throw new RemoteContentStartupException(true);
-                Directory.CreateDirectory(catalogDirectory);
-                File.WriteAllBytes(catalogFile, catalog);
-            }
-
-            // The verified local file cannot silently fall back to a prior remote catalog.
-            var existing = Addressables.ResourceLocators.ToArray();
-            var candidate = await Complete(Addressables.LoadContentCatalogAsync(catalogFile, false), CancellationToken.None);
-            foreach (var locator in Addressables.ResourceLocators.Except(existing).ToArray())
-                if (locator != candidate) Addressables.RemoveResourceLocator(locator);
-            Addressables.RemoveResourceLocator(_preparedCatalog);
-            _preparedCatalog = candidate;
-            _preparedHash = expected;
-            cancellationToken.ThrowIfCancellationRequested();
-            return expected;
+            _badgeRoot = endpoint.Groups["bucket"].Value + BadgeRoute;
+            _badge = TestBadge;
+            Addressables.InternalIdTransformFunc = UseTestBadge;
         }
 
-        private static string PinToRelease(IResourceLocation location)
+        private static string UseTestBadge(IResourceLocation location)
         {
             string id = location.InternalId;
-            string remotePath = RemoteLoadPath;
-            if (!id.StartsWith(remotePath, StringComparison.Ordinal)) return id;
-            string file = id.Substring(remotePath.Length).TrimStart('/');
-            return ReleasePath(_release) + Uri.EscapeDataString(file);
+            if (!id.StartsWith(_badgeRoot, StringComparison.Ordinal)) return id;
+            int entry = id.IndexOf(EntryPath, _badgeRoot.Length, StringComparison.Ordinal);
+            if (entry < 0) return id;
+
+            // 이전 카탈로그의 번들 주소에는 운영 배지가 남아 있을 수 있어 시험 배지로 바꾼다.
+            return _badgeRoot + TestBadge + id.Substring(entry);
         }
 
-        private static async UniTask<byte[]> Read(string url, CancellationToken cancellationToken)
-        {
-            using var request = UnityWebRequest.Get(url);
-            request.timeout = 20;
-            request.SetRequestHeader("Cache-Control", "no-cache");
-            try
-            {
-                await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken);
-                return request.downloadHandler.data;
-            }
-            catch (UnityWebRequestException ex)
-            {
-                Debug.LogWarning($"[RemoteContent] CCD request failed (HTTP {request.responseCode}) {url}");
-                throw new RemoteContentStartupException(true, ex);
-            }
-        }
-
-        private static async UniTask<T> Complete<T>(AsyncOperationHandle<T> handle, CancellationToken cancellationToken)
+        private static async UniTask<T> Complete<T>(AsyncOperationHandle<T> handle, CancellationToken cancellationToken,
+            bool checkingCatalog = true)
         {
             try
             {
                 await handle.Task;
                 cancellationToken.ThrowIfCancellationRequested();
                 if (handle.Status != AsyncOperationStatus.Succeeded)
-                    throw new RemoteContentStartupException(true, handle.OperationException);
+                    throw new RemoteContentStartupException(checkingCatalog, handle.OperationException);
                 return handle.Result;
             }
             finally
@@ -189,10 +121,9 @@ namespace Scripts.Core
             }
         }
 
-        private static async UniTask Download(IList<IResourceLocation> locations, long bytes,
-            Action<long, long> progress, CancellationToken cancellationToken)
+        private static async UniTask Download(long bytes, Action<long, long> progress, CancellationToken cancellationToken)
         {
-            var download = Addressables.DownloadDependenciesAsync(locations);
+            var download = Addressables.DownloadDependenciesAsync(RemoteLabel, false);
             try
             {
                 while (!download.IsDone)
@@ -211,56 +142,16 @@ namespace Scripts.Core
                 if (download.IsValid()) Addressables.Release(download);
             }
         }
-
-        private static void ClearSupersededVersions(IResourceLocator locator)
-        {
-            var keep = new Dictionary<string, HashSet<Hash128>>(StringComparer.Ordinal);
-            foreach (var location in locator.AllLocations)
-            {
-                if (location.Data is not AssetBundleRequestOptions options ||
-                    !location.InternalId.StartsWith(RemoteLoadPath, StringComparison.Ordinal) ||
-                    string.IsNullOrEmpty(options.Hash)) continue;
-
-                if (!keep.TryGetValue(options.BundleName, out var hashes))
-                    keep[options.BundleName] = hashes = new HashSet<Hash128>();
-                hashes.Add(Hash128.Parse(options.Hash));
-            }
-            var cached = new List<Hash128>();
-            foreach (var entry in keep)
-            {
-                cached.Clear();
-                Caching.GetCachedVersions(entry.Key, cached);
-                foreach (var hash in cached)
-                    if (!entry.Value.Contains(hash)) Caching.ClearCachedVersion(entry.Key, hash);
-            }
-        }
-
-        internal static AsyncOperationHandle<GameObject> LoadStagePrefab(string key)
-        {
-            if (_catalog == null) return Addressables.LoadAssetAsync<GameObject>(key);
-            if (!_catalog.Locate(key, typeof(GameObject), out var matches) || matches.Count != 1)
-                throw new InvalidOperationException($"Expected one prefab at Addressables key {key}.");
-            var location = matches[0];
-            if (_badge == TestBadge && location.HasDependencies)
-            {
-                var dependencies = new List<string>();
-                foreach (var dependency in location.Dependencies)
-                    if (dependency.Data is AssetBundleRequestOptions)
-                        dependencies.Add(Addressables.ResourceManager.TransformInternalId(dependency));
-                Debug.Log($"[RemoteContent] release={_release} request={key} loaded={location.PrimaryKey} bundles={string.Join(", ", dependencies)}");
-            }
-            return Addressables.LoadAssetAsync<GameObject>(location);
-        }
     }
 
     internal sealed class RemoteContentStartupException : Exception
     {
-        internal bool CheckingRelease { get; }
+        internal bool CheckingCatalog { get; }
 
-        internal RemoteContentStartupException(bool checkingRelease, Exception inner = null)
-            : base(checkingRelease ? "Could not verify the remote release." : "Could not download resource bundles.", inner)
+        internal RemoteContentStartupException(bool checkingCatalog, Exception inner = null)
+            : base(checkingCatalog ? "Could not verify the remote catalog." : "Could not prepare resource bundles.", inner)
         {
-            CheckingRelease = checkingRelease;
+            CheckingCatalog = checkingCatalog;
         }
     }
 }

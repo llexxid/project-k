@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using KingdomIdle.UGUI;
 using PlayFab;
 using Scripts.Core;
@@ -126,6 +127,11 @@ public class EquipmentManager : MonoBehaviour
         _restoredSchema = state.EquipmentSchemaVersion;
         _restoredAutoLock = state.AutoLockFirstEnhancement;
         _restoredAccount = LocalProgression.AccountKey;
+        PartyPassiveEffectController.AfterChange(NotifyEquipmentChanged);
+    }
+
+    private void NotifyEquipmentChanged()
+    {
         var handlers = OnEquipmentStateChanged;
         if (handlers != null)
             foreach (Action handler in handlers.GetInvocationList())
@@ -404,9 +410,10 @@ public class EquipmentManager : MonoBehaviour
 
         var status = player.playerStatus;
         string serverJob = UserManager.Instance?.GetServerJobName(playerIndex);
-        long bestScore = RecommendationScore(criterion, status.JobName, status.Atk, status.MaxHP);
-        int otherAttack = status.EquipAtk - (equipped?.GetFinalAtk() ?? 0);
-        int otherHealth = status.EquipMaxHP - (equipped?.GetFinalMaxHP() ?? 0);
+        var stats = player.Combatant.Stats;
+        long bestScore = RecommendationScore(criterion, status.JobName, stats.Permanent.Attack, stats.Permanent.MaxHP);
+        int otherAttack = stats.Input.EquipmentAttack - (equipped?.GetFinalAtk() ?? 0);
+        int otherHealth = stats.Input.EquipmentHealth - (equipped?.GetFinalMaxHP() ?? 0);
         long now = LocalProgression.UtcNow;
         EquipmentInstance best = null;
         foreach (var item in _inventory.Items)

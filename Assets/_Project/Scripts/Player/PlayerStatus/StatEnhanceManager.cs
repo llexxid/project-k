@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using PlayFab;
 using Protocol.Message.Dto;
 using Scripts.Core;
@@ -15,6 +16,9 @@ public class StatEnhanceManager : MonoBehaviour
     public event Action OnEnhanced;
     public event Action<EnhanceType, bool> OnEnhanceCompleted;
     public bool IsEnhancing { get; private set; }
+    private (decimal Attack, decimal Health, decimal Healing) _appliedRelics;
+    private static (decimal, decimal, decimal) RelicStats =>
+        (RealmProgression.Relic(0), RealmProgression.Relic(1), RealmProgression.Relic(5));
     private int _appliedAttack = -1, _appliedHealth = -1, _appliedAccount = -1, _appliedReincarnation = -1;
     private readonly HashSet<long> _batchInputs = new();
     private long _batchGeneration = -1;
@@ -38,8 +42,10 @@ public class StatEnhanceManager : MonoBehaviour
     private void HandleProgressionChanged()
     {
         var s = LocalProgression.State;
-        if (s.AttackLevel == _appliedAttack && s.HealthLevel == _appliedHealth && s.AccountLevel == _appliedAccount && s.ReincarnationLevel == _appliedReincarnation) return;
-        ApplyToAllPlayers(); OnEnhanced?.Invoke();
+        if (s.AttackLevel == _appliedAttack && s.HealthLevel == _appliedHealth && s.ArmyLevel == _appliedAccount && s.ReincarnationLevel == _appliedReincarnation &&
+            RelicStats == _appliedRelics) return;
+        ApplyToAllPlayers();
+        if (OnEnhanced != null) PartyPassiveEffectController.AfterChange(OnEnhanced);
     }
     public int GetLevel(EnhanceType type) => type == EnhanceType.Attack ? LocalProgression.State.AttackLevel : type == EnhanceType.MaxHP ? LocalProgression.State.HealthLevel : 0;
     public int GetDisplayedLevel(EnhanceType type)
@@ -120,6 +126,7 @@ public class StatEnhanceManager : MonoBehaviour
     /// <summary>서버가 확정한 단계·잔액을 저장한다. 저장이 Changed를 발행하므로 스탯·UI는 HandleProgressionChanged가 갱신한다.</summary>
     private void ApplyServerResult(EnhanceType type, int count, string guideReceipt, OnEnchantResponseDTO response)
     {
+        long generation = LocalProgression.AccountGeneration;
         bool saved = LocalProgression.Execute("server-enhance", s =>
         {
             int level = (int)Math.Min(BalanceMath.GoldCap, Math.Max(0, response.CurrentLevel));
@@ -128,6 +135,7 @@ public class StatEnhanceManager : MonoBehaviour
             if (type == EnhanceType.Attack && response.AppliedCount > 0) Direction.GameDirectInteraction.RecordSuccess(s, Direction.GuideAction.AttackOnce, guideReceipt);
             return true;
         });
+        if (this == null || generation != LocalProgression.AccountGeneration) return;
         Debug.Log($"[Enhance] {type} count={count} applied={response.AppliedCount} spent={response.SpentGold} level={response.CurrentLevel} gold={response.CurrentGold} saved={saved}");
         if (!saved)
         {
@@ -136,7 +144,6 @@ public class StatEnhanceManager : MonoBehaviour
             return;
         }
         IsEnhancing = false;
-        ApplyToAllPlayers(); OnEnhanced?.Invoke();
         OnEnhanceCompleted?.Invoke(type, true);
     }
     private void RejectServerResult(EnhanceType type, int count, PlayFabError error)
@@ -156,7 +163,6 @@ public class StatEnhanceManager : MonoBehaviour
             {
                 if (this == null || generation != LocalProgression.AccountGeneration) return;
                 IsEnhancing = false;
-                if (ok) { ApplyToAllPlayers(); OnEnhanced?.Invoke(); }
                 OnEnhanceCompleted?.Invoke(type, false);
             });
             return;
@@ -167,10 +173,12 @@ public class StatEnhanceManager : MonoBehaviour
     public void ApplyToAllPlayers()
     {
         var s = LocalProgression.State;
-        _appliedAttack = s.AttackLevel; _appliedHealth = s.HealthLevel; _appliedAccount = s.AccountLevel; _appliedReincarnation = s.ReincarnationLevel;
+        _appliedRelics = RelicStats;
+        _appliedAttack = s.AttackLevel; _appliedHealth = s.HealthLevel; _appliedAccount = s.ArmyLevel; _appliedReincarnation = s.ReincarnationLevel;
         var players = UserManager.Instance?.GetPlayers();
         if (players == null) return;
-        foreach (var player in players) player?.playerStatus?.SetProgression(s.AttackLevel, s.HealthLevel, s.AccountLevel, s.ReincarnationLevel);
+        using var change = PartyPassiveEffectController.BeginChange();
+        foreach (var player in players) player?.playerStatus?.SetProgression(s.AttackLevel, s.HealthLevel, s.ArmyLevel, s.ReincarnationLevel, _appliedRelics);
     }
     public string GetBonusText(EnhanceType type) => $"×{BalanceMath.GoldMultiplier(GetLevel(type)):0.####}";
     public static string GetTypeName(EnhanceType type) => type == EnhanceType.Attack ? "공격력 강화" : type == EnhanceType.MaxHP ? "체력 강화" : "미사용 강화";

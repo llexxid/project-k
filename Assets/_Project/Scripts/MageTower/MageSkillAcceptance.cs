@@ -15,65 +15,6 @@ namespace KingdomIdle.MageTower
 {
     public static class MageSkillAcceptance
     {
-#if UNITY_EDITOR
-        // Drive the ordinary caster and real monster health in the isolated Play Mode scene.
-        public static System.Collections.IEnumerator CheckPhoenix(MageTowerSkillSO skill, GameObject prefab)
-        {
-            if (StageManager.Instance || CombatMotion.Monsters.Count != 0 || Camera.main)
-                throw new InvalidOperationException("Expected a vacant battle scene.");
-            var host = new GameObject("Phoenix QA");
-            var managers = new GameObject("Cast fixture");
-            managers.SetActive(false);
-            var mage = managers.AddComponent<MageTowerManager>();
-            StageManager.Instance = managers.AddComponent<StageManager>();
-            float priorStep = Time.captureDeltaTime;
-            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-            try
-            {
-                Time.captureDeltaTime = 1f / 30;
-                typeof(StageManager).GetField("_currentState", flags).SetValue(StageManager.Instance, eStageRunState.Running);
-                var camera = host.AddComponent<Camera>();
-                camera.tag = "MainCamera";
-                camera.orthographic = true;
-                camera.orthographicSize = 6;
-                camera.transform.position = new Vector3(0,0,-10);
-                Monster Spawn(string name, float x, float y)
-                {
-                    var go = UnityEngine.Object.Instantiate(prefab, new Vector3(x,y,0), Quaternion.identity, host.transform);
-                    go.name = name;
-                    var target = go.GetComponent<Monster>();
-                    target.enabled = false;
-                    go.SetActive(true);
-                    typeof(Monster).GetField("_stat", flags).SetValue(target, new Monster.MonsterStat(10000,0,1,1,1));
-                    if (!CombatMotion.Monsters.Contains(target)) CombatMotion.Monsters.Add(target);
-                    return target;
-                }
-                var lead = Spawn("lead", -1, 0);
-                var side = Spawn("side", -1, 1.3f);
-                var next = Spawn("next", 1.35f, 0);
-                yield return null;
-                MageSkillDiagnostics.Events.Clear();
-                using var cast = new MageTowerSpellCast(mage, skill, 100, 10, true, lead);
-                side.OnHpChanged += _ => { lead.gameObject.SetActive(false); side.gameObject.SetActive(false); };
-                yield return cast.Run();
-                var hits = MageSkillDiagnostics.Events.Where(e => e.kind == "wingbeat").ToArray();
-                if (hits.Length != 6 || hits.Last().x < 1.2f ||
-                    hits.Where((e,i) => Math.Abs(e.time - hits[0].time - 1.2f*i) > .06f).Any() ||
-                    Math.Abs(side.GetHpRatio() - .9712f) > .0001f || Math.Abs(lead.GetHpRatio() - .9712f) > .0001f || Math.Abs(next.GetHpRatio() - .856f) > .0001f)
-                    throw new InvalidOperationException("Phoenix pursuit: " + JsonConvert.SerializeObject(MageSkillDiagnostics.Events));
-                Debug.Log("Phoenix live cast: " + JsonConvert.SerializeObject(hits));
-            }
-            finally
-            {
-                Time.captureDeltaTime = priorStep;
-                StageManager.Instance = null;
-                CombatMotion.Monsters.RemoveAll(m => m && m.transform.IsChildOf(host.transform));
-                UnityEngine.Object.DestroyImmediate(host);
-                UnityEngine.Object.DestroyImmediate(managers);
-            }
-        }
-#endif
-
         public static object Run()
         {
             var checks = new List<string>();
@@ -84,6 +25,10 @@ namespace KingdomIdle.MageTower
             Check(MageSkillRules.ValidateRoster(skills), "Eight stable IDs, retired IDs excluded");
             Check(mage.GetSkillById(6) == null && !mage.Equip(0,6), "Retired skill cannot be found or equipped");
             Check(mage.GetSkillById(8) == null && !mage.Equip(0,8), "Standalone meteor cannot be found or equipped");
+            Check(skills.All(s=>s.IsHealing
+                ? s.CriticalChanceFor(false)==0 && s.CriticalChanceFor(true)==0
+                : s.CriticalChanceFor(false)==s.criticalChance && s.CriticalChanceFor(true)==(s.SupportsBloom ? s.bloomCriticalChance : s.criticalChance)),
+                "Active form selects its own critical chance and healing never rolls");
             var rift = mage.GetSkillById(9);
             Check(Mathf.Approximately(rift.PullRadius, rift.radius * 1.5f) && Mathf.Approximately(rift.TargetRadius(false), rift.PullRadius), "Void suction and aiming radius extend fifty percent beyond damage rim");
             var counts = new int[MageSkillRules.IdCapacity];
@@ -92,18 +37,20 @@ namespace KingdomIdle.MageTower
             Check(skills.All(s=>s.icon!=null && s.prefab!=null && s.basePower>0 && s.baseCooldown>0), "Every skill has art and usable base parameters");
             Check(skills[0].bloomCooldownMultiplier==2 && skills[1].bloomControlDuration==0, "Authored lightning cooldown; ice bloom does not stun");
             Check(skills.Where(s=>s.id==4 || s.id==5).All(s=>s.bloomName=="미정" && Mathf.Approximately(s.bloomPowerMultiplier,1.15f)), "Unfinished bloom identities remain explicit with modest coefficient");
-            foreach (int id in new[]{2,7})
-            {
-                var skill=mage.GetSkillById(id);
-                Check(skill.bloomName!="미정" && skill.DisplayName(false)==skill.nameKor &&
-                    skill.bloomIcon!=null && skill.bloomIcon!=skill.icon && skill.bloomPrefab!=null && skill.bloomSecondaryPrefab!=null &&
-                    Mathf.Approximately(skill.bloomPowerMultiplier,id==2?2.88f:1.1f) &&
-                    Mathf.Approximately(skill.bloomAreaPowerMultiplier,id==7?.55f:0f),"Bloom identity and coefficients "+id);
-            }
+            var fire = mage.GetSkillById(2);
+            Check(!fire.SupportsBloom && !rift.SupportsBloom && !mage.IsBloomEnabled(2) && !mage.IsBloomEnabled(9) &&
+                fire.TargetRadius(true)==fire.radius && fire.DisplayName(true)==fire.nameKor &&
+                MageSkillRules.SingleTargetPowerUnits(fire, 10, true)==MageSkillRules.SingleTargetPowerUnits(fire, 10, false),
+                "Fire tornado and void rift retain only the base form, even for stale bloom saves");
+            var dawn = mage.GetSkillById(7);
+            Check(dawn.SupportsBloom && dawn.bloomName!="미정" && dawn.DisplayName(false)==dawn.nameKor &&
+                dawn.bloomIcon!=null && dawn.bloomIcon!=dawn.icon && dawn.bloomPrefab!=null && dawn.bloomSecondaryPrefab!=null &&
+                Mathf.Approximately(dawn.bloomPowerMultiplier,1.1f) && Mathf.Approximately(dawn.bloomAreaPowerMultiplier,.55f),
+                "Dawn sanctuary identity and both healing coefficients");
             var starfall = mage.GetSkillById(3);
             Check(starfall.bloomName=="메테오" && starfall.bloomPrefab!=null && starfall.bloomSecondaryPrefab!=null && starfall.bloomSlowFraction==.6f && starfall.bloomDuration==3.5f, "Meteor bloom art and field contract");
             Check(!starfall.CanAimWithBloom(false) && starfall.CanAimWithBloom(true), "Only meteor bloom supports ground dragging");
-            foreach (var skill in skills) Check(skill.bloomIcon!=null && (skill.DisplayIcon(true)!=skill.DisplayIcon(false))==skill.SupportsBloom, "Distinct bloom icon: "+skill.id);
+            foreach (var skill in skills) Check((!skill.SupportsBloom || skill.bloomIcon!=null) && (skill.DisplayIcon(true)!=skill.DisplayIcon(false))==skill.SupportsBloom, "Distinct bloom icon: "+skill.id);
             var merge = new ProgressionState();
             QuestEconomy.Migrate(merge);
             merge.MageSkills[3]=new MageSave{Enhance=4,Awaken=3,Fragments=10,Spent=43};

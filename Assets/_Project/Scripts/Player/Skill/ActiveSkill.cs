@@ -32,12 +32,10 @@ public abstract class ActiveSkill
     /// <summary>매 프레임 호출 — 지속 효과 처리.</summary>
     public virtual void Tick() { }
 
+    internal virtual void CancelCast() { }
+
     /// <summary>스킬 교체·소유자 파괴 시 전용 자원을 정리한다. 진행 중인 연출은 구현별로 마친다.</summary>
     public virtual void ReleaseResources() { }
-
-    /// <summary>공격 애니메이션 길이(초).</summary>
-    protected float GetAttackAnimLength()
-        => _player.GetClipLength("Attack_Anim", 0.4f);
 
     /// <summary>
     /// 직업별 액티브 스킬의 공통 쿨타임 진입점.

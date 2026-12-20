@@ -176,7 +176,8 @@ namespace KingdomIdle.UGUI.Editor
             if(!MageSkillRules.ValidateRoster(registry.skills))throw new InvalidOperationException("Invalid mage roster");
             int components=0;
             foreach(var skill in registry.skills)
-                if(skill.icon==null || skill.bloomIcon==null || skill.icon==skill.bloomIcon || skill.prefab==null)
+                if(skill.icon==null || skill.prefab==null || skill.icon==skill.bloomIcon ||
+                   skill.SupportsBloom != (skill.bloomIcon != null) || !skill.SupportsBloom && (skill.bloomPrefab || skill.bloomSecondaryPrefab))
                     throw new InvalidOperationException("Missing skill presentation: "+skill.id);
             var prefabs=AssetDatabase.FindAssets("t:Prefab",new[]{"Assets/_Project/Prefabs/VFX/MageTower"});
             foreach(var guid in prefabs)
@@ -201,7 +202,7 @@ namespace KingdomIdle.UGUI.Editor
             if(retired.Length>0)throw new InvalidOperationException("Retired gameplay dependency: "+string.Join(",",retired));
             var external=AssetDatabase.GetDependencies("Assets/MageTower/SO/MageTowerSkillList.asset",true).Where(p=>p.StartsWith("Assets/ExternalAssets/")).ToArray();
             if(external.Length>0)throw new InvalidOperationException("Mage source archive dependency");
-            string report=$"skills={registry.skills.Count} baseIcons={registry.skills.Count} bloomIcons={registry.skills.Count} prefabs={prefabs.Length} components={components} missingReferences=0 retiredDependencies=0 externalMageDependencies=0 Unity={Application.unityVersion} version={PlayerSettings.bundleVersion}";
+            string report=$"skills={registry.skills.Count} baseIcons={registry.skills.Count} bloomIcons={registry.skills.Count(s => s.bloomIcon != null)} prefabs={prefabs.Length} components={components} missingReferences=0 retiredDependencies=0 externalMageDependencies=0 Unity={Application.unityVersion} version={PlayerSettings.bundleVersion}";
             MageSkillAssetPreparation.WriteAtomically("Docs/ArtPreparation/Validation/MageIntegration/unity-polish-validation.txt",System.Text.Encoding.UTF8.GetBytes(report));
             Debug.Log(report);
         }

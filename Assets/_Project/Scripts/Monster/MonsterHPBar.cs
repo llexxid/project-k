@@ -30,7 +30,7 @@ public class MonsterHPBar : MonoBehaviour
         }
 
         monster.OnHpChanged += UpdateHP;
-        UpdateHP(monster.GetHpRatio());
+        UpdateHP(monster.Combatant.Health.Ratio);
     }
 
     private void LateUpdate()

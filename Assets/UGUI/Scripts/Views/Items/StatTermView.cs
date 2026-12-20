@@ -17,15 +17,23 @@ namespace KingdomIdle.UGUI
 
         public RectTransform Rect => (RectTransform)transform;
 
-        public void Set(string text, string explanation, Action<string, RectTransform> onTap)
+        internal enum Kind { Base, Equipment, Passive, Growth, Rates, Temporary, Final }
+
+        private Kind _kind;
+        private Action<Kind> _onTap;
+
+        private void Awake()
+        {
+            if (button != null) button.onClick.AddListener(ShowExplanation);
+        }
+
+        private void ShowExplanation() => _onTap?.Invoke(_kind);
+
+        internal void Set(string text, Kind kind, Action<Kind> onTap)
         {
             if (label != null) label.text = text;
-            if (button != null)
-            {
-                button.onClick.RemoveAllListeners();
-                var r = Rect;
-                button.onClick.AddListener(() => onTap?.Invoke(explanation, r));
-            }
+            _kind = kind;
+            _onTap = onTap;
         }
     }
 }

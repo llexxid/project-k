@@ -1,7 +1,5 @@
-using KingdomIdle.Balance;
 using KingdomIdle.Combat;
 using Scripts.Core;
-using Scripts.Core.inteface;
 using Scripts.Monster;
 using System.Collections.Generic;
 using UnityEngine;
@@ -18,7 +16,9 @@ public sealed class EnergyPulse : ActiveSkill
     private readonly float _cooldown;
     private readonly float _knockbackForce;
     private readonly float _damageMultiplier;
-    private readonly List<Monster> _targets = new(6);
+    private readonly List<(Monster monster, int generation)> _targets = new(6);
+    private CombatSet _set;
+    private AttackSnapshot _attack;
 
     private EnergyPulseVFX _vfxInstance;
     private bool _isPlaying;
@@ -43,17 +43,27 @@ public sealed class EnergyPulse : ActiveSkill
 
     public override bool CanExecute()
     {
-        if (!_player.isActiveAndEnabled || _player.IsDead || _isPlaying) return false;
+        if (!_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || _isPlaying) return false;
+        _targets.Clear();
         foreach (var mon in CombatMotion.Monsters)
-            if (InRange(mon)) return true;
+            if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
+        for (int i = 0; i < _targets.Count; i++)
+        {
+            var (mon, generation) = _targets[i];
+            if (mon == null || mon.AllocGen != generation) continue;
+            mon.Combatant.Tick(CombatMotion.NowUs);
+            if (mon != null && generation == mon.AllocGen && InRange(mon)) return true;
+        }
         return false;
     }
 
-    private bool InRange(Monster mon) => mon != null && mon.isActiveAndEnabled && mon.MonAction != eMonsterAction.Dead &&
+    private bool InRange(Monster mon) => mon != null && mon.isActiveAndEnabled && !mon.Combatant.Health.IsDead &&
         ((Vector2)(mon.transform.position-_player.transform.position)).sqrMagnitude <= _triggerRange*_triggerRange;
 
     public override float Execute()
     {
+        _attack = _player.Combatant.CaptureAttack((decimal)_damageMultiplier);
+        _set = CombatSet.Capture();
         _player.PlaySkillAnimation("CastEnergyPulse", .7f);
         _lifeGeneration = _player.LifeGeneration;
         _isPlaying = _impactPending = true;
@@ -68,34 +78,36 @@ public sealed class EnergyPulse : ActiveSkill
         // Resolve where the wave expands, after the casting pose, using living targets.
         _targets.Clear();
         foreach (var mon in CombatMotion.Monsters)
-            if (InRange(mon)) _targets.Add(mon);
+            if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
 
-        long baseAtk = _player.playerStatus?.Atk ?? 0;
-        long skillDamage = BalanceMath.Damage(baseAtk, (decimal)_damageMultiplier);
-        var proxy = new DamageProxy((ulong)skillDamage, _player);
-
-        foreach (var mon in _targets)
+        // 마지막 적 처치로 세트가 끝나기 전에 이번 파동의 연출을 시작한다.
+        SpawnVFX();
+        for (int i = 0; i < _targets.Count; i++)
         {
+            var (mon, generation) = _targets[i];
+            if (!_set.IsCurrent || _player.LifeGeneration != _lifeGeneration) return;
+            if (mon == null || !mon.isActiveAndEnabled || mon.AllocGen != generation || mon.Combatant.Health.IsDead) continue;
             CombatDiagnostics.Record(mon.IsBalanceBoss ? "pulse-boss-immune" : "pulse-control",_player,mon);
-            if (!mon.TakeDamage(proxy)) continue;
+            if (!mon.TakeHit(_attack, out _) || mon == null || mon.AllocGen != generation ||
+                !mon.isActiveAndEnabled || mon.Combatant.Health.IsDead || !_set.IsCurrent || mon.IsBalanceBoss ||
+                _player == null || _player.Combatant.Health.IsDead || _player.LifeGeneration != _lifeGeneration) continue;
 
             Vector2 dir = ((Vector2)mon.transform.position - (Vector2)_player.transform.position).normalized;
             if (dir.sqrMagnitude < .001f) dir = _player.transform.localScale.x < 0 ? Vector2.left : Vector2.right;
             mon.ApplyKnockback(dir, _knockbackForce);
-            if (!mon.IsBalanceBoss) MonsterCCState.Apply(mon, CrowdControlKind.Stun, 1f, 0);
+            MonsterCCState.Apply(mon, CrowdControlKind.Stun, 1f, 0, sourceKind: EffectSource.JobSkill,
+                skillId: (int)SpecialSkillKind.EnergyPulse, sourceId: _player.PlayerIndex);
         }
-
-        // VFX + 캐스팅 애니메이션 동시 재생
-        SpawnVFX();
     }
 
     public override void Tick()
     {
-        if (_player.IsDead || !_player.isActiveAndEnabled || _player.LifeGeneration != _lifeGeneration)
-        { _isPlaying = _impactPending = false; return; }
+        if (!_isPlaying) return;
+        if (!_set.IsCurrent || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled || _player.LifeGeneration != _lifeGeneration)
+        { CancelCast(); return; }
         if (_impactPending && Time.time >= _impactTime) { _impactPending = false; Impact(); }
         if (_isPlaying && Time.time >= _playEndTime)
-            _isPlaying = false;
+            CancelCast();
     }
 
     private void SpawnVFX()
@@ -113,10 +125,16 @@ public sealed class EnergyPulse : ActiveSkill
         _vfxInstance.Play(_player.transform.position);
     }
 
-    public override void ReleaseResources()
+    internal override void CancelCast()
     {
         _isPlaying = _impactPending = false;
         _targets.Clear();
+        _set = default;
+    }
+
+    public override void ReleaseResources()
+    {
+        CancelCast();
         if (_vfxInstance != null) _vfxInstance.ReleaseWhenFinished();
         _vfxInstance = null;
     }

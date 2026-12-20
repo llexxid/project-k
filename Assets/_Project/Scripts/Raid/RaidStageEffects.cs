@@ -261,11 +261,7 @@ namespace KingdomIdle.Raid
 
         private void DrawHazards(RaidRun run, float intro, float outro)
         {
-            if (intro < 0)
-            {
-                Landing(intro + .55f);
-                return;
-            }
+            if (intro < 0) return;
             float t = run.Clock / 60f;
             foreach (int start in RaidRun.Claws)
             {
@@ -304,33 +300,6 @@ namespace KingdomIdle.Raid
         private static Stamp Fire(float age, int seed) =>
             (Stamp)((int)Stamp.Flame + ((Mathf.FloorToInt(age * 21) + seed) & 7));
 
-        private void Landing(float age)
-        {
-            if (age < 0) return;
-            float t = Mathf.Clamp01(age / .55f);
-            float advance = 1 - (1 - t) * (1 - t);
-            float fade = Mathf.Clamp01((1 - t) * 3.3f);
-            // The wave breaks away from the front claws. Its nearest edge passes in front of the soldiers.
-            for (int i = 0; i < 24; i++)
-            {
-                float angle = (i - 5) * .152f + .023f * Mathf.Sin(i * 5);
-                float reach = 14 + (218 + 18 * Mathf.Sin(i * 2.25f)) * advance;
-                var direction = new Vector2(-Mathf.Cos(angle), .47f * Mathf.Sin(angle));
-                var foot = new Vector2(191, 411) + direction * reach;
-                float height = (30 + 15 * Mathf.Sin(i * 4.1f + age * 14) + 24 * Mathf.Sin(t * Mathf.PI)) * fade;
-                Layer plane = angle < .28f ? _ground : _front;
-                Mark(plane, Fire(age, i * 3), foot - new Vector2(0, height * .46f), 57, height,
-                    Fade(Color.white, fade), -Mathf.Cos(angle) * 30);
-                if (_low) continue;
-                float spark = Mathf.Repeat(t + .34f * i, 1);
-                Vector2 drift = direction * (30 - 72 * spark) - new Vector2(0, 17 + spark * (43 + i % 5 * 14));
-                Mark(plane, Stamp.Solid, foot + drift, 2, 4, Fade(Gold, fade * (1 - spark)), 34);
-                Mark(_ground, Fire(age, i), foot - direction * 34 - Vector2.up * 10, 33, 23, Fade(Color.white, .8f * fade));
-            }
-        }
-
-        // Small fragments travel behind the dragon and break outside the playable lanes.
-        // Only the six locked circles can damage the party.
         private void Rain(float age, int wave)
         {
             for (int i = 0; i < (_low ? 8 : 16); i++)
@@ -424,8 +393,6 @@ namespace KingdomIdle.Raid
 
         private static Vector2 Bolt(int i) => RaidRun.Chest + new Vector2((i % 3 - 1) * 11, -(i % 2) * 13);
 
-        // Hover along the leading edge of the dragon's hit area, clear of its glowing chest.
-        private static readonly Vector2 PhoenixFoot = new(111, 399);
 
         private void DrawSpells(RaidRun run, float outro)
         {
@@ -456,10 +423,6 @@ namespace KingdomIdle.Raid
                             Animate(data.bloomCastingPrefab, ground, age, 1);
                         if (cast.Active && windup <= .17f)
                             Animate(prefab, ground, .17f - windup, spell.Bloom ? 1.35f : 1);
-                        break;
-                    case MageSpellKind.FireTornado when spell.Bloom:
-                        if (age < data.bloomDuration)
-                            Animate(prefab, PhoenixFoot, age, 1, Mathf.Clamp01(Mathf.Min(age, data.bloomDuration - age) * 5));
                         break;
                     case MageSpellKind.Sanctuary:
                         if (spell.Bloom)
@@ -505,9 +468,6 @@ namespace KingdomIdle.Raid
                     break;
                 case MageSpellKind.ArcaneVolley:
                     if (!spell.Bloom) Animate(data.secondaryPrefab, at, age, 1);
-                    break;
-                case MageSpellKind.FireTornado:
-                    if (spell.Bloom) Animate(data.bloomSecondaryPrefab, PhoenixFoot, age, 1, Mathf.Clamp01((.45f - age) / .15f));
                     break;
                 case MageSpellKind.VoidRift:
                     if (!cast.Active) Animate(data.secondaryPrefab, foot, age, 1);

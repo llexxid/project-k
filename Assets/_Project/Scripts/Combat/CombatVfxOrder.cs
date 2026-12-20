@@ -24,7 +24,7 @@ namespace KingdomIdle.Combat
             "GroundTelegraph" or "IceBloomWarning" or "SanctuaryHeal" or "Sanctuary" or
             "VenomMist" or "VoidRift" or "FireTornado" or
             "DawnBloomPulse" => true,
-            "DawnBloomField" or "FireBloomField" or "FireBloomBurst" => layer != 1,
+            "DawnBloomField" => layer != 1,
             "MeteorCrater" => layer != 1,
             "StarfallPulse" => true,
             _ => false

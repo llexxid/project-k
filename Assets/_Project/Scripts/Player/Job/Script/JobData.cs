@@ -35,6 +35,12 @@ public class JobData : ScriptableObject
     public int atk;                 // 공격력
     public float movSpeed;            // 이동 속도
 
+    public int defense;
+    [Tooltip("치명타 확률(%). 실제 판정할 때만 0~100으로 제한합니다.")]
+    public float criticalChance;
+    [Tooltip("치명타 피해(%). 150은 일반 피해의 1.5배입니다.")]
+    public float criticalDamage = 150f;
+
     [Header("기본공격")]
     public BasicAttackConfig basicAttack = new BasicAttackConfig();
 

@@ -63,6 +63,9 @@ namespace KingdomIdle.EditorTools
         private static void Job(string name, float range, float interval, float multiplier)
         {
             var data = AssetDatabase.LoadAssetAtPath<JobData>($"Assets/_Project/Scripts/Player/Job/SO/{name}.asset");
+            if (data == null || data.jobName != name)
+                throw new InvalidDataException($"전직 원본이 없거나 이름이 다릅니다. {name}");
+            // 방어력과 치명타는 각 JobData의 입력을 유지한다. 모션을 다시 생성해도 덮어쓰지 않는다.
             data.movSpeed = name == "Elite_Knight" ? 1.7f : 2f;
             data.basicAttack.range = range; data.basicAttack.cooldown = interval; data.basicAttack.damageMultiplier = multiplier;
             data.basicAttack.halfWidth = range * .5f; data.basicAttack.halfHeight = .28f;

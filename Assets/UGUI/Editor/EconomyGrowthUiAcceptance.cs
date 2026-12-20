@@ -46,9 +46,6 @@ namespace KingdomIdle.UGUI.Editor
             {
                 fixture = new RapidTapFixture(false);
                 yield return WaitFor(fixture, () => EconomyBatchProgression.RecoveryComplete, "initial recovery");
-                yield return MageSkillAcceptance.CheckPhoenix(
-                    AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>("Assets/MageTower/SO/FireTornado/MageTowerSkill_FireTornado.asset"),
-                    AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Monster/Goblins/GoblinWorker.prefab"));
                 fixture.BuildPanel();
                 yield return null;
                 typeof(EconomyBatchProgression).GetField("_recovered", Static).SetValue(null, false);
@@ -749,14 +746,11 @@ namespace KingdomIdle.UGUI.Editor
                             {
                                 float t = bloom ? i/16f + (reel.StartsWith("Sanctuary") ? 13 : 0) : film ? i/16f - 1.2f : frames==1 ? 9.7f : times[i];
                                 battle.PreviewAt(t);
-                                if (bloom && ((reel == "Sanctuary-on" && i == 22) ||
-                                    (reel == "FireTornado-on" && (i == 11 || i == 107))))
+                                if (bloom && reel == "Sanctuary-on" && i == 22)
                                 {
                                     var sprites = battle.GetComponentsInChildren<Image>().Where(item =>
                                         item.enabled && item.sprite && item.color.a > 0 && item.rectTransform.rect.width > 12);
-                                    bool visible = reel == "Sanctuary-on"
-                                        ? sprites.Count(item => item.sprite.name.StartsWith("DawnPulse_")) == 2
-                                        : sprites.Any(item => item.sprite.name.StartsWith("PhoenixBurst_"));
+                                    bool visible = sprites.Count(item => item.sprite.name.StartsWith("DawnPulse_")) == 2;
                                     Check(visible, reel + " active animated impact sprites at contact");
                                 }
                                 Canvas.ForceUpdateCanvases();
@@ -922,12 +916,14 @@ namespace KingdomIdle.UGUI.Editor
                     Set(totem,"_target",target);
                     Set(totem,"_targetGeneration",target.LifeGeneration);
                     Set(totem,"_point",(Vector2)target.VfxFootPosition);
-                    Set(totem,"_damage",100UL);
+                    Set(totem,"_attack",new KingdomIdle.Combat.AttackSnapshot(100, 1m - RealmProgression.Relic(11), 0m, 100m, true));
+                    var set = typeof(KingdomIdle.Combat.AttackSnapshot).Assembly.GetType("KingdomIdle.Combat.CombatSet");
+                    Set(totem,"_set",set.GetMethod("Capture").Invoke(null,null));
                     Set(totem,"_elapsed",.25f);
                     foreach (var name in new[]{"emerge","idle","crumble"}) Set(totem,name,Array.Empty<Sprite>());
-                    long hp = target.playerStatus.HP;
+                    long hp = target.Combatant.Health.CurrentHP;
                     Invoke(totem,"Update");
-                    Check(hp-target.playerStatus.HP==99,"Shaman totem applies horn defense at impact");
+                    Check(hp-target.Combatant.Health.CurrentHP==99,"Shaman totem applies horn defense at impact");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(soldier); }
                 foreach (var id in new[]{"Lightning","Sanctuary"})
@@ -990,7 +986,7 @@ namespace KingdomIdle.UGUI.Editor
                 foreach (var skill in _mage.GetAllSkills())
                 {
                     int id=skill.id;
-                    Check(MageSkillRules.IsAvailable(id) && skill.icon!=null && skill.bloomIcon!=null,"Catalog art "+id);
+                    Check(MageSkillRules.IsAvailable(id) && skill.icon!=null && (!skill.SupportsBloom || skill.bloomIcon!=null),"Catalog art "+id);
                     foreach (bool active in new[]{false,true})
                     {
                         Check(LocalProgression.Execute("qa-bloom-preview",s=>
@@ -1070,7 +1066,7 @@ namespace KingdomIdle.UGUI.Editor
                     CaptureRaid(output,bloom,true);
                     UnityEngine.Object.DestroyImmediate(bloom.gameObject);
                     foreach (var skill in new[]{"FireTornado","Sanctuary","VoidRift"})
-                    foreach (var active in new[]{false,true})
+                    foreach (var active in skill == "Sanctuary" ? new[]{false,true} : new[]{false})
                     {
                         var demo = KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform,bloom:active,spellId:skill);
                         CaptureRaid(output,demo,true,skill+(active?"-on":"-off"));

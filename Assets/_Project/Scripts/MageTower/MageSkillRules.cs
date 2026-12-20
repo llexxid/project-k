@@ -35,18 +35,15 @@ namespace KingdomIdle.MageTower
             return skills[ticket];
         }
 
-        // Six wingbeats replace 14 ticks × 1.12 + a 1.6 finisher at full awakening.
-        public const int PhoenixBeats = 6;
-        public const float PhoenixWindup = .4f;
         public const float DawnWindup = .3f;
         public static int HitCount(MageTowerSkillSO skill, int awakening, bool bloom = false) =>
-            bloom && skill.spellKind == MageSpellKind.FireTornado ? PhoenixBeats :
             BalanceMath.MageHits(skill.baseHits, awakening, skill.spellKind == MageSpellKind.FireTornado);
 
         // Combat power remains a single-target damage estimate; healing/control utility is separate.
         public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom)
         {
             if (skill.IsHealing) return 0;
+            bloom &= skill.SupportsBloom;
             if (bloom && skill.spellKind == MageSpellKind.ArcaneVolley)
                 return (decimal)skill.bloomPowerMultiplier +
                     (decimal)Math.Ceiling(skill.bloomDuration / skill.bloomTickInterval) * (decimal)skill.bloomAreaPowerMultiplier;

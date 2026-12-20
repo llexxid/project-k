@@ -1,4 +1,5 @@
-﻿using Scripts.Core.inteface;
+using KingdomIdle.Combat;
+using Scripts.Core.inteface;
 using Scripts.Monster.MonsterNode;
 using System.Collections;
 using System.Collections.Generic;
@@ -12,10 +13,9 @@ namespace Scripts.Monster
         private Node _rootNode;
         private Monster monster;
 		bool _isAbort;
-		public bool IsAbort
-        {
-            get { return _isAbort; }
-        }
+		// 기절 해제는 외부에서 건 행동 중단을 해제하지 않는다.
+		public bool IsAbort => _isAbort || (monster.Combatant.Effects.Restrictions &
+			(ControlRestriction.Move | ControlRestriction.Attack)) == (ControlRestriction.Move | ControlRestriction.Attack);
 	    public void InterruptBT()
 		{
 			_isAbort = true;
@@ -47,7 +47,7 @@ namespace Scripts.Monster
 
         public void ExecuteNode()
         {
-            if (_isAbort == true)
+            if (IsAbort)
             {
                 return;
             }

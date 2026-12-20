@@ -22,11 +22,11 @@ namespace KingdomIdle.UGUI
             ShowWorld(GetHeadWorldPos(target), amount, color);
         }
 
-        public static void ShowWorld(Vector3 worldPos, ulong amount)
+        public static void ShowWorld(Vector3 worldPos, ulong amount, bool isCritical = false)
         {
             var mgr = EnsureManager();
             if (mgr == null) return;
-            mgr.ShowWorldDamage(worldPos, amount);
+            mgr.ShowWorldDamage(worldPos, amount, isCritical);
         }
 
         public static void ShowWorld(Vector3 worldPos, ulong amount, Color color)

@@ -37,6 +37,7 @@ namespace KingdomIdle.UGUI
         {
             public TMP_Text Label;
             public ulong Amount;
+            public bool IsCritical;
             public Vector2 Start;
             public float StartTime;
             public float DriftX;
@@ -70,7 +71,7 @@ namespace KingdomIdle.UGUI
             NumberNotation.Changed -= RefreshNumbers;
             ClearActive();
         }
-        private void RefreshNumbers() { foreach (var entry in _active) SetAmount(entry.Label, entry.Amount); }
+        private void RefreshNumbers() { foreach (var entry in _active) SetAmount(entry.Label, entry.Amount, entry.IsCritical); }
         private void ClearActive() { foreach (var entry in _active) Recycle(entry.Label); _active.Clear(); }
 
         private void ApplyPresentation()
@@ -141,17 +142,17 @@ namespace KingdomIdle.UGUI
             }
         }
 
-        public void ShowWorldDamage(Vector3 worldPos, ulong amount)
+        public void ShowWorldDamage(Vector3 worldPos, ulong amount, bool isCritical = false)
         {
-            ShowWorldDamageInternal(worldPos, amount, null);
+            ShowWorldDamageInternal(worldPos, amount, null, isCritical);
         }
 
         public void ShowWorldDamage(Vector3 worldPos, ulong amount, Color color)
         {
-            ShowWorldDamageInternal(worldPos, amount, color);
+            ShowWorldDamageInternal(worldPos, amount, color, false);
         }
 
-        private void ShowWorldDamageInternal(Vector3 worldPos, ulong amount, Color? overrideColor)
+        private void ShowWorldDamageInternal(Vector3 worldPos, ulong amount, Color? overrideColor, bool isCritical)
         {
             // 설정(데미지 문구 출력) OFF면 표시하지 않음 (Awake 에서 캐시, 설정 변경 시 RefreshFromPrefs)
             if (!_damageTextEnabled)
@@ -173,14 +174,15 @@ namespace KingdomIdle.UGUI
 
             local += screenOffsetPx;
 
-            // 큰 피해일수록 크게·금색으로 → 타격감(크리티컬 같은 강조)
+            // 일반 고액 피해의 금색과 치명타의 청록색·느낌표를 구분한다.
             _spawnCount++;
             float driftX = ((_spawnCount & 1) == 0 ? 1f : -1f) * (18f + (_spawnCount % 3) * 10f);
             float baseScale = amount >= 100000 ? 1.4f : amount >= 10000 ? 1.18f : 1f;
-            Color col = overrideColor ?? (amount >= 10000 ? UguiTheme.AccentGoldStrong : UguiTheme.WarnRed);
+            Color col = isCritical ? (Color)new Color32(78, 241, 255, 255) :
+                overrideColor ?? (amount >= 10000 ? UguiTheme.AccentGoldStrong : UguiTheme.WarnRed);
 
             var lbl = GetOrCreate();
-            SetAmount(lbl, amount);
+            SetAmount(lbl, amount, isCritical);
             lbl.alpha = 1f;
             lbl.color = col;
 
@@ -194,6 +196,7 @@ namespace KingdomIdle.UGUI
             {
                 Label = lbl,
                 Amount = amount,
+                IsCritical = isCritical,
                 Start = local,
                 StartTime = Time.unscaledTime,
                 DriftX = driftX,
@@ -201,9 +204,10 @@ namespace KingdomIdle.UGUI
             });
         }
 
-        private void SetAmount(TMP_Text label, ulong amount)
+        private void SetAmount(TMP_Text label, ulong amount, bool isCritical)
         {
             int length = NumberNotation.Write(amount, NumberNotation.Style, _digits);
+            if (isCritical) _digits[length++] = '!';
             label.SetCharArray(_digits, 0, length);
         }
 

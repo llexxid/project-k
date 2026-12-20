@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using KingdomIdle.MageTower;
+using KingdomIdle.Combat;
 using Newtonsoft.Json;
 using PlayFab;
 using Protocol.Message.Dto;
@@ -750,23 +751,27 @@ namespace KingdomIdle.Balance
                           x.Kind == EconomyCommandKind.Hunt && x.GrantedGold > 0))
                     ? KingdomIdle.Rewards.LootNotifications.Capture(false, skillReward) : null;
                 bool resetMain = response.Status == EconomyBatchStatus.Completed && RejectsMainCombat(request, response.Receipt);
-                bool saved = LocalProgression.Execute("server-economy-batch", state =>
+                using (PartyPassiveEffectController.BeginChange())
                 {
-                    if (!ApplyServerState(state, response.CurrentState, response.EconomyRevision.Value)) return false;
-                    if (response.Status == EconomyBatchStatus.Completed)
+                    bool saved = LocalProgression.Execute("server-economy-batch", state =>
                     {
-                        if (!alreadyApplied) ApplyMainReceipt(state, request, response.Receipt, resetMain);
-                        state.Economy.LastAppliedRequestId = request.RequestId;
-                        for (int i = 0; i < response.Receipt.Results.Count; i++)
-                            if (response.Receipt.Results[i].Status == EconomyCommandStatus.Applied && request.Commands[i].Kind == EconomyCommandKind.GoldAttack)
-                                Direction.GameDirectInteraction.RecordSuccess(state, Direction.GuideAction.AttackOnce, _journal.Data.InFlightInputs[i].GuideReceipt);
-                    }
-                    return true;
-                });
-                if (!saved) throw new IOException("경제 결과를 저장하지 못했습니다: " + LocalProgression.LastError);
+                        if (!ApplyServerState(state, response.CurrentState, response.EconomyRevision.Value)) return false;
+                        if (response.Status == EconomyBatchStatus.Completed)
+                        {
+                            if (!alreadyApplied) ApplyMainReceipt(state, request, response.Receipt, resetMain);
+                            state.Economy.LastAppliedRequestId = request.RequestId;
+                            for (int i = 0; i < response.Receipt.Results.Count; i++)
+                                if (response.Receipt.Results[i].Status == EconomyCommandStatus.Applied && request.Commands[i].Kind == EconomyCommandKind.GoldAttack)
+                                    Direction.GameDirectInteraction.RecordSuccess(state, Direction.GuideAction.AttackOnce, _journal.Data.InFlightInputs[i].GuideReceipt);
+                        }
+                        return true;
+                    });
+                    if (!saved) throw new IOException("경제 결과를 저장하지 못했습니다: " + LocalProgression.LastError);
+                    if (!Owns(localGeneration, networkGeneration, request.RequestId)) return;
+                    ReconcileMageInputs(response.CurrentState.EconomyBatchState);
+                    if (response.CurrentState.Equipment != null) EquipmentManager.Instance?.RestoreEquipment();
+                }
                 if (!Owns(localGeneration, networkGeneration, request.RequestId)) return;
-                ReconcileMageInputs(response.CurrentState.EconomyBatchState);
-                if (response.CurrentState.Equipment != null) EquipmentManager.Instance?.RestoreEquipment();
                 if (response.CurrentState.MageTowerState != null)
                     KingdomIdle.MageTower.MageTowerManager.Instance?.NotifyCommitted();
                 _queryRequired = _batchUnknown = false;

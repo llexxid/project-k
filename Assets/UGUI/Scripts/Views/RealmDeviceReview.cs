@@ -45,7 +45,7 @@ namespace KingdomIdle.UGUI
             panel.Back = ()=>Application.Quit();
             Label(panel.Body,"로컬 검수용 편성  ·  서버 연결 없음",.04f,.11f,.92f,.07f,32,NavMuted);
             ButtonAt(panel.Body,"잿빛 왕관",.06f,.21f,.42f,.126f,()=>{ _bloom=false; Fight(); },true);
-            ButtonAt(panel.Body,"불새와 성역",.52f,.21f,.36f,.126f,()=>{ _bloom=true; Fight(); },true);
+            ButtonAt(panel.Body,"새벽의 성역",.52f,.21f,.36f,.126f,()=>{ _bloom=true; Fight(); },true);
             ButtonAt(panel.Body,"유물 도감",.06f,.36f,.42f,.118f,RelicCollection.Show);
             ButtonAt(panel.Body,"유물 결과 예시",.52f,.36f,.42f,.118f,()=>RelicCollection.Result(RealmProgression.Current,null));
             ButtonAt(panel.Body,"루비 강화",.06f,.50f,.88f,.118f,Training);

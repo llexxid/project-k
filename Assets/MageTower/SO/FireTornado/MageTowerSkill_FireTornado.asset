@@ -16,7 +16,7 @@ MonoBehaviour:
   nameEng: FireTornado
   nameKor: "\uD654\uC5FC \uD68C\uC624\uB9AC"
   icon: {fileID: 21300000, guid: 5df88d9cf0cf8bb439c1ea64c648f319, type: 3}
-  bloomIcon: {fileID: 21300000, guid: 0d70ae9ceba61cc4f93704ede5e41763, type: 3}
+  bloomIcon: {fileID: 0}
   baseCooldown: 15
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
@@ -25,6 +25,9 @@ MonoBehaviour:
   description: "\uBD88\uAF43 \uD68C\uC624\uB9AC\uAC00 \uC801\uC744 \uCAD3\uC73C\uBA70
     \uC8FC\uBCC0\uC5D0 \uC9C0\uC18D \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4."
   basePower: 40
+  criticalChance: 10
+  bloomCriticalChance: 20
+  criticalDamage: 150
   baseHits: 10
   radius: 0.85
   duration: 5
@@ -35,26 +38,22 @@ MonoBehaviour:
   maxTargets: 3
   castingPrefab: {fileID: 0}
   secondaryPrefab: {fileID: 0}
-  bloomName: "\uBD88\uC0C8\uC758 \uBD80\uB984"
-  bloomDescription: "1.2\uCD08\uB9C8\uB2E4 \uC8FC\uBCC0 \uC801\uC744 \uCD5C\uB300
-    3\uBA85\uAE4C\uC9C0 \uBD88\uD0DC\uC6C1\uB2C8\uB2E4.\n\uACF5\uACA9 \uBC18\uACBD
-    2\uBC30 \xB7 \uCD1D 6\uD68C"
+  bloomName:
+  bloomDescription:
   bloomCooldownMultiplier: 1
-  bloomPowerMultiplier: 2.88
+  bloomPowerMultiplier: 1
   bloomAreaPowerMultiplier: 0
   bloomControlDuration: 0
   bloomMaxTargets: 10
-  bloomRadius: 1.7
+  bloomRadius: 0.85
   scatterRadius: 3
-  bloomDuration: 7.2000003
+  bloomDuration: 3.5
   bloomGroundRadius: 1.25
-  bloomTickInterval: 1.2
+  bloomTickInterval: 0.5
   bloomSlowFraction: 0.6
-  bloomPrefab: {fileID: 678544352538542834, guid: 46660a5227b9c5b4eb2b369779c03807,
-    type: 3}
+  bloomPrefab: {fileID: 0}
   bloomCastingPrefab: {fileID: 0}
-  bloomSecondaryPrefab: {fileID: 7061426637594041658, guid: d8aa13fa64db8d445868021ec0848b10,
-    type: 3}
+  bloomSecondaryPrefab: {fileID: 0}
   sfxName: Fire_Tornado_SFX
   sfxLoopName: Fire_Tornado2_SFX
   effects:

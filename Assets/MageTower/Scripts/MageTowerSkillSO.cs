@@ -14,7 +14,7 @@ namespace KingdomIdle.MageTower
         public string nameKor;
         public Sprite icon;
         public Sprite bloomIcon;
-        public bool SupportsBloom => spellKind != MageSpellKind.VoidRift;
+        public bool SupportsBloom => spellKind != MageSpellKind.VoidRift && spellKind != MageSpellKind.FireTornado;
         public Sprite DisplayIcon(bool bloom) => bloom && SupportsBloom && bloomIcon != null ? bloomIcon : icon;
         public string DisplayName(bool bloom) => bloom && SupportsBloom && bloomName != "미정" ? bloomName : nameKor;
         public bool CanAim => spellKind != MageSpellKind.IceSpike && spellKind != MageSpellKind.ArcaneVolley;
@@ -23,7 +23,7 @@ namespace KingdomIdle.MageTower
         public float PullRadius => radius * VoidPullRadiusMultiplier;
         public float TargetRadius(bool bloom) => spellKind == MageSpellKind.Lightning
             ? bloom ? bloomRadius : radius + MageSkillRules.LightningScatterRadius
-            : (spellKind == MageSpellKind.ArcaneVolley || spellKind == MageSpellKind.FireTornado) && bloom ? bloomRadius
+            : spellKind == MageSpellKind.ArcaneVolley && bloom ? bloomRadius
             : spellKind == MageSpellKind.VoidRift ? PullRadius : radius;
         public float baseCooldown;
         public int maxEnhanceLevel = 100;
@@ -34,6 +34,9 @@ namespace KingdomIdle.MageTower
         public MageSpellKind spellKind;
         [TextArea(2, 5)] public string description;
         [Min(0)] public float basePower;
+        [Tooltip("일반 공격 스킬 치명타 확률 (%)")] public float criticalChance = 10f;
+        [Tooltip("개화 시 전체 치명타 확률 (%)")] public float bloomCriticalChance = 20f;
+        [Tooltip("치명타 피해 (%)")] public float criticalDamage = 150f;
         [Min(1)] public int baseHits = 3;
         [Min(.05f)] public float radius = .5f;
         [Min(.05f)] public float duration = 1f;
@@ -63,6 +66,7 @@ namespace KingdomIdle.MageTower
         public GameObject bloomCastingPrefab;
         public GameObject bloomSecondaryPrefab;
         public bool IsHealing => spellKind == MageSpellKind.Sanctuary;
+        public float CriticalChanceFor(bool bloom) => IsHealing ? 0f : bloom && SupportsBloom ? bloomCriticalChance : criticalChance;
 
         [Header("SFX")]
         [Tooltip("스킬 발동 시 1회 재생되는 SFX 이름 (eSFXType 항목과 정확히 일치해야 함)")]

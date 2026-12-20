@@ -64,6 +64,11 @@ namespace KingdomIdle.Raid
 
         public static object Run()
         {
+            foreach (string job in new[] { "Spearman", "Knight", "Mage", "Elite_Knight", "Elite_Mage" })
+            {
+                var unit = new RaidRun.Soldier(0, new RaidLineup.Member(Role(job), 100, 10, 0, 0, 0));
+                Debug.Log($"[Raid timing] {job} cooldown={unit.Cooldown} swing={unit.Swing} impact={unit.Contact}");
+            }
             int checks = 0;
             void Check(bool ok, string message)
             {
@@ -207,12 +212,12 @@ namespace KingdomIdle.Raid
                 var practice = Preview(true,id);
                 var spell = practice.Spells[0];
                 var skill = spell.Data;
-                if (id == "VoidRift")
+                if (id is "VoidRift" or "FireTornado")
                 {
                     Check(!spell.Bloom && !skill.SupportsBloom && !skill.bloomPrefab && !skill.bloomSecondaryPrefab &&
                         skill.DisplayName(true) == skill.nameKor && skill.DisplayIcon(true) == skill.icon &&
                         MageSkillRules.SingleTargetPowerUnits(skill, 10, true) == MageSkillRules.SingleTargetPowerUnits(skill, 10, false),
-                        "retired rift bloom cannot affect combat or visuals");
+                        "retired bloom cannot affect combat or visuals");
                     continue;
                 }
                 Check(skill.bloomName!="미정" && skill.bloomIcon!=null && skill.bloomPrefab!=null &&

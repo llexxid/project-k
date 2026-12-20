@@ -23,7 +23,6 @@ namespace KingdomIdle.UGUI
                 MageSpellKind.Lightning => "뇌운을 모아 넓은 범위에 거대한 벼락을 내립니다.",
                 MageSpellKind.IceSpike => "적이 하나면 거대한 빙정으로 타격하고, 여러 적이면 얼음 송곳을 두 차례 생성합니다.",
                 MageSpellKind.ArcaneVolley => "거대한 운석으로 타격한 뒤 붉은 균열 장판으로 지속 피해를 주고 적을 감속합니다.",
-                MageSpellKind.FireTornado => "불새를 불러 가까운 적을 추적합니다.",
                 MageSpellKind.Sanctuary => "성역 안에서 체력 비율이 낮은 두 명을 회복합니다.",
                 _ => skill.description
             };
@@ -42,8 +41,6 @@ namespace KingdomIdle.UGUI
                 return $"적 한 명 {primary}\n송곳 하나당 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
             if (skill.spellKind==MageSpellKind.Sanctuary)
                 return $"주 대상 회복 {primary}\n추가 회복 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
-            if (skill.spellKind == MageSpellKind.FireTornado)
-                return $"날갯짓당 피해 {primary} · {MageSkillRules.PhoenixBeats}회";
             return $"1회 {unit} {primary}";
         }
 
@@ -56,7 +53,6 @@ namespace KingdomIdle.UGUI
                 MageSpellKind.Lightning => "벼락 1회 · 준비 시간 2초",
                 MageSpellKind.IceSpike => "빙정 1개 또는 얼음 송곳 8개씩 2회",
                 MageSpellKind.ArcaneVolley => "운석 1회 · 균열 3.5초",
-                MageSpellKind.FireTornado => $"날갯짓 {hits}회 · {skill.bloomDuration:0.#}초",
                 MageSpellKind.Sanctuary => $"회복 {hits}회 · {skill.tickInterval:0.#}초마다",
                 _ => $"{unit} {hits}회"
             } : $"{unit} {hits}회";
@@ -70,7 +66,7 @@ namespace KingdomIdle.UGUI
         {
             if (awakening >= skill.maxAwakeningLevel) return "";
             int next = awakening + 1;
-            long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PartyAttack : 0;
+            long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PermanentPartyAttack : 0;
             long before = MageTowerManager.EffectivePower(skill, enhance, awakening, partyAttack);
             long after = MageTowerManager.EffectivePower(skill, enhance, next, partyAttack);
             bool activates = skill.SupportsBloom && next == MageSkillRules.BloomAwakening;

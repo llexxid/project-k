@@ -117,7 +117,14 @@ public static class MageSkillAssetPreparation
             string folder="Assets/MageTower/SO/"+keys[id];EnsureFolder(folder);
             string path=folder+"/MageTowerSkill_"+keys[id]+".asset";
             var skill=AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>(path);
-            if(skill==null){skill=ScriptableObject.CreateInstance<MageTowerSkillSO>();AssetDatabase.CreateAsset(skill,path);}
+            if(skill==null)
+            {
+                skill=ScriptableObject.CreateInstance<MageTowerSkillSO>();
+                // 공격형은 SO 기본값을 쓰고, 기존 에셋의 수동 설정은 재생성 시에도 보존한다.
+                if((MageSpellKind)id==MageSpellKind.Sanctuary)
+                    skill.criticalChance=skill.bloomCriticalChance=skill.criticalDamage=0;
+                AssetDatabase.CreateAsset(skill,path);
+            }
             skill.id=id;skill.nameEng=keys[id];skill.nameKor=names[id];skill.spellKind=(MageSpellKind)id;
             skill.description=descriptions[id];
             skill.basePower=powers[id];skill.baseCooldown=cooldowns[id];skill.baseHits=hits[id];skill.radius=radii[id];skill.tickInterval=ticks[id];skill.duration=hits[id]*ticks[id];skill.maxTargets=caps[id];
@@ -136,7 +143,7 @@ public static class MageSkillAssetPreparation
             skill.bloomSecondaryPrefab=id==3?crater:null;
             ConfigureBloom(skill);
             skill.icon=InstallIcon(skill,keys[id],id);
-            skill.bloomIcon=InstallBloomIcon(keys[id]);
+            skill.bloomIcon=skill.SupportsBloom ? InstallBloomIcon(keys[id]) : null;
             string[] sounds={"Lightning_SFX","Ice_Spike_SFX","Fire_Tornado_SFX","Charge_Shot_SFX","Water_Splash_SFX","Ice_Block_SFX","Slash_Attack_SFX","Parrying_SFX","Fire_Tornado_SFX","Charge_Shot_SFX"};
             skill.sfxName=sounds[id];
             EditorUtility.SetDirty(skill);skills.Add(skill);
@@ -152,10 +159,10 @@ public static class MageSkillAssetPreparation
             foreach(var pair in new[]{(10,30f),(20,15f),(50,5f)})table.rewards.Add(new GachaRewardEntry{nameKor="비전 지식 "+pair.Item1+"개",rewardType=eGachaRewardType.Currency,currency=eCurrency.ArcaneKnowledge,amount=pair.Item1,weight=pair.Item2});
             EditorUtility.SetDirty(table);
         }
-        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 5 distinct blooms, 2 provisional blooms, 1 base only; existing IDs and icon GUIDs preserved.");
+        AssetDatabase.SaveAssets();Debug.Log("Mage catalog: 8 skills, 4 distinct blooms, 2 provisional blooms, 2 base only.");
     }
 
-    // Refresh the two summons and retire the experimental rift variation without rebuilding the roster, icons or gacha tables.
+    // Refresh Dawn and clear the retired variants without rebuilding the roster, icons or gacha tables.
     public static void RefreshBlooms()
     {
         var registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
@@ -165,7 +172,7 @@ public static class MageSkillAssetPreparation
         {
             var skill = registry.skills.Single(s => s != null && s.spellKind == kind && s.id == (int)kind);
             ConfigureBloom(skill);
-            if (skill.SupportsBloom) skill.bloomIcon = InstallBloomIcon(kind.ToString());
+            skill.bloomIcon = skill.SupportsBloom ? InstallBloomIcon(kind.ToString()) : null;
             EditorUtility.SetDirty(skill);
         }
         AssetDatabase.SaveAssets();
@@ -179,17 +186,6 @@ public static class MageSkillAssetPreparation
     {
         switch (skill.spellKind)
         {
-            case MageSpellKind.FireTornado:
-                skill.bloomName = "불새의 부름";
-                skill.bloomDescription = "1.2초마다 주변 적을 최대 3명까지 불태웁니다.\n공격 반경 2배 · 총 6회";
-                skill.bloomPowerMultiplier = 2.88f;
-                skill.bloomAreaPowerMultiplier = 0;
-                skill.bloomRadius = skill.radius * 2;
-                skill.bloomTickInterval = 1.2f;
-                skill.bloomDuration = MageSkillRules.PhoenixBeats * skill.bloomTickInterval;
-                skill.bloomPrefab = Vfx("FireBloomField", BloomLayer(Bloom.Pyre), BloomLayer(Bloom.Bird));
-                skill.bloomSecondaryPrefab = Vfx("FireBloomBurst", BloomLayer(Bloom.Flare), BloomLayer(Bloom.Plumes));
-                break;
             case MageSpellKind.Sanctuary:
                 skill.bloomName = "새벽의 성역";
                 skill.bloomDescription = "날갯짓마다 기본 회복량의 110%와 55%를 각각 회복합니다.";
@@ -198,12 +194,15 @@ public static class MageSkillAssetPreparation
                 skill.bloomPrefab = BuildSanctuary(true);
                 skill.bloomSecondaryPrefab = Vfx("DawnBloomPulse", BloomLayer(Bloom.Heal));
                 break;
+            case MageSpellKind.FireTornado:
             case MageSpellKind.VoidRift:
                 skill.bloomName = "";
                 skill.bloomDescription = "";
                 skill.bloomPowerMultiplier = 1;
                 skill.bloomAreaPowerMultiplier = 0;
                 skill.bloomRadius = skill.radius;
+                skill.bloomDuration = 3.5f;
+                skill.bloomTickInterval = .5f;
                 skill.bloomPrefab = skill.bloomSecondaryPrefab = null;
                 break;
         }
@@ -258,10 +257,13 @@ public static class MageSkillAssetPreparation
             if(previous.StartsWith("Assets/Generated/ComfyUI/MageTower/",StringComparison.Ordinal))
             {string error=AssetDatabase.MoveAsset(previous,target);if(!string.IsNullOrEmpty(error))throw new IOException(error);}
         }
-        string source=id==0?Generated+"/pilot-finish/core-resize/0.png":Generated+"/icons/"+id.ToString("00")+"-"+key+"/icon48.png";
-        if(id==3) source="AI/comfyui/mage-skills/20260916-combat/Starfall-v1/icon48.png";
-        if(key=="VenomMist" || key=="StoneSeal" || key=="Sanctuary") source="AI/comfyui/mage-skills/20260918-playability/v2/"+key+(target.Contains("_Bloom")?"_Bloom":"")+".png";
-        if(id==0 || id==3) source="AI/comfyui/mage-vfx/revision6/icons/"+key+".png";
+        string source=id switch
+        {
+            0 => "AI/comfyui/mage-skills/20261001-lightning/Lightning.png",
+            3 => "AI/comfyui/mage-vfx/revision6/icons/"+key+".png",
+            4 or 5 or 7 => "AI/comfyui/mage-skills/20260918-playability/v2/"+key+".png",
+            _ => Generated+"/icons/"+id.ToString("00")+"-"+key+"/icon48.png"
+        };
         CopyChanged(source,target);AssetDatabase.ImportAsset(target,ImportAssetOptions.ForceSynchronousImport);
         var importer=(TextureImporter)AssetImporter.GetAtPath(target);
         importer.textureType=TextureImporterType.Sprite;importer.spriteImportMode=SpriteImportMode.Single;importer.spritePixelsPerUnit=48;

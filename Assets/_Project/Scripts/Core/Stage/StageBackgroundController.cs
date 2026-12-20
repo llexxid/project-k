@@ -29,7 +29,7 @@ public sealed class StageBackgroundController : MonoBehaviour
         // 특수 지형을 벗어나면 이 장에서 사용하던 일반 배경을 복원한다.
         if (isCurrentWave != null && string.IsNullOrEmpty(preset)) _previous.TryGetValue(pool, out preset);
         var selected = ChoosePreset(pool, choices, preset);
-        var pending = RemoteContentStartup.LoadStagePrefab(selected.PresetId);
+        var pending = Addressables.LoadAssetAsync<GameObject>(selected.PresetId);
         bool adopted = false;
         try
         {

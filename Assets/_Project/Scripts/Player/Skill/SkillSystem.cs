@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using KingdomIdle.Combat;
+using Scripts.Monster;
 using UnityEngine;
 
 /// <summary>
@@ -80,11 +82,26 @@ public class SkillSystem
         }
     }
 
-    public void HandleProjectileRelease()
+    internal bool HasActiveSpecial
+    {
+        get
+        {
+            foreach (var skill in _specials)
+                if (skill.IsActive) return true;
+            return false;
+        }
+    }
+
+    internal void CancelCast()
+    {
+        foreach (var skill in _specials) skill.CancelCast();
+    }
+
+    internal void HandleProjectileRelease(Monster target, in AttackSnapshot attack, in CombatSet set)
     {
         if (_basicAttack is BasicAttackProjectile projectileSkill)
         {
-            projectileSkill.OnProjectileRelease();
+            projectileSkill.OnProjectileRelease(target, attack, set);
         }
     }
     public void ReleaseResources()
@@ -99,11 +116,11 @@ public class SkillSystem
         switch (cfg.type)
         {
             case BasicAttackType.Single:
-                return new BasicAttackSingle(_player, cfg.range, cfg.cooldown, cfg.damageMultiplier);
+                return new BasicAttackSingle(_player, cfg.range, cfg.damageMultiplier);
             case BasicAttackType.Rect:
-                return new BasicAttackRect(_player, cfg.range, cfg.halfWidth, cfg.halfHeight, cfg.cooldown, cfg.damageMultiplier);
+                return new BasicAttackRect(_player, cfg.range, cfg.halfWidth, cfg.halfHeight, cfg.damageMultiplier);
             case BasicAttackType.Projectile:
-                return new BasicAttackProjectile(_player, cfg.range, cfg.cooldown, cfg.aoeRadius, cfg.projectileSpeed, cfg.damageMultiplier);
+                return new BasicAttackProjectile(_player, cfg.range, cfg.aoeRadius, cfg.projectileSpeed, cfg.damageMultiplier);
         }
         return null;
     }
@@ -144,29 +161,43 @@ public class SkillSystem
     // ────────────────────────────────────────────
     public bool TryExecuteSkills()
     {
-        if (Time.time < _busyUntil) return false;
+        if (Time.time < _busyUntil || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled) return false;
+        var set = CombatSet.Capture();
+        if (!set.IsCurrent) return false;
+        int life = _player.LifeGeneration;
+        var target = _player.CurrentTarget;
+        int generation = _player.TargetGeneration;
+        int serial = _player.BasicAttackSerial;
+        var basic = _basicAttack;
+        long now = CombatMotion.NowUs;
+        if (_player.Combatant.Effects.NowUs < now) _player.Combatant.Tick(now);
+        if (target != null && target.AllocGen == generation) target.AdvanceCombat();
+        if (_player == null || !_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || life != _player.LifeGeneration ||
+            !set.IsCurrent || basic != _basicAttack || serial != _player.BasicAttackSerial ||
+            !ReferenceEquals(target, _player.CurrentTarget) || generation != _player.TargetGeneration) return false;
+        var restricted = _player.Combatant.Effects.Restrictions;
 
         // 스페셜 스킬 우선 (IsSelfTriggered가 아닌 것만)
         for (int i = 0; i < _specials.Count; i++)
         {
             var skill = _specials[i];
-            if (skill.IsSelfTriggered) continue;
+            if (skill.IsSelfTriggered || (restricted & ControlRestriction.Skill) != 0) continue;
             if (skill.IsReady && skill.CanExecute())
             {
                 float busy = skill.Execute();
-                _busyUntil = Time.time + busy;
+                if (i < _specials.Count && _specials[i] == skill) _busyUntil = Time.time + busy;
                 return true;
             }
         }
 
         // 스페셜 스킬이 활성 상태(애니메이션 재생 중)이면 기본공격 차단
-        for (int i = 0; i < _specials.Count; i++)
-            if (_specials[i].IsActive) return false;
+        if (HasActiveSpecial) return false;
 
         // 기본공격
-        if (_basicAttack != null && _basicAttack.IsReady && _basicAttack.CanExecute())
+        if ((restricted & ControlRestriction.Attack) == 0 && _basicAttack != null && _basicAttack.IsReady && _basicAttack.CanExecute())
         {
-            float busy = _basicAttack.Execute();
+            float busy = basic.Execute();
+            if (busy <= 0f || basic != _basicAttack) return false;
             _busyUntil = Time.time + busy;
             return true;
         }
@@ -184,14 +215,20 @@ public class SkillSystem
         for (int i = 0; i < _specials.Count; i++)
         {
             var skill = _specials[i];
+            int life = _player.LifeGeneration;
             skill.Tick();
+            if (_player == null || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled || life != _player.LifeGeneration ||
+                i >= _specials.Count || _specials[i] != skill) return;
 
-            // 자기 트리거 스킬 (IronWill 등) — BT 밖에서도 발동
-            if (skill.IsSelfTriggered && skill.IsReady && skill.CanExecute()
-                && Time.time >= _busyUntil)
+            if (!skill.IsSelfTriggered || !skill.IsReady || Time.time < _busyUntil ||
+                (_player.Combatant.Effects.Restrictions & ControlRestriction.Skill) != 0) continue;
+            var set = CombatSet.Capture();
+            if (set.IsCurrent && skill.CanExecute() && set.IsCurrent &&
+                _player != null && _player.isActiveAndEnabled && !_player.Combatant.Health.IsDead && life == _player.LifeGeneration &&
+                i < _specials.Count && _specials[i] == skill)
             {
                 float busy = skill.Execute();
-                _busyUntil = Time.time + busy;
+                if (i < _specials.Count && _specials[i] == skill) _busyUntil = Time.time + busy;
             }
         }
     }
