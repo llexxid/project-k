@@ -17,7 +17,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     //Public Property
     public User User => _user;
-    public Combatant Combatant { get; } = new(CombatMotion.RollCritical);
+    public Combatant Combatant { get; } = new();
     public ePlayerAction CurrentAction => _currentAction; 
     public ulong damage => (ulong)Combatant.Stats.Final.Attack;
     public Vector3 targetPos => VfxFootPosition;

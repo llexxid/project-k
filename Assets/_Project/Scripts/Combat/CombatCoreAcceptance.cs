@@ -33,10 +33,8 @@ namespace KingdomIdle.Combat
             Check(!target.ApplyHit(new AttackSnapshot(30, 1, 10, 150, true), out var monster) &&
                 !monster.IsCritical && !target.ApplyHit(attack, out var stale) && stale.Damage == 0 &&
                 index == 3 && hits == 5, "D3 no roll for monster or dead target");
-            bool rejected = false;
-            try { caster.ApplyHit(attack, out _); }
-            catch (InvalidOperationException) { rejected = true; }
-            Check(rejected && caster.Health.CurrentHP == 100, "D3 missing random provider");
+            Check(!caster.ApplyHit(attack, out var rolled) && caster.Health.IsDead &&
+                rolled.Damage == (rolled.IsCritical ? 225UL : 150UL), "D3 default random provider");
         }
 
         private static void CheckHealth()

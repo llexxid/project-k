@@ -21,8 +21,6 @@ namespace KingdomIdle.Combat
         public static long DurationUs(float seconds) =>
             checked((long)System.Math.Round(seconds * 1_000_000d, System.MidpointRounding.AwayFromZero));
 
-        public static decimal RollCritical() => Random.Range(0, 1_000_000) / 10_000m;
-
         public static readonly List<Player> Players = new(3);
         public static readonly List<Monster> Monsters = new(24);
         public const float PlayerRadius = .27f;
