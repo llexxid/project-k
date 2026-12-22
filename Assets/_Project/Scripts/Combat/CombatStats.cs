@@ -207,6 +207,19 @@ namespace KingdomIdle.Combat
         internal bool SetInput(in CombatStatInput input) =>
             (Profile.MaxHP == 0 || !input.SameInput(Input)) && Commit(input, _permanent, _all, _differentSources, true);
 
+        internal void ValidateActivation(IReadOnlyList<StatModifier> modifiers, long candidate, long winner, bool profile)
+        {
+            Totals totals = default;
+            for (int i = 0; i < modifiers.Count; i++)
+            {
+                var modifier = modifiers[i];
+                if (modifier.InstanceId == winner) continue;
+                if (modifier.InstanceId == candidate || (profile ? modifier.Profile : modifier.Final))
+                    totals.Add(modifier);
+            }
+            totals.Evaluate(Input);
+        }
+
         // 출처는 효과에만 보관한다. 한 묶음의 변경을 모두 계산한 뒤에만 캐시를 교체한다.
         internal bool ReplaceModifiers(IReadOnlyList<StatModifier> active, bool permanentChanged)
         {

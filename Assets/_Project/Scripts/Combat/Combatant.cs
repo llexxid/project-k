@@ -61,11 +61,9 @@ namespace KingdomIdle.Combat
         public void SetInput(in CombatStatInput input)
         {
             if (Changing) { Stats.Stage(input); return; }
-            var previous = Health.Values;
-            if (previous.maximum == 0) { Initialize(input); return; }
-            if (!Stats.SetInput(input)) return;
-            Health.AdjustMaximum(previous.maximum, false);
-            Publish(previous, true, false);
+            if (Stats.Final.MaxHP == 0) { Initialize(input); return; }
+            if (Stats.Input.SameInput(input)) return;
+            using (BeginPermanentChange()) Stats.Stage(input);
         }
 
         public readonly struct PermanentChange : IDisposable
@@ -108,7 +106,8 @@ namespace KingdomIdle.Combat
             effects = Effects.HasChanges;
             try
             {
-                if (effects) changed = Effects.Commit(true);
+                bool recheck = !_original.SameInput(Stats.Input) && Effects.HasSuppressedStats();
+                if (effects || recheck) changed = Effects.Commit(true, recheck);
                 else
                 {
                     var input = Stats.Input;

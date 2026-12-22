@@ -755,6 +755,81 @@ namespace KingdomIdle.Combat
             Check(actor.Health.CurrentHP == 60 && effects.ActiveEffects.Count == 0, "T3 failed replacement original expiry");
         }
 
+        private static void CheckSuppressedOverflow()
+        {
+            foreach (bool replace in new[] { false, true })
+            {
+                var actor = Actor();
+                var effects = actor.Effects;
+                long winner = effects.Apply(Candidate(1, Second, Damage(10)), new EffectContext(1, strength: 3));
+                long prior = replace ? effects.Apply(Candidate(2, 2 * Second, Damage(5)), new EffectContext(2, strength: 1)) : 0;
+                actor.Tick(800000);
+                bool rejected = false;
+                try
+                {
+                    effects.Apply(Candidate(2, 3 * Second,
+                        StatusEffectAction.Stat(CombatStat.Attack, StatOperation.Flat, long.MaxValue)),
+                        new EffectContext(2, strength: 2));
+                }
+                catch (OverflowException) { rejected = true; }
+                Check(rejected && effects.ActiveEffects.Count == (replace ? 2 : 1) &&
+                    effects.Find(StatusType.Poison).InstanceId == winner && actor.Health.CurrentHP == 100,
+                    "T3 reject invalid suppressed candidate");
+                actor.Tick(Second);
+                Check(actor.Health.CurrentHP == 90 && (effects.Find(StatusType.Poison)?.InstanceId ?? 0) == prior,
+                    "T3 rejected candidate retains winner tick and previous ID");
+                actor.Tick(2 * Second);
+                Check(actor.Health.CurrentHP == (replace ? 85 : 90) && effects.ActiveEffects.Count == 0,
+                    "T3 rejected candidate retains previous schedule");
+            }
+
+            var unit = Actor();
+            StatusEffectAction Attack(long value) => StatusEffectAction.Stat(CombatStat.Attack, StatOperation.Flat, value);
+            unit.Effects.Apply(Temporary(3 * Second, Attack(10)), new EffectContext(0));
+            unit.Effects.Apply(Candidate(1, Second, Attack(20)), new EffectContext(1, strength: 3));
+            bool overflow = false;
+            try
+            {
+                unit.Effects.Apply(Candidate(2, 2 * Second, Attack(long.MaxValue - 100)), new EffectContext(2, strength: 1));
+            }
+            catch (OverflowException) { overflow = true; }
+            Check(overflow, "T3 suppressed candidate includes unrelated active contributions");
+            unit.Effects.Apply(Candidate(2, 2 * Second, Attack(long.MaxValue - 110)), new EffectContext(2, strength: 1));
+            unit.Tick(Second);
+            Check(unit.Stats.Final.Attack == long.MaxValue, "T3 suppressed candidate excludes its own winner");
+
+            foreach (bool batch in new[] { false, true })
+            {
+                var actor = Actor();
+                var effects = actor.Effects;
+                effects.Apply(Candidate(1, Second, Damage(10)), new EffectContext(1, strength: 2));
+                long prior = effects.Apply(Candidate(2, 2 * Second, Attack(long.MaxValue - 100), Damage(5)),
+                    new EffectContext(2, strength: 1));
+                actor.Tick(800000);
+                var input = actor.Stats.Input;
+                input.EquipmentAttack = 1;
+                bool rejected = false;
+                try
+                {
+                    if (batch)
+                    {
+                        using (actor.BeginPermanentChange()) actor.SetInput(input);
+                    }
+                    else actor.SetInput(input);
+                }
+                catch (OverflowException) { rejected = true; }
+                Check(rejected && actor.Stats.Input.EquipmentAttack == 0 && actor.Stats.Profile.Attack == 100 &&
+                    actor.Stats.Final.Attack == 100 && actor.Health.CurrentHP == 100 && !actor.Changing,
+                    "T7 rejected equipment leaves suppressed candidate and input intact");
+                actor.Tick(Second);
+                Check(actor.Health.CurrentHP == 90 && effects.Find(StatusType.Poison).InstanceId == prior &&
+                    actor.Stats.Final.Attack == long.MaxValue, "T7 rejected equipment retains winner tick and exact bound");
+                actor.Tick(2 * Second);
+                Check(actor.Health.CurrentHP == 85 && actor.Stats.Final.Attack == 100 && effects.ActiveEffects.Count == 0,
+                    "T7 resumed candidate retains schedule");
+            }
+        }
+
         private static void CheckSuppressedReplacement()
         {
             var actor = Actor();
@@ -967,6 +1042,7 @@ namespace KingdomIdle.Combat
             CheckReplacement();
             CheckSuppressedReplacement();
             CheckCandidateRollback();
+            CheckSuppressedOverflow();
             CheckDueReplacement();
             CheckProfileCompetition();
             CheckMaximumChanges();

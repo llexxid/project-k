@@ -88,9 +88,38 @@ namespace KingdomIdle.Combat
             return true;
         }
 
-        // 같은 시각에 끝난 효과와 되살아난 후보를 모두 반영한 후 스탯을 한 번만 계산한다.
-        internal bool Commit(bool permanent)
+        // 억제된 후보의 계산 오류도 등록 시점에 거부해야 승자 만료와 마지막 Tick이 막히지 않는다.
+        private void ValidateSuppressed(StatusEffectInstance candidate, bool profile)
         {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var winner = _items[i];
+                if (winner.Policy != StackPolicy.Strongest || !(profile ? winner.ProfileSelected : winner.Selected) ||
+                    !Matches(winner, candidate.Scope, candidate.Definition, candidate.SourceId)) continue;
+                _owner.Stats.ValidateActivation(_modifiers, candidate.InstanceId, winner.InstanceId, profile);
+                return;
+            }
+        }
+
+        internal bool HasSuppressedStats()
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var item = _items[i];
+                if (item.Removed || item.Policy != StackPolicy.Strongest ||
+                    item.Active && (!item.Permanent || item.ProfileActive)) continue;
+                var actions = item.Definition.Actions;
+                for (int j = 0; j < actions.Count; j++)
+                    if (actions[j].Kind == EffectActionKind.Stat) return true;
+            }
+            return false;
+        }
+
+        // 같은 시각에 끝난 효과와 되살아난 후보를 모두 반영한 후 스탯을 한 번만 계산한다.
+        internal bool Commit(bool permanent, bool inputChanged = false)
+        {
+            // 입력 변경과 상시 효과 추가 때만 기존 후보까지 검사한다. 단순 해제·만료는 막지 않는다.
+            int validateFrom = inputChanged || permanent && _items.Count > _changeStart ? 0 : _changeStart;
             _modifiers.Clear();
             CombatState state = 0;
             ControlRestriction restrictions = 0;
@@ -105,7 +134,8 @@ namespace KingdomIdle.Combat
                 bool selectionChanged = item.Selected != item.Active || item.ProfileSelected != item.ProfileActive;
                 if (selectionChanged) VisibleChanges = true;
                 var actions = item.Definition.Actions;
-                if (!item.Selected && !item.ProfileSelected && !selectionChanged) continue;
+                bool validate = i >= validateFrom && !item.Removed;
+                if (!item.Selected && !item.ProfileSelected && !selectionChanged && !validate) continue;
                 if (item.Selected && item.Status != StatusType.None)
                     state |= (CombatState)(1 << ((int)item.Status - 1));
                 for (int j = 0; j < actions.Count; j++)
@@ -114,7 +144,7 @@ namespace KingdomIdle.Combat
                     if (action.Kind == EffectActionKind.Stat)
                     {
                         if (selectionChanged) modifiersChanged = true;
-                        if (item.Selected || item.ProfileSelected)
+                        if (item.Selected || item.ProfileSelected || validate)
                             _modifiers.Add(new StatModifier(item.InstanceId, action.Target, action.Operation, action.Value,
                                 item.Permanent, item.ProfileSelected, item.Selected));
                         continue;
@@ -126,6 +156,13 @@ namespace KingdomIdle.Combat
                         case EffectActionKind.Shield: if (!item.Active) shield = (long)action.Value; break;
                     }
                 }
+            }
+            for (int i = validateFrom; i < _items.Count; i++)
+            {
+                var candidate = _items[i];
+                if (candidate.Removed || candidate.Policy != StackPolicy.Strongest) continue;
+                if (!candidate.Selected) ValidateSuppressed(candidate, false);
+                if (candidate.Permanent && !candidate.ProfileSelected) ValidateSuppressed(candidate, true);
             }
             bool changed = modifiersChanged && _owner.Stats.ReplaceModifiers(_modifiers, permanent);
             if ((state & CombatState.Shield) == 0) _owner.Health.ClearShield();
@@ -148,6 +185,7 @@ namespace KingdomIdle.Combat
                     item.PendingDueIndex = -1;
                 }
             }
+            _changeStart = _items.Count;
             HasChanges = false;
             Schedule();
             return changed;

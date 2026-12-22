@@ -96,6 +96,8 @@ namespace KingdomIdle.Combat
             Check(!monster.HasTaunt&&!Visible(monster,"Taunt"),"Taunt owner death clears its indicator");
             Check(!effect.gameObject.activeSelf,"Healing visual releases on recipient death");
             player.Revive();
+            // 부활로 재개된 AI가 풀 재사용 검사 중 새 도발을 걸지 않도록 한다.
+            player.playerOrder.InterruptBT();
             Check(!monster.HasTaunt,"Revival cannot restore stale taunt ownership");
             monster.AdvanceCombat();
             effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 10000000, .25m), venom);

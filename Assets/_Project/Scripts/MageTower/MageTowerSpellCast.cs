@@ -467,11 +467,18 @@ namespace KingdomIdle.MageTower
             Sound(.75f,.78f,"Fire_Tornado_SFX"); ImpactShake(9, .28f);
             Area(_initial, _skill.bloomRadius, _attack.Coefficient, ground: true);
             float nextTick = Time.time;
-            while (Valid && CombatMotion.NowUs < groundEndUs)
+            long lastContactUs = -1;
+            while (Valid)
             {
-                bool damageTick = Time.time >= nextTick;
-                MeteorGround(damageTick, groundEndUs - CombatMotion.NowUs);
-                if (damageTick) nextTick += _skill.bloomTickInterval;
+                long nowUs = CombatMotion.NowUs;
+                if (nowUs >= groundEndUs) break;
+                if (nowUs != lastContactUs)
+                {
+                    lastContactUs = nowUs;
+                    bool damageTick = Time.time >= nextTick;
+                    MeteorGround(damageTick, groundEndUs - nowUs);
+                    if (damageTick) nextTick += _skill.bloomTickInterval;
+                }
                 yield return null;
             }
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
