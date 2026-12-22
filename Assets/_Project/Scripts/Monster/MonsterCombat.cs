@@ -385,7 +385,7 @@ namespace Scripts.Monster
             if (!Combatant.Health.IsDead)
             {
                 Vector2 feet = FootPosition;
-                Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(transform, BodyRadius, .8f);
+                Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(this, feet, BodyRadius, .8f);
                 // Opt-in ranged actors keep their entire body on screen, including during an attack.
                 if (!IsAttackLocked || _retreatAfterAttack || _usesTongueAttack)
                 {

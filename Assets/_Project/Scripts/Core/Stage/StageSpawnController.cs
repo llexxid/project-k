@@ -61,11 +61,10 @@ public class StageSpawnController
                 spawner.ReleaseMonster(entry.MonsterType, monster);
                 throw new InvalidOperationException("Battle could not be committed.");
             }
-            bool boss = entry.IsBoss;
-            monster.SetSpawnInfo(entry.MonsterType, info._dropTableNumber);
-            monster.ApplyBalance(entry.Combat.Numbers, boss, d.Type == eStageType.GoldDungeon, entry.Combat.MoveSpeed, entry.Combat.AttackIntervalSec, entry.Combat.Defense);
+            monster.Init(entry, info._dropTableNumber, d.Type == eStageType.GoldDungeon);
             HpBarManager.Instance?.Bind(monster);
-            _session.RegisterMonster(monster); if (boss) _boss = monster;
+            _session.RegisterMonster(monster);
+            if (monster.IsBalanceBoss) _boss = monster;
             _queue.Dequeue(); _spawned++; _wait = 0;
             if (d.Encounter.ResetTimerPerEnemy) _session.SetTimeLimit(d.TimeLimitSec);
         }

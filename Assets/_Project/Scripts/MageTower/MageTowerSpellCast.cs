@@ -27,16 +27,13 @@ namespace KingdomIdle.MageTower
         private readonly (StatusEffectDefinition definition, EffectContext context) _meteorSlow;
         private readonly Vector3 _initial;
         private readonly List<MonsterTarget> _targets = new(32);
-        private readonly List<MonsterTarget> _lineTargets = new(16);
         private readonly List<(PooledSpellVfx effect, int generation)> _visuals = new(24);
-        private readonly List<Vector3> _boltContacts = new(5);
         private struct FallingStar
         {
             public Vector3 Start, End;
             public PooledSpellVfx Visual;
             public float Age;
         }
-        private readonly List<FallingStar> _stars = new(4);
         private bool _disposed;
 
         public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening, bool bloom, CombatSet set, Monster target, Vector3? position = null)
@@ -234,22 +231,22 @@ namespace KingdomIdle.MageTower
 #endif
         }
 
-        private Vector3 LightningContact(int index)
+        private Vector3 LightningContact(List<Vector3> contacts)
         {
             Vector3 contact = _initial;
-            if (index > 0)
+            if (contacts.Count > 0)
             {
                 float best = -1;
                 for (int attempt = 0; attempt < 16; attempt++)
                 {
                     var candidate = _initial + (Vector3)(UnityEngine.Random.insideUnitCircle * MageSkillRules.LightningScatterRadius);
                     float nearest = float.MaxValue;
-                    foreach (var previous in _boltContacts) nearest = Mathf.Min(nearest, (candidate - previous).sqrMagnitude);
+                    foreach (var previous in contacts) nearest = Mathf.Min(nearest, (candidate - previous).sqrMagnitude);
                     if (nearest > best) { best = nearest; contact = candidate; }
                     if (nearest >= .45f * .45f) break;
                 }
             }
-            _boltContacts.Add(contact);
+            contacts.Add(contact);
             return contact;
         }
 
@@ -287,12 +284,14 @@ namespace KingdomIdle.MageTower
                 yield return Delay(.75f);
             }
             else
+            {
+                var contacts = new List<Vector3>(5);
                 for (int i = 0; i < Hits && Valid; i++)
                 {
                     // Original ThunderEffects clip: OnHit at frame 2 / 12 fps starts
                     // the next bolt immediately, scattered around the first contact.
                     // Awakening extends this same chain; bloom keeps its own choreography.
-                    Vector3 contact = LightningContact(i);
+                    Vector3 contact = LightningContact(contacts);
                     Visual(_skill.prefab, contact, 5f / 12f);
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
                     MageSkillDiagnostics.Record(_skill.id, "bolt", i.ToString(), i + 1, false, contact);
@@ -302,6 +301,7 @@ namespace KingdomIdle.MageTower
                     ImpactShake(2.5f, .10f);
                     Area(contact, _skill.radius, 1m);
                 }
+            }
         }
 
         private IEnumerator Ice()
@@ -319,17 +319,18 @@ namespace KingdomIdle.MageTower
                 Hit(target, _attack.Coefficient);
                 yield return Delay(.9f); yield break;
             }
+            var lineTargets = _bloom ? new List<MonsterTarget>(16) : null;
             int volleys = _bloom ? 2 : 1, count = _bloom ? _skill.baseHits * 2 : Hits;
             for (int volley = 0; volley < volleys && Valid; volley++)
             {
-                _lineTargets.Clear();
+                lineTargets?.Clear();
                 for (int i = 0; i < count && Valid; i++)
                 {
                     Collect(_initial, 20, _targets); if (_targets.Count == 0) yield break;
                     var target = _targets[i % _targets.Count]; var position = target.Monster.FootPosition;
                     float spread = _bloom ? ((i / _targets.Count) % 3 - 1) * .14f : 0;
                     if (!GamePresentationSettings.LowSpec || i < 4) Visual(_skill.prefab, position + new Vector3(spread,0,0), .6f);
-                    if (_bloom) _lineTargets.Add(target);
+                    if (_bloom) lineTargets.Add(target);
                     else
                     {
                         yield return Delay(.17f);
@@ -341,7 +342,7 @@ namespace KingdomIdle.MageTower
                 if (_bloom)
                 {
                     yield return Delay(.17f); Sound(.6f,volley==0?1f:1.08f);
-                    foreach (var pending in _lineTargets) Hit(pending, _areaMultiplier);
+                    foreach (var pending in lineTargets) Hit(pending, _areaMultiplier);
                 }
                 yield return Delay(_bloom ? .38f : .4f);
             }
@@ -350,9 +351,10 @@ namespace KingdomIdle.MageTower
         private IEnumerator Volley()
         {
             const float flight = .48f;
+            var stars = new List<FallingStar>(4);
             int launched = 0;
             float nextLaunch = 0, clock = 0;
-            while (Valid && (launched < Hits || _stars.Count > 0))
+            while (Valid && (launched < Hits || stars.Count > 0))
             {
                 if (launched < Hits && clock >= nextLaunch)
                 {
@@ -366,29 +368,29 @@ namespace KingdomIdle.MageTower
                         if (MageTowerManager.IsValidAimPoint(candidate)) { end = candidate; break; }
                     }
                     Vector3 start = end + new Vector3(1.05f + (launched % 3 - 1) * .18f, 3.2f, 0);
-                    _stars.Add(new FallingStar { Start = start, End = end,
+                    stars.Add(new FallingStar { Start = start, End = end,
                         Visual = Visual(_skill.prefab, start, flight + .2f) });
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
                     MageSkillDiagnostics.Record(_skill.id, "star-launch", "ground", launched, false, end);
 #endif
                     launched++; nextLaunch += Mathf.Max(.12f, _skill.tickInterval);
                 }
-                for (int i = _stars.Count - 1; i >= 0; i--)
+                for (int i = stars.Count - 1; i >= 0; i--)
                 {
-                    var star = _stars[i]; star.Age += Time.deltaTime;
+                    var star = stars[i]; star.Age += Time.deltaTime;
                     if (star.Visual != null)
                     {
                         star.Visual.transform.position = Vector3.Lerp(star.Start, star.End, Mathf.Clamp01(star.Age / flight));
                         var heading = star.End - star.Start;
                         star.Visual.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(heading.y, heading.x) * Mathf.Rad2Deg + 135);
                     }
-                    if (star.Age < flight) { _stars[i] = star; continue; }
+                    if (star.Age < flight) { stars[i] = star; continue; }
                     Visual(_skill.secondaryPrefab, star.End, .42f);
                     Area(star.End, _skill.radius, 1m, ground: true);
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
                     MageSkillDiagnostics.Record(_skill.id, "star-impact", "ground", 0, false, star.End);
 #endif
-                    star.Visual?.Release(); _stars.RemoveAt(i);
+                    star.Visual?.Release(); stars.RemoveAt(i);
                 }
                 yield return null; clock += Time.deltaTime;
             }

@@ -187,28 +187,42 @@ namespace Scripts.Monster
 
 		public void Init(eMonsterType monsterType, MonsterStat stat, long droptable_number)
 		{
-			SetSpawnInfo(monsterType, droptable_number);
-			InitializeCombatant(stat);
-		}
-
-		internal void SetSpawnInfo(eMonsterType type, long dropTable)
-		{
-			_type = type;
-			_dropTableNumber = dropTable;
-		}
-
-		private void InitializeCombatant(MonsterStat stat, long defense = 0)
-		{
-			int generation = AllocGen;
-			Combatant.Initialize(new CombatStatInput
+			InitializeCombatant(monsterType, droptable_number, new CombatStatInput
 			{
-				IsMonster = true,
 				MaxHP = stat._hp,
-				Defense = defense,
 				Attack = checked((long)stat._atk),
 				MoveSpeed = (float)stat._moveSpeed,
 				AttackInterval = (float)stat._atkSpeed
 			}, stat._extraHp);
+		}
+
+		internal void Init(StageMonsterEntry entry, long dropTable, bool mimic)
+		{
+			var combat = entry.Combat;
+			var numbers = combat.Numbers;
+			if (numbers.Attack < 0) throw new OverflowException("Monster attack cannot be negative.");
+			BalanceReward = numbers;
+			IsBalanceBoss = entry.IsBoss;
+			Exp = numbers.Experience;
+			Ratio = 1;
+			_detectRadius = 8f;
+			InitializeCombatant(entry.MonsterType, dropTable, new CombatStatInput
+			{
+				MaxHP = numbers.HP,
+				Defense = combat.Defense,
+				Attack = numbers.Attack,
+				MoveSpeed = combat.MoveSpeed > 0 ? combat.MoveSpeed : mimic ? 1.2f : 1.5f,
+				AttackInterval = combat.AttackIntervalSec > 0 ? combat.AttackIntervalSec : IsBalanceBoss || mimic ? 1.5f : 1f
+			});
+		}
+
+		private void InitializeCombatant(eMonsterType type, long dropTable, CombatStatInput input, int extraHP = 0)
+		{
+			_type = type;
+			_dropTableNumber = dropTable;
+			input.IsMonster = true;
+			int generation = AllocGen;
+			Combatant.Initialize(input, extraHP);
 			if (generation != AllocGen) return;
 			CombatReady = true;
 			_firstAttackUs = _lastAttackUs = 0;
@@ -333,8 +347,6 @@ namespace Scripts.Monster
 		private void OnDead()
 #endif
 		{
-			foreach (var col in GetComponentsInChildren<Collider2D>())
-				col.enabled = false;
 			// Notify only after collision is disabled; observers may advance or recycle a wave.
 			var listeners = OnDeath; OnDeath = null; listeners?.Invoke(this);
 		}
@@ -353,16 +365,6 @@ namespace Scripts.Monster
 
         public bool IsBalanceBoss { get; private set; }
         public KingdomIdle.Balance.BalanceMath.Enemy BalanceReward { get; private set; }
-        public void ApplyBalance(KingdomIdle.Balance.BalanceMath.Enemy numbers, bool boss, bool mimic, float moveSpeed = 0, float attackIntervalSec = 0, long defense = 0)
-        {
-            BalanceReward = numbers; IsBalanceBoss = boss;
-            Exp = numbers.Experience; Ratio = 1;
-            // The prefab owns reach/projectile identity; stage data owns cadence and speed.
-            _detectRadius = 8f;
-            InitializeCombatant(new MonsterStat(numbers.HP, 0, checked((ulong)numbers.Attack),
-                moveSpeed > 0 ? moveSpeed : mimic ? 1.2 : 1.5,
-                attackIntervalSec > 0 ? attackIntervalSec : boss || mimic ? 1.5 : 1.0), defense);
-        }
 
 		// ── 넉백 ──
 		private Vector2 _knockbackVelocity;

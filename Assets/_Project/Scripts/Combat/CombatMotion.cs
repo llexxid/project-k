@@ -121,19 +121,19 @@ namespace KingdomIdle.Combat
             }
         }
 
-        public static Vector2 Separate(Transform actor, float radius, float speed)
+        public static Vector2 Separate(Component actor, Vector2 origin, float radius, float speed)
         {
-            var owner = actor.GetComponent<Player>();
-            Vector2 origin = owner != null ? owner.VfxFootPosition : actor.GetComponent<Monster>().FootPosition, push = Vector2.zero;
-            if (owner != null)
+            var owner = actor.transform;
+            Vector2 push = Vector2.zero;
+            if (actor is Player)
             {
                 foreach (var player in Players)
-                    if (player != null && !player.Combatant.Health.IsDead && player.transform != actor) Add(player.VfxFootPosition, PlayerRadius, player.transform.GetInstanceID());
+                    if (player != null && !player.Combatant.Health.IsDead && player.transform != owner) Add(player.VfxFootPosition, PlayerRadius, player.transform.GetInstanceID());
             }
             else
             {
                 foreach (var monster in Monsters)
-                    if (IsValidMonster(monster) && monster.transform != actor) Add(monster.FootPosition, monster.BodyRadius, monster.transform.GetInstanceID());
+                    if (IsValidMonster(monster) && monster.transform != owner) Add(monster.FootPosition, monster.BodyRadius, monster.transform.GetInstanceID());
             }
             return Vector2.ClampMagnitude(push, speed * Time.deltaTime);
 
@@ -142,7 +142,7 @@ namespace KingdomIdle.Combat
                 Vector2 delta = origin - other; delta.y *= 1.35f;
                 float distance = delta.magnitude, spacing = radius + otherRadius;
                 if (distance >= spacing) return;
-                if (distance < .001f) delta = actor.GetInstanceID() < otherId ? Vector2.left : Vector2.right;
+                if (distance < .001f) delta = owner.GetInstanceID() < otherId ? Vector2.left : Vector2.right;
                 else delta /= distance;
                 delta.y /= 1.35f;
                 push += delta * (spacing - distance) * .5f;

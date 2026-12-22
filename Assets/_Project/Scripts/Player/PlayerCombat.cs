@@ -26,7 +26,7 @@ public partial class Player
         if (!Combatant.Health.IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
         {
             Vector2 feet = VfxFootPosition;
-            Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(transform, CombatMotion.PlayerRadius, 1.2f)) - feet;
+            Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(this, feet, CombatMotion.PlayerRadius, 1.2f)) - feet;
             transform.position += new Vector3(delta.x, delta.y, 0);
         }
         CombatVfxOrder.ApplyBody(_bodyRenderer, VfxFootPosition.y, true);
