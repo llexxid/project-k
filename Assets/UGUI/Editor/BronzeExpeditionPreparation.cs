@@ -185,7 +185,13 @@ namespace KingdomIdle.UGUI.Editor
                 value.color = UguiTheme.TextPrimary;
             }
             Type(main.lblProfileLevel, 32);
-            if (main.lblProfileLevel != null) main.lblProfileLevel.color = UguiTheme.InfoInk;
+            if (main.lblProfileLevel != null)
+            {
+                main.lblProfileLevel.color = UguiTheme.InfoInk;
+                main.lblProfileLevel.enableAutoSizing = true;
+                main.lblProfileLevel.fontSizeMin = 26;
+                main.lblProfileLevel.fontSizeMax = 32;
+            }
             foreach (var button in new[] { main.btnHamburger, main.btnReincarnation })
             {
                 var label = button.transform.Find("Label")?.GetComponent<TMP_Text>();

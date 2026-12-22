@@ -121,7 +121,7 @@ namespace KingdomIdle.UGUI
             var state = LocalProgression.State;
             int bosses = RealmProgression.Bosses(state);
             int today = state.ReincarnationDay == LocalProgression.KstDay ? state.ReincarnationsToday : 0;
-            SetText(target.statusLabel, $"이번 회차 보스 {bosses:N0}명  ·  오늘 {3 - today}회 남음");
+            SetText(target.statusLabel, $"보스 {bosses:N0}회 처치  ·  오늘 환생 {3 - today}회 남음");
             target.statusLabel.color = UguiTheme.SuccessGreenBright;
             long level = preview.CurrentState.Level;
             long next = preview.NextState.Level;
@@ -132,9 +132,11 @@ namespace KingdomIdle.UGUI
                 var reward = RealmProgression.Preview(state);
                 string exp = next == BalanceMath.ReincarnationCap ? "최대 레벨" :
                     $"경험치 +{reward.Gain:N0}  ·  {reward.Remainder:N0}/{RealmProgression.NextExp((int)next):N0}";
+                long motes = state.Realm.Essence;
+                long draws = motes / 10 + (motes % 10 + reward.Essence) / 10;
                 SetText(target.infoLabel,
-                    $"환생 레벨  {level} → <color={GainColor}>{next}</color>   {exp}\n" +
-                    $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>   (유물 1개당 10개)\n" +
+                    $"<color={HeadingColor}>환생 Lv. {level} → {next}</color>     {exp}\n" +
+                    $"공격력·체력 +{next}%     시간의 티끌 <color={GainColor}>+{reward.Essence:N0}개</color>  ·  총 {draws:N0}회 뽑기 가능\n" +
                     ResetSummary());
                 target.confirmButton.interactable = state.PendingRealm == null || state.PendingRealm.Kind == RealmProgression.Rebirth;
                 if (!target.confirmButton.interactable) SetText(target.statusLabel, "이전 요청의 결과를 확인하고 있습니다.");
@@ -199,11 +201,18 @@ namespace KingdomIdle.UGUI
 
         internal static RealmPanel ShowCompletion(Protocol.Message.Dto.RealmStateDTO r, int level)
         {
-            var done = RealmPanel.Open("환생 완료",.49f);
-            RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   경험치 +{r.LastGainedExp:N0}\n왕국군 Lv. 1  ·  메인 {(r.Version >= 3 ? RealmProgression.StageName(r.CycleStartStage) : "1-1")}에서 출발합니다.",.04f,.135f,.92f,.21f,35,UguiTheme.Parchment);
-            TimeMoteIcon.Attach(RealmPanel.Box(done.Body,"Essence",.33f,.36f,.34f,.20f,Color.clear));
-            RealmPanel.Label(done.Body,$"시간의 티끌 +{r.LastGainedEssence:N0}개   ·   보유 {r.Essence:N0}개",.03f,.565f,.94f,.14f,35,UguiTheme.ActionGold);
-            RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.735f,.68f,.18f,()=>{ done.Close(); RelicCollection.Show(); },true);
+            var done = RealmPanel.Open("환생 완료",.54f);
+            string start = r.Version >= 3 ? RealmProgression.StageName(r.CycleStartStage) : "1-1";
+            string growth = level == BalanceMath.ReincarnationCap ? "최대 레벨" : $"경험치 +{r.LastGainedExp:N0}";
+            RealmPanel.Label(done.Body,$"환생 Lv. {level}   ·   {growth}",.04f,.117f,.92f,.09f,38,UguiTheme.ActionGold);
+            RealmPanel.Label(done.Body,$"메인 {start}에서 왕국군 Lv. 1로 출발합니다.",.04f,.21f,.92f,.07f,31,UguiTheme.Parchment);
+            var reward = RealmPanel.Frame(done.Body,"Reward",.068f,.315f,.864f,.244f,UguiTheme.Bronze,UguiTheme.InfoSurface);
+            TimeMoteIcon.Attach(RealmPanel.Box(reward,"Essence",.035f,.07f,.228f,.86f,Color.clear));
+            RealmPanel.Label(reward,$"시간의 티끌 +{r.LastGainedEssence:N0}개",.3f,.075f,.676f,.45f,38,UguiTheme.InfoInk,TMPro.TextAlignmentOptions.Left);
+            RealmPanel.Label(reward,$"보유 {r.Essence:N0}개   ·   {r.Essence/10:N0}회 뽑기 가능",.3f,.515f,.676f,.38f,30,UguiTheme.RoyalBlue,TMPro.TextAlignmentOptions.Left);
+            string hint = r.Version >= 3 ? "전투 유물은 메인 3-5부터 장착할 수 있습니다.\n패시브 유물은 얻는 즉시 적용됩니다." : "시간의 티끌 10개로 유물 1개를 뽑을 수 있습니다.";
+            RealmPanel.Label(done.Body,hint,.045f,.579f,.91f,.15f,29,UguiTheme.Parchment);
+            RealmPanel.ButtonAt(done.Body,"유물 뽑기",.16f,.766f,.68f,.156f,()=>{ done.Close(); RelicCollection.Show(); },true);
             return done;
         }
 
@@ -214,8 +223,8 @@ namespace KingdomIdle.UGUI
             if (state.Realm?.Version >= 3)
             {
                 string start = RealmProgression.StageName(RealmProgression.Starts[state.Realm.Relics[RealmProgression.Crown]]);
-                return $"\n<color={HeadingColor}>다시 출발</color>    메인 {start}  ·  왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 0\n" +
-                    $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))}  ·  루비 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Ruby))} → 0\n" +
+                return $"\n<color={HeadingColor}>메인 {start} 출발</color>    왕국군 Lv. {state.ArmyLevel} → 1  ·  경험치 0\n" +
+                    $"골드 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Gold))} → 0     루비 {NumberNotation.Format(LocalProgression.Balance(eCurrency.Ruby))} → 0\n" +
                     "골드·루비 강화 초기화  ·  전직과 장착 칸은 다시 개방\n\n" +
                     $"<color={HeadingColor}>유지</color>    고대주화, 시간의 티끌, 비전 지식, 경험의 서\n" +
                     "환생 레벨·경험치, 전직 해금, 장비와 강화 단계\n" +
@@ -255,6 +264,9 @@ namespace KingdomIdle.UGUI
         private static void SetText(TMPro.TMP_Text label, string text)
         { if (label != null && label.text != text) label.text = text; }
 
+        internal static string FirstBoss(long startStage) =>
+            $"{UserManager.CycleBossClears(startStage)+1}-11";
+
         private static string GetFailureMessage(
             eReincarnationFailureReason reason)
         {
@@ -263,7 +275,9 @@ namespace KingdomIdle.UGUI
                 case eReincarnationFailureReason.NotMainStage:
                     return "메인 일반 웨이브에서 환생할 수 있습니다.\n보스전·던전 종료 후 다시 확인하세요.";
                 case eReincarnationFailureReason.StageRequirementNotMet:
-                    return "이번 회차에서 1장 보스를 처치하면\n일반 웨이브에서 환생할 수 있습니다.";
+                    var realm = RealmProgression.Current;
+                    string boss = FirstBoss(realm?.Version >= 3 ? realm.CycleStartStage : RealmProgression.Starts[0]);
+                    return $"이번 회차에 메인 {boss} 보스를 처치한 뒤\n일반 웨이브에서 환생할 수 있습니다.";
                 case eReincarnationFailureReason.StateIsNotRunning:
                     return "메인 전투가 진행 중일 때 환생할 수 있습니다.";
                 case eReincarnationFailureReason.MaximumLevel: return $"환생 레벨이 최대치({BalanceMath.ReincarnationCap})에 도달했습니다.";

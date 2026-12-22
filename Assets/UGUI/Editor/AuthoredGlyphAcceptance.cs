@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using TMPro;
 using UnityEditor;
 
@@ -31,9 +32,14 @@ namespace KingdomIdle.UGUI.Editor
             Check(rejected, "The build validation rejects an unbaked authored Hangul character with an actionable error");
             MagePolishPreparation.RequireAuthoredHangul(new[] { 0x1F600u });
             Check(true, "Optional decorative fallback does not turn into a new mandatory Hangul requirement");
-            var authored = MagePolishPreparation.CollectAuthoredCharacters();
-            Check(authored.Contains(0xAE50u) && authored.Contains(0xD76Cu) && authored.Contains(0xC5D8u),
-                "The shared collection includes bundled notes and balance JSON Hangul");
+            var authored = new HashSet<uint>(MagePolishPreparation.CollectAuthoredCharacters());
+            foreach (var group in new[] { "Balance", "PatchNotes" })
+            {
+                var hangul = Directory.EnumerateFiles("Assets/_Project/Resources/" + group, "*.json", SearchOption.AllDirectories)
+                    .SelectMany(path => MagePolishPreparation.CollectJsonCharacters(File.ReadAllText(path)))
+                    .Where(c => c >= 0xAC00 && c <= 0xD7A3).Distinct().ToArray();
+                Check(hangul.Length > 0 && hangul.All(authored.Contains), group + " Korean text is in the authored collection");
+            }
             MagePolishPreparation.ValidateAuthoredGlyphs();
             Check(true, "Current authored UI Hangul is already baked before the build");
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/UGUI/Art/Font/Galmuri11 SDF.asset");

@@ -19,6 +19,7 @@ namespace KingdomIdle.Ads
         private static RewardedAdService _instance;
         private RewardedAd _ad;
         private Action<RewardedAdResult, string> _completion;
+        private Action<long> _opened;
         private Coroutine _timeout;
         private bool _initialized, _busy, _showing, _earned, _destroyed;
         private int _request;
@@ -29,7 +30,7 @@ namespace KingdomIdle.Ads
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticState() => _instance = null;
 
-        public static void Show(string adUnitId, Action<RewardedAdResult, string> onFinished)
+        public static void Show(string adUnitId, Action<RewardedAdResult, string> onFinished, Action<long> onOpened = null)
         {
             if (onFinished == null) throw new ArgumentNullException(nameof(onFinished));
             if (string.IsNullOrWhiteSpace(adUnitId))
@@ -51,13 +52,14 @@ namespace KingdomIdle.Ads
             // 정식 출시 전 광고노출 테스트를 위한 코드
             // 정식출시 후 계정승인 성공 시 삭제할 것 
             adUnitId = TestAdUnitId;
-            _instance.Begin(adUnitId, onFinished);
+            _instance.Begin(adUnitId, onFinished, onOpened);
         }
 
-        private void Begin(string adUnitId, Action<RewardedAdResult, string> onFinished)
+        private void Begin(string adUnitId, Action<RewardedAdResult, string> onFinished, Action<long> onOpened)
         {
             int request = ++_request;
             _completion = onFinished;
+            _opened = onOpened;
             _busy = true;
             _earned = false;
             _timeout = StartCoroutine(WaitForLoad(request));
@@ -110,6 +112,19 @@ namespace KingdomIdle.Ads
             if (_timeout != null) StopCoroutine(_timeout);
             _timeout = null;
             _showing = true;
+            if (_opened != null)
+                _ad.OnAdFullScreenContentOpened += () =>
+                {
+                    // Unity may not resume its update loop until after midnight.
+                    long openedUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    MobileAdsEventExecutor.ExecuteInUpdate(() =>
+                    {
+                        if (!IsCurrent(request)) return;
+                        var notify = _opened;
+                        _opened = null;
+                        notify?.Invoke(openedUtc);
+                    });
+                };
             // shortcut: Google sends reward before close; revalidate ordering when adding mediation.
             _ad.OnAdFullScreenContentClosed += () => MobileAdsEventExecutor.ExecuteInUpdate(() =>
             {
@@ -143,6 +158,7 @@ namespace KingdomIdle.Ads
             if (!_busy) return;
             var completion = _completion;
             _completion = null;
+            _opened = null;
             _busy = _showing = false;
             if (_timeout != null) StopCoroutine(_timeout);
             _timeout = null;
@@ -157,6 +173,7 @@ namespace KingdomIdle.Ads
         {
             _destroyed = true;
             _completion = null;
+            _opened = null;
             _ad?.Destroy();
             if (_instance == this) _instance = null;
         }

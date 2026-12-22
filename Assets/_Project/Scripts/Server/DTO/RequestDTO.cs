@@ -331,6 +331,9 @@ namespace Protocol.Message.Dto
 		// ShopDaily일 때만 보내는 상점 상품 id(rewarded.daily_equipment, rewarded.daily_mage). OfflineBonus는 null로 둔다.
 		// 정의에 없는 상품이나 오프라인 2배에 붙인 상품 id는 1050으로 거절된다.
 		public string OfferId { get; set; }
+		// ShopDaily만 실제 광고 화면이 열린 UTC 초를 보낸다. 재시도해도 같은 값이다.
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		public long? ActualOpenedUtc { get; set; }
 	}
 
 	// 우편·출석

@@ -94,6 +94,7 @@ namespace KingdomIdle.UGUI.Editor
             }), "Ruby enhancements are unlocked in the isolated account");
             fixture.CheckProfileAndRebirth(output);
             fixture.BuildPanel();
+            fixture.CheckProfileBadge();
             typeof(DevelopmentPanelController).GetField("_rubyTab", Static).SetValue(null, true);
             typeof(DevelopmentPanelController).GetMethod("Refresh", Static).Invoke(null, null);
             var root = fixture.Body.rubyCardsRoot;
@@ -249,7 +250,7 @@ namespace KingdomIdle.UGUI.Editor
                     var projection = EconomyBatchProgression.GetProjection();
                     fixture.Check(projection.Valid && projection.Level(EconomyCommandKind.MageEnhance, 0) == 2 &&
                         projection.ArcaneKnowledge == 0 && projection.Level(EconomyCommandKind.MageEnhance, 3) == 4 &&
-                        view.lblEnhLevel.text == "강화 레벨: 2 / 100" && view.lblEnhCost.text.Contains("보유 0") && !view.btnEnhance.interactable,
+                        view.lblEnhLevel.text == "강화 2 / 100" && view.lblEnhCost.text.Contains("보유 0") && !view.btnEnhance.interactable,
                         "Two clicks update only the selected skill and exhaust the projected balance");
                     fixture.Check(view.lblEffDmg.text == shownDamage && mage.GetEffectiveDamage(0) == damage && mage.GetEnhanceLevel(0) == 0 &&
                         mage.GetTotalAKSpent(0) == 0 && LocalProgression.Balance(eCurrency.ArcaneKnowledge) == 21,
@@ -675,6 +676,21 @@ namespace KingdomIdle.UGUI.Editor
                 }
             }
 
+            internal void CheckProfileBadge()
+            {
+                var badge = _canvas.GetComponentInChildren<MainScreenView>().lblProfileLevel;
+                var previousLabel = badge.text;
+                foreach (string value in new[] { "1", "99", "200" })
+                {
+                    badge.text = value;
+                    Canvas.ForceUpdateCanvases();
+                    badge.ForceMeshUpdate();
+                    Check(!badge.isTextOverflowing && !badge.isTextTruncated && badge.fontSize>=26,
+                        "Profile level fits the badge at " + value);
+                }
+                badge.text = previousLabel;
+            }
+
             internal void CheckProfileAndRebirth(string output)
             {
                 var profile = UnityEngine.Object.Instantiate(_catalog.popupProfile, _canvas.transform, false).GetComponent<ProfilePopupView>();
@@ -703,7 +719,7 @@ namespace KingdomIdle.UGUI.Editor
                 Canvas.ForceUpdateCanvases();
                 Check(popup.infoLabel.text.Contains("300 (+2)") && popup.infoLabel.text.Contains("왕국군 Lv. 41") &&
                     popup.infoLabel.text.Contains("현재 확정 골드 " + NumberNotation.Format(InitialGold)) &&
-                    popup.statusLabel.text.Contains("보스 1명") && popup.statusLabel.text.Contains("오늘 1회 남음"),
+                    popup.statusLabel.text.Contains("보스 1회 처치") && popup.statusLabel.text.Contains("오늘 환생 1회 남음"),
                     "Rebirth caps the actual gain and uses this cycle's frontier after retreat");
                 foreach (var label in new[] { popup.statusLabel, popup.infoLabel })
                 {
@@ -1030,6 +1046,12 @@ namespace KingdomIdle.UGUI.Editor
                 var cards = Body.rubyCardsRoot.GetComponent<RubyGrowthCards>();
                 Invoke(cards, "Refresh");
                 Capture(output,"ruby-hunt");
+                // TMP can fit its own box while the parent viewport clips the last row.
+                var viewport = cards.GetComponentInParent<ScrollRect>().viewport;
+                var dungeonSource = cards.GetComponentsInChildren<TMP_Text>().Single(t=>t.text=="루비 던전 1~5단계");
+                var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, dungeonSource.rectTransform);
+                Check(bounds.min.y >= viewport.rect.yMin - .5f && bounds.max.y <= viewport.rect.yMax + .5f,
+                    $"Ruby dungeon row inside initial viewport: {bounds.min.y:0.#}..{bounds.max.y:0.#} of {viewport.rect.yMin:0.#}..{viewport.rect.yMax:0.#}");
                 Check(cards.GetComponentsInChildren<EnhanceCardView>().Length == 2 &&
                     cards.GetComponentsInChildren<Button>().Length == 2 &&
                     BalanceMath.RubyCost(0,true)==2 && BalanceMath.RubyCost(5,true)==3 &&
@@ -1250,8 +1272,45 @@ namespace KingdomIdle.UGUI.Editor
                     Capture(output,"v3-relics");
                     var codex=_canvas.GetComponentInChildren<RelicCollection>();
                     void Click(string name)=>codex.GetComponentsInChildren<Button>().First(b=>b.transform.parent.name==name).onClick.Invoke();
+                    void CheckCompactClose(RealmPanel panel)
+                    {
+                        Canvas.ForceUpdateCanvases();
+                        var buttons=panel.GetComponentsInChildren<Button>();
+                        var close=buttons.Single(b=>b.transform.parent.name=="닫기").targetGraphic;
+                        var rect=close.rectTransform;
+                        var below=RectTransformUtility.WorldToScreenPoint(null,rect.TransformPoint(rect.rect.center.x,rect.rect.yMin-10,0));
+                        var padded=close.raycastPadding;
+                        var bottom=RectTransformUtility.CalculateRelativeRectTransformBounds(panel.Body,rect).min.y+padded.y;
+                        Check(!RectTransformUtility.RectangleContainsScreenPoint(rect,below,null) &&
+                            RectTransformUtility.RectangleContainsScreenPoint(rect,below,null,padded) &&
+                            buttons.Where(b=>b.targetGraphic!=close).All(b=>
+                                RectTransformUtility.CalculateRelativeRectTransformBounds(panel.Body,b.transform).max.y<bottom),
+                            panel.name+" expands the close hit area without reaching a body action");
+                    }
+                    Check(codex.GetComponentsInChildren<Button>().Single(b=>b.transform.parent.name=="닫기")
+                        .targetGraphic.raycastPadding==Vector4.zero,"Full height collection retains its normal close target");
+                    Click("그을린 벽돌");
+                    Click("교체");
+                    var swap=_canvas.GetComponentsInChildren<RealmPanel>().Single(p=>p.name=="교체할 유물");
+                    CheckCompactClose(swap);
+                    swap.Close();
                     Click("순은 경종");
                     Capture(output,"v3-bell");
+                    Check(LocalProgression.Execute("qa-open-codex-preset",s=>
+                    {
+                        s.Realm.EquippedRelics=new[]{5,0,10};
+                        return true;
+                    }),"Applying a return preset while browsing changes the active order");
+                    Invoke(codex,"Update");
+                    Check(codex.GetComponentsInChildren<TMP_Text>().Any(t=>t.text.StartsWith("1번 칸에 장착")) &&
+                        codex.GetComponentsInChildren<Button>().Count(b=>b.transform.parent.name=="순은 경종")==1,
+                        "Open codex updates the selected slot without keeping stale buttons");
+                    Check(LocalProgression.Execute("qa-restore-codex",s=>
+                    {
+                        s.Realm.EquippedRelics=new[]{0,5,10};
+                        return true;
+                    }),"Restore the original equipped order");
+                    Invoke(codex,"Update");
                     Click("패시브  ·  상시 적용");
                     foreach(int id in new[]{12,13,14})
                     {
@@ -1259,6 +1318,48 @@ namespace KingdomIdle.UGUI.Editor
                         Capture(output,"v3-relic-"+id);
                     }
                     codex.GetComponent<RealmPanel>().Close();
+                    Check(RealmProgression.Starts.Select(ReincarnationPopupController.FirstBoss)
+                        .SequenceEqual(new[]{"1-11","1-11","2-11","2-11"}),
+                        "The first required boss belongs to the actual starting chapter");
+                    var current = LocalProgression.State;
+                    var modernOffer = UnityEngine.Object.Instantiate(_catalog.popupReincarnation,_canvas.transform,false)
+                        .GetComponent<ReincarnationPopupView>();
+                    modernOffer.gameObject.SetActive(true);
+                    var forecast = RealmProgression.Preview(current);
+                    ReincarnationPopupController.ShowOffer(modernOffer,new Reincarnation.ReincarnationPreview(true,
+                        currentState:new Reincarnation.ReincarnationState(current.ReincarnationLevel,current.ReincarnationCount),
+                        nextState:new Reincarnation.ReincarnationState(forecast.Level,current.ReincarnationCount+1),
+                        levelGain:forecast.Level-current.ReincarnationLevel));
+                    Capture(output,"v3-rebirth");
+                    Check(modernOffer.infoLabel.text.Contains("메인 1-5 출발") &&
+                        modernOffer.infoLabel.text.Contains($"총 {(current.Realm.Essence+forecast.Essence)/10:N0}회 뽑기 가능") &&
+                        !modernOffer.infoLabel.isTextTruncated,"Crown departure and affordable draws use confirmed motes plus the preview");
+                    modernOffer.gameObject.SetActive(false);
+                    var completed = current.Realm.Copy();
+                    completed.LastGainedExp = forecast.Gain;
+                    completed.LastGainedEssence = forecast.Essence;
+                    completed.Essence += forecast.Essence;
+                    var finish = ReincarnationPopupController.ShowCompletion(completed,forecast.Level);
+                    Capture(output,"v3-complete");
+                    CheckCompactClose(finish);
+                    Check(finish.GetComponentsInChildren<TMP_Text>().Any(x=>x.text.Contains("메인 3-5")),
+                        "Return result distinguishes equipped relics from immediate effects");
+                    finish.Close();
+                    var score = new KingdomIdle.Raid.CrownRaidResult
+                    {
+                        Damage=37808,Dps=630,Elapsed=60,Healing=1505,Shielding=345,TowerDamage=19800,
+                        MemberDamage=new long[]{5194,8019,4795}
+                    };
+                    string[] party = {"창병","정예 기사","정예 마법사"};
+                    var weekly = CrownRaidPanel.Summary(score,party,21204,true,current.Realm.RaidPresets[0],true,25000);
+                    Capture(output,"v3-raid-record");
+                    Check(weekly.GetComponentsInChildren<TMP_Text>().Any(x=>x.text.Contains("이번 주 최고 기록!")),
+                        "A verified improvement over the weekly best is highlighted");
+                    weekly.Close();
+                    var unverified = CrownRaidPanel.Summary(score,party,21204,false,current.Realm.RaidPresets[0],false,25000);
+                    Check(!unverified.GetComponentsInChildren<TMP_Text>().Any(x=>x.text.Contains("이번 주 최고")),
+                        "No best record is presented before server confirmation");
+                    unverified.Close();
                     RealmCycleController.Guide();
                     Capture(output,"v3-guide");
                     _canvas.GetComponentInChildren<RealmPanel>().Close();
@@ -1273,16 +1374,25 @@ namespace KingdomIdle.UGUI.Editor
                     Check(Slots().Length==6,"Raid offers three active relics and three spells");
                     Slots()[0].onClick.Invoke();
                     Capture(output,"v3-pick");
-                    Check(Choices().Length==8 && Choices().Skip(1).All(b=>
-                        Enumerable.Range(0,12).Any(i=>RealmProgression.Active(i) &&
-                            b.GetComponentInChildren<TMP_Text>().text.StartsWith(RealmProgression.RelicNames[i]))),
-                        "Only combat relics available on first page");
-                    Choices()[3].onClick.Invoke();
+                    Button RelicOption(int id)=>Choices().Single(b=>b.GetComponentInChildren<TMP_Text>().text
+                        .StartsWith(RealmProgression.RelicNames[id]));
+                    Check(Choices().Length==8 && Enumerable.Range(0,RealmProgression.Pick).Where(RealmProgression.Active)
+                        .All(id=>RelicOption(id)!=null),"All eight combat relics fit on a single page");
+                    Check(RelicOption(0).GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="선택 중") &&
+                        RelicOption(5).GetComponentsInChildren<TMP_Text>().Any(t=>t.text=="2번과 교환") &&
+                        new[]{3,11}.All(id=>RelicOption(id).GetComponentsInChildren<TMP_Text>().Any(t=>t.text.Contains("일반 적 전용"))),
+                        "Raid marks the current relic, swap target and normal-enemy effects");
+                    RelicOption(5).onClick.Invoke();
+                    Check(Slots()[0].GetComponentInChildren<TMP_Text>().text==RealmProgression.RelicNames[5] &&
+                        Slots()[1].GetComponentInChildren<TMP_Text>().text==RealmProgression.RelicNames[0],
+                        "Picking a used relic swaps the two draft slots");
+                    Slots()[0].onClick.Invoke();
+                    RelicOption(2).onClick.Invoke();
                     Check(Slots()[0].GetComponentInChildren<TMP_Text>().text==RealmProgression.RelicNames[2] &&
                         RealmProgression.Current.EquippedRelics[0]==0 && RealmProgression.Current.RaidPresets[0].Relics[0]==0,
                         "Unsaved raid edits leave main and saved lineup intact");
                     Slots()[3].onClick.Invoke();
-                    Choices()[0].onClick.Invoke();
+                    _canvas.GetComponentsInChildren<Button>().Single(x=>x.transform.parent.name=="장착 해제").onClick.Invoke();
                     Check(Slots()[3].GetComponentInChildren<TMP_Text>().text=="+" && RealmProgression.Current.RaidPresets[0].Skills[0]==0,
                         "Removing a spell updates only the raid draft");
                     var rehearsal=KingdomIdle.Raid.CrownRaidBattle.StartPreview((RectTransform)_canvas.transform);
@@ -1295,7 +1405,50 @@ namespace KingdomIdle.UGUI.Editor
                     rehearsal.StopBattle();
                     var result=RelicCollection.Result(RealmProgression.Current,null);
                     Capture(output,"v3-draw");
+                    var states=result.GetComponentsInChildren<TMP_Text>().Select(t=>t.text).ToArray();
+                    Check(states.Contains("1번 장착") && states.Contains("미장착") && states.Contains("상시 적용"),
+                        "Relic results distinguish active, stored and passive effects from the committed main party");
                     result.GetComponent<RealmPanel>().Close();
+                    long savingAccount=LocalProgression.AccountGeneration;
+                    string ClosedSave(int preset)=>RealmLoadoutPanel.InterruptedSaveNotice(savingAccount,1,
+                        new RealmStateDTO{ReturnPreset=preset},null);
+                    Check(ClosedSave(-1).Contains("자동 적용 꺼짐") && ClosedSave(0).Contains("1번 자동 적용 유지") &&
+                        ClosedSave(1).Contains("현재 편성") && !ClosedSave(1).Contains("꺼짐"),
+                        "Closing between save and apply reports the committed preset without claiming an apply");
+                    Check(RealmLoadoutPanel.InterruptedSaveNotice(savingAccount,1,null,"offline")=="offline" &&
+                        RealmLoadoutPanel.InterruptedSaveNotice(savingAccount-1,1,RealmProgression.Current,null)==null &&
+                        RealmLoadoutPanel.InterruptedSaveNotice(savingAccount-1,1,null,"offline")==null,
+                        "A failed save retains the actual error and a changed account receives neither notification");
+                    var beforeReturn=LocalProgression.State;
+                    Check(LocalProgression.Execute("qa-first-wave",s=>
+                    {
+                        s.MainStage=s.CycleFrontierStage=s.Realm.CycleStartStage=RealmProgression.Starts[0];
+                        s.Realm.EquippedRelics=new[]{-1,-1,-1};
+                        s.Realm.ReturnAppliedMilestone=0;
+                        return true;
+                    }),"At 1-1 the saved preset is retained but its slots are not open");
+                    RealmLoadoutPanel.Show(false);
+                    Capture(output,"v3-return-early");
+                    var early=_canvas.GetComponentInChildren<RealmPanel>();
+                    var locked=early.GetComponentsInChildren<Button>().Where(b=>b.transform.parent.name=="Slot").ToArray();
+                    Check(locked.Length==8 && locked.All(b=>b.interactable) &&
+                        locked.Select(b=>b.transform.Find("Condition")?.GetComponentInChildren<TMP_Text>().text)
+                            .SequenceEqual(new[]{"3-5","4-5","5-5","1-5","1-5","3-5","4-5","5-5"}),
+                        "Each planned preset slot shows its opening stage and stays editable before unlock");
+                    early.Close();
+                    var earlyDraw=RelicCollection.Result(RealmProgression.Current,null);
+                    Capture(output,"v3-draw-early");
+                    var earlyStates=earlyDraw.GetComponentsInChildren<TMP_Text>().Select(t=>t.text).ToArray();
+                    Check(earlyStates.Contains("3-5 해금") && earlyStates.Contains("상시 적용") && !earlyStates.Contains("미장착"),
+                        "At 1-1 relic results explain the first active unlock and distinguish passive bonuses");
+                    earlyDraw.GetComponent<RealmPanel>().Close();
+                    Check(LocalProgression.Execute("qa-restore-previous-wave",s=>
+                    {
+                        s.MainStage=beforeReturn.MainStage;
+                        s.CycleFrontierStage=beforeReturn.CycleFrontierStage;
+                        s.Realm=beforeReturn.Realm.Copy();
+                        return true;
+                    }),"Restore the advanced main party");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(army.gameObject); }
                 Check(Transport.Calls==0 && LocalProgression.Balance(eCurrency.Ruby)==1000,$"Screens and practice never credit or spend currency (calls={Transport.Calls},reads={Transport.UserStateReads},quest={Transport.QuestReads},ruby={LocalProgression.Balance(eCurrency.Ruby)})");
@@ -1679,7 +1832,7 @@ namespace KingdomIdle.UGUI.Editor
                 int level = claimSucceeds ? 1 : 0;
                 Check(LocalProgression.Balance(currency) == settled && EconomyBatchProgression.GetDisplayBalance(currency) == settled &&
                     ConfirmedLevel() == level && EconomyBatchProgression.GetProjection().Level(kind, mage ? 0 : null) == level &&
-                    (mage ? detail.lblEnhLevel.text == $"강화 레벨: {level} / 100" : TopGold.text == NumberNotation.Format(settled)) &&
+                    (mage ? detail.lblEnhLevel.text == $"강화 {level} / 100" : TopGold.text == NumberNotation.Format(settled)) &&
                     SuccessfulInputs == (claimSucceeds ? 1 : 0) && FailedInputs == (claimSucceeds ? 0 : 1) &&
                     EconomyBatchProgression.PendingSpendingCount == 0 && !EconomyBatchProgression.HasUnknownResult,
                     $"The real {kind} display settles after a {(claimSucceeds ? "successful" : "rejected")} claim and spend");
@@ -1857,14 +2010,19 @@ namespace KingdomIdle.UGUI.Editor
                 Check(detail.btnAwaken.interactable && openedDeadline > Time.realtimeSinceStartup && detail.awakening.stars.Length == 10,
                     "The real awakening action is available before the shared deadline");
                 detail.btnAwaken.onClick.Invoke();
+                Check(Transport.Calls == 0 && (float)deadline.GetValue(null) == openedDeadline,
+                    "Awakening keeps the actual deadline of the pending Gold input");
+                // 첫 UI 로드나 디스크 저장이 실제 100ms 배치 창보다 길 때도 전송 전과 전송 후를 따로 검사한다.
+                float pendingUntil = Time.realtimeSinceStartup + 10f;
+                deadline.SetValue(null, pendingUntil);
                 Pump();
                 var animation = detail.awakening;
                 Color lit = animation.stars[8].color;
-                Check(Transport.Calls == 0 && (float)deadline.GetValue(null) == openedDeadline && animation.gameObject.activeSelf &&
+                Check(Transport.Calls == 0 && (float)deadline.GetValue(null) == pendingUntil && animation.gameObject.activeSelf &&
                     animation.stars[9].color != lit && _mage.GetAwakeningLevel(0) == 9 && _mage.GetFragments(0) == 10 &&
                     _mage.GetEffectiveCooldown(0) == cooldown && _mage.GetEffectiveDamage(0) == damage && !_mage.IsBloomEnabled(0) &&
-                    !detail.btnBloom.interactable && detail.lblAwkLevel.text == "각성 레벨: 9 / 10",
-                    "Awakening preserves the existing send deadline and leaves the last star, skill effects and bloom unconfirmed");
+                    !detail.btnBloom.interactable && detail.lblAwkLevel.text == "각성 9 / 10",
+                    "Pending awakening leaves the last star, skill effects and bloom unconfirmed");
 
                 deadline.SetValue(null, 0f);
                 Pump(); Pump();
@@ -1900,7 +2058,7 @@ namespace KingdomIdle.UGUI.Editor
                 Transport.Succeed(response);
                 Pump();
                 Check(_mage.GetAwakeningLevel(0) == 10 && _mage.GetFragments(0) == 0 && _mage.IsBloomEnabled(0) &&
-                    detail.btnBloom.interactable && detail.lblAwkLevel.text == "각성 레벨: 10 / 10" && !detail.btnAwaken.interactable &&
+                    detail.btnBloom.interactable && detail.lblAwkLevel.text == "각성 10 / 10" && !detail.btnAwaken.interactable &&
                     _mage.TryAwakenEx(0) == MageTowerManager.MageActionResult.MaxLevel && Transport.Calls == 1,
                     "Only the saved receipt reaches stage ten, consumes ten fragments, enables bloom and disables the capped action");
                 Set(animation, "confirmed", Time.unscaledTime - .8f);

@@ -187,6 +187,18 @@ namespace KingdomIdle.Balance
             CheckReincarnation(account, Check);
             Check(RubyServerAcceptance.Run().Count > 0,"Server ruby state, retry identity and durable result acceptance");
             Check(QuestEconomy.DynamicGold(new ProgressionState{OfflineStage=0x200010001,OfflineKpm=3.25m,RubyGoldLevel=1})==66.3m,"Dynamic quest gold retains fractional income");
+            var shopIncome = new ProgressionState { RubyGoldLevel = 1 };
+            shopIncome.Economy.Server = new() { QuestGoldPreview = new() { BaseAmount = 65m, UsesRubyMultiplier = true } };
+            Check(ShopCatalog.GoldPerMinute(shopIncome) == 33.15m &&
+                ShopCatalog.PreviewGold(ShopCatalog.Find("ki.gold.30m"), shopIncome) == 994 &&
+                ShopCatalog.PreviewGold(ShopCatalog.Find("ki.gold.120m"), shopIncome) == 3978,
+                "Shop uses confirmed two-minute income after a device change and floors only the final exchange");
+            shopIncome.OfflineStage = 0x200010001;
+            shopIncome.OfflineKpm = 15;
+            shopIncome.Economy.Server.QuestGoldPreview = new() { BaseAmount = 60m };
+            Check(ShopCatalog.GoldPerMinute(shopIncome) == 30m, "Unmeasured server income overrides a stale local sample without ruby");
+            shopIncome.Economy.Server.QuestGoldPreview.BaseAmount = decimal.MaxValue;
+            Check(ShopCatalog.GoldPerMinute(shopIncome) == 153m, "Invalid server preview falls back to the local safe stage");
             LocalProgression.Execute("qa-ruby-setup",s=>{s.MainClears.Add(0x200020005);s.AccountLevel=200;s.Experience=0;s.Wallet[eCurrency.Ruby]=100;return true;});
             Check(!RubyProgression.Enhance(true) && LocalProgression.Balance(eCurrency.Ruby)==100,"EXP ruby purchase blocked at account cap without charge");
             Check(!RubyProgression.Enhance(false) && LocalProgression.Balance(eCurrency.Ruby)==100,"Unconfirmed server capability cannot spend ruby locally");

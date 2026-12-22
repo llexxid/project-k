@@ -51,7 +51,15 @@ namespace KingdomIdle.Balance
         }
 
         /// <summary>The same safe-wave/KPM/ruby income baseline as dynamic quest gold, before offline efficiency.</summary>
-        public static decimal GoldPerMinute(ProgressionState state) => state == null ? 0 : QuestEconomy.DynamicGold(state) / 2m;
+        public static decimal GoldPerMinute(ProgressionState state)
+        {
+            if (state == null) return 0;
+            var preview = state.Economy?.Server?.QuestGoldPreview;
+            if (preview == null || preview.BaseAmount <= 0 || preview.BaseAmount > long.MaxValue)
+                return QuestEconomy.DynamicGold(state) / 2m;
+            // 퀘스트 단가는 2분 기준이다. 분당 소수는 교환 수량을 계산할 때까지 유지한다.
+            return preview.BaseAmount * (preview.UsesRubyMultiplier ? BalanceMath.RubyMultiplier(state.RubyGoldLevel) : 1m) / 2m;
+        }
         public static long PreviewGold(ShopOffer offer, ProgressionState state)
         {
             if (offer == null || offer.GoldMinutes <= 0) return 0;

@@ -24,7 +24,13 @@ namespace KingdomIdle.UGUI.Editor
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 foreach (var fitter in prefab.GetComponentsInChildren<SheetSizeFitter>(true))
-                    Check(fitter.heightMode == (path.EndsWith("/Panel_Guide.prefab") ? SheetSizeFitter.HeightMode.AvailableSpace : SheetSizeFitter.HeightMode.Preferred),
+                    Check(fitter.heightMode == (System.IO.Path.GetFileName(path) switch
+                    {
+                        "Panel_Guide.prefab" => SheetSizeFitter.HeightMode.AvailableSpace,
+                        "Panel_Gacha.prefab" or "Panel_KingdomArmy.prefab" or "Panel_Inventory.prefab"
+                            or "Panel_Development.prefab" or "Panel_Dungeon.prefab" => SheetSizeFitter.HeightMode.BelowPartyHud,
+                        _ => SheetSizeFitter.HeightMode.Preferred
+                    }),
                         path + " retains its intended height mode");
             }
             var guide = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/UGUI/Prefabs/Panels/Panel_Guide.prefab").GetComponent<GuidePanelView>();

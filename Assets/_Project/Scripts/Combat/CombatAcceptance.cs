@@ -255,7 +255,11 @@ namespace KingdomIdle.Combat
             var copy = state.DeepClone();
             string pendingKey=QuestEconomy.Key(daily,state);
             Check(JsonConvert.SerializeObject(state)==JsonConvert.SerializeObject(copy),"Deep clone preserves every serialized field");
-            Check(typeof(ProgressionState).GetFields().Where(f=>!f.FieldType.IsValueType && f.FieldType!=typeof(string)).All(f=>!ReferenceEquals(f.GetValue(state),f.GetValue(copy))),"All mutable top-level collections copied");
+            Check(typeof(ProgressionState).GetFields()
+                .Where(f=>!f.FieldType.IsValueType && f.FieldType!=typeof(string))
+                .All(f=>f.GetValue(state) is { } value
+                    ? f.GetValue(copy) is { } clone && !ReferenceEquals(value,clone)
+                    : f.GetValue(copy)==null), "Deep clone preserves absent fields and copies mutable values");
             copy.MainBattle.AcceptedKills.Clear();
             copy.PendingMainCompletion.TotalKills.Clear();
             Check(state.MainBattle.AcceptedKills[1] == 1 && state.PendingMainCompletion.TotalKills[1] == 2,

@@ -93,8 +93,8 @@ namespace KingdomIdle.Balance
                 object Prepare()
                 {
                     OfflineRewardPopupController.Hide();
-                    var result = (OfflineRewardClaimResult)Activator.CreateInstance(typeof(OfflineRewardClaimResult), flags, null,
-                        new object[] { "offline-failure-fixture", new OfflineRewardPlan(), 100L, 20L, 0L, 1, 0L, 0L }, null);
+                    var result = new OfflineRewardClaimResult(
+                        "offline-failure-fixture", new OfflineRewardPlan(), 100L, 20L, 0L, 1, 0L, 0L, rubyGained: 2L);
                     Property(managerType, "LastClaimResult").SetValue(null, result);
                     var choice = Activator.CreateInstance(choiceType, flags, null, new object[] { result }, null);
                     Field(choiceType, "Earned").SetValue(choice, true); Field(choiceType, "Busy").SetValue(choice, true);

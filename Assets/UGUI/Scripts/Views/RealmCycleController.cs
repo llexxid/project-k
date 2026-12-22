@@ -88,18 +88,23 @@ namespace KingdomIdle.UGUI
 
         internal static void Guide()
         {
-            var guide=Open("귀환 프리셋 해금",.65f,false);
+            var guide=Open("귀환 프리셋",.71f,false);
             var root=guide.Body;
-            Label(root,"다시 열린 칸에 자동으로 장착합니다",.045f,.11f,.91f,.086f,38,ActionGold);
-            Label(root,"해금한 전직과 무기, 전투 유물, 마탑 스킬을 미리 고르세요.\n고대주화와 경험의 서는 자동으로 쓰지 않습니다.",.045f,.201f,.91f,.138f,29,Parchment);
-            var chart=Frame(root,"Steps",.054f,.356f,.892f,.402f,Bronze,InfoSurface);
+            Label(root,"다음 환생을 위해 편성을 저장하세요",.04f,.1f,.92f,.075f,39,ActionGold);
+            Label(root,"자동 적용을 켜면 아래 스테이지에 도착할 때마다\n저장한 전직과 무기, 유물, 마탑 스킬을 적용합니다.",.04f,.18f,.92f,.113f,31,Parchment);
+            Label(root,"이미 해금한 직업만 쓰며 고대주화와 경험의 서는 쓰지 않습니다.",.035f,.294f,.93f,.053f,26,NavMuted);
+            var chart=Frame(root,"Steps",.054f,.37f,.892f,.376f,Bronze,InfoSurface);
             string[] rows={"마탑 스킬 2칸","1차 전직","마탑 3칸  ·  전투 유물 1칸","2차 전직  ·  마탑 4칸  ·  전투 유물 2칸","마탑 5칸  ·  전투 유물 3칸"};
+            int reached=RealmProgression.Milestone(LocalProgression.State);
             for(int i=0;i<rows.Length;i++)
             {
-                Label(chart,$"{i+1}-5",.015f,.2f*i,.18f,.2f,33,RoyalBlue);
-                Label(chart,rows[i],.219f,.2f*i,.76f,.2f,29,InfoInk,TextAlignmentOptions.Left);
+                float y=.2f*i;
+                if(i>0) Box(chart,"Rule",.2f,y,.78f,.004f,new Color32(192,166,124,255));
+                var stage=Box(chart,"Stage",0,y,.185f,.2f,i<reached ? RoyalBlue : RusticSurface);
+                Label(stage,$"{i+1}-5",0,0,1,1,34,i<reached ? Parchment : ActionGold);
+                Label(chart,rows[i],.215f,y,.77f,.2f,31,InfoInk,TextAlignmentOptions.Left);
             }
-            Label(root,"뽑기 > 유물에서 언제든 다시 설정할 수 있습니다.",.04f,.763f,.92f,.075f,25,NavMuted);
+            Label(root,"뽑기 > 유물 > 귀환 프리셋에서 변경할 수 있습니다.",.04f,.763f,.92f,.075f,28,NavMuted);
             bool confirming=false;
             void Confirm(bool open)
             {

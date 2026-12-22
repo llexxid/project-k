@@ -20,17 +20,22 @@ namespace KingdomIdle.Balance
         public sealed class Claim
         {
             public string OfferId { get; }
-            public string Day { get; }
+            public string Day { get; private set; }
+            internal long? ActualOpenedUtc { get; private set; }
             public bool Earned { get; internal set; }
             internal readonly string AccountKey;
             internal readonly NetworkManager Network;
             internal readonly long AccountGeneration, NetworkGeneration, Amount;
+            private readonly long _clockOffset;
             internal readonly eCurrency Currency;
             internal GameplayLoading.Scope Loading;
 
             internal Claim(ShopOffer offer, eCurrency currency)
             {
-                OfferId = offer.Id; Day = Today;
+                OfferId = offer.Id;
+                // Unity can process a delayed state response before the queued SDK
+                // open event. Never rebase this request using the newer offset.
+                _clockOffset = _serverOffset;
                 Currency = currency;
                 Amount = currency == eCurrency.EquipmentTicket ? offer.EquipmentTickets : offer.MageTickets;
                 AccountKey = LocalProgression.AccountKey;
@@ -38,6 +43,18 @@ namespace KingdomIdle.Balance
                 Network = NetworkManager.Instance;
                 NetworkGeneration = Network?.AccountGeneration ?? -1;
             }
+
+            internal void RecordOpened(long localUtc)
+            {
+                if (ActualOpenedUtc.HasValue || !IsCurrentAccount(this)) return;
+                ActualOpenedUtc = localUtc + _clockOffset;
+                Day = QuestPeriod.At(ActualOpenedUtc.Value).Day;
+            }
+
+            internal Dto.OnClaimAdRewardRequestDTO Request() => new()
+            {
+                AdType = Protocol.Message.Data.eAdType.ShopDaily, OfferId = OfferId, ActualOpenedUtc = ActualOpenedUtc
+            };
         }
 
         static Dto.AdRewardStateDTO _server;
@@ -77,8 +94,12 @@ namespace KingdomIdle.Balance
             $"{(string.IsNullOrEmpty(s.Day) ? "none" : s.Day)}/{s.ClaimedOfferIds?.Count ?? 0}";
 
         /// <summary>서버 수령 기록으로 그날 받았는지 본다(안내용). 최종 판정은 서버다.</summary>
-        public static bool IsClaimed(string id, string day) =>
-            _server != null && _server.Day == day && _server.ClaimedOfferIds != null && _server.ClaimedOfferIds.Contains(id);
+        public static bool IsClaimed(string id, string day)
+        {
+            if (_server == null || string.IsNullOrEmpty(day)) return false;
+            if (_server.Day == day) return _server.ClaimedOfferIds?.Contains(id) == true;
+            return _server.PreviousDay == day && _server.PreviousClaimedOfferIds?.Contains(id) == true;
+        }
 
         public static bool TryGetCurrency(string id, out eCurrency currency)
         {
@@ -97,7 +118,7 @@ namespace KingdomIdle.Balance
             var request = new Claim(offer, currency);
             if (!IsCurrentAccount(request) || IsBusy) return RewardStatus.NotReady;
             if (request.Amount <= 0) return RewardStatus.InvalidReward;
-            if (IsClaimed(id, request.Day)) return RewardStatus.NothingAvailable;
+            if (IsClaimed(id, Today)) return RewardStatus.NothingAvailable;
             claim = request;
             return RewardStatus.Success;
         }
@@ -118,6 +139,7 @@ namespace KingdomIdle.Balance
         {
             if (!IsCurrentAccount(claim)) return new RewardResult(RewardStatus.Stale);
             if (result != RewardedAdResult.Completed) return new RewardResult(RewardStatus.NothingAvailable);
+            if (!claim.ActualOpenedUtc.HasValue) return new RewardResult(RewardStatus.InvalidReward);
             claim.Earned = true;
             return TryGrant(claim);
         }
@@ -129,7 +151,7 @@ namespace KingdomIdle.Balance
         public static RewardResult TryGrant(Claim claim)
         {
             if (!IsCurrentAccount(claim)) return new RewardResult(RewardStatus.Stale);
-            if (!claim.Earned) return new RewardResult(RewardStatus.InvalidReward);
+            if (!claim.Earned || !claim.ActualOpenedUtc.HasValue) return new RewardResult(RewardStatus.InvalidReward);
             var network = NetworkManager.Instance;
             if (IsBusy || network == null || !network.IsGameDataReady) return new RewardResult(RewardStatus.NotReady);
             _activeClaim?.Loading?.Dispose();
@@ -137,7 +159,7 @@ namespace KingdomIdle.Balance
             claim.Loading = GameplayLoading.Begin("shop-ad-reward");
             int generation = ++_requestGeneration;
             network.Call<Dto.OnClaimAdRewardRequestDTO, Dto.OnClaimAdRewardResponseDTO>(
-                new Dto.OnClaimAdRewardRequestDTO { AdType = Protocol.Message.Data.eAdType.ShopDaily, OfferId = claim.OfferId },
+                claim.Request(),
                 response => { if (IsCurrentRequest(claim, generation)) ApplyServerResult(claim, response); },
                 error => { if (IsCurrentRequest(claim, generation)) RejectServerResult(claim, error); });
             return new RewardResult(RewardStatus.Pending);
@@ -165,10 +187,10 @@ namespace KingdomIdle.Balance
             if (r.AlreadyClaimed)
             {
                 // 오늘 이미 받았다(응답 유실 뒤 재요청 포함). 보유 수량은 서버 값으로 맞췄다.
-                CompleteClaim(claim, new RewardResult(RewardStatus.NothingAvailable), "오늘 이미 받은 보상입니다.");
+                CompleteClaim(claim, new RewardResult(RewardStatus.NothingAvailable), "이미 받은 보상입니다.");
                 return;
             }
-            KingdomIdle.Rewards.LootNotifications.PublishCurrencies(loot, r.GrantedCurrencies, "shop-ad:" + r.AdRewards.Day + ":" + claim.OfferId);
+            KingdomIdle.Rewards.LootNotifications.PublishCurrencies(loot, r.GrantedCurrencies, "shop-ad:" + claim.Day + ":" + claim.OfferId);
             var grants = new System.Collections.Generic.List<RewardGrant>();
             foreach (var g in r.GrantedCurrencies)
             {
@@ -224,7 +246,7 @@ namespace KingdomIdle.Balance
                 {
                     if (!IsCurrentRequest(claim, generation)) return;
                     _activeClaim = null;
-                    if (ok && IsClaimed(claim.OfferId, Today))
+                    if (ok && IsClaimed(claim.OfferId, claim.Day))
                         CompleteClaim(claim, new RewardResult(RewardStatus.NothingAvailable), "보상을 서버에서 다시 불러왔습니다.");
                     else
                         CompleteClaim(claim, new RewardResult(RewardStatus.SaveFailed), NetworkManager.DescribeFailure(error, "광고 보상"));

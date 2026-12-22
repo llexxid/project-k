@@ -60,8 +60,9 @@ namespace KingdomIdle.Balance
                 void BindClaim(ShopAdRewardService.Claim claim)
                 { controller.GetField("_claim", statics).SetValue(null, claim); controller.GetField("_busy", statics).SetValue(null, true); }
                 var discard = controller.GetMethod("DiscardStaleClaim", statics);
-                Check(ShopAdRewardService.Begin("rewarded.daily_equipment", out var old) == RewardStatus.Success &&
-                    ShopAdRewardService.FinishAd(old, RewardedAdResult.Completed).Status == RewardStatus.Pending && pending.Count == 1 && ShopAdRewardService.IsBusy,
+                Check(ShopAdRewardService.Begin("rewarded.daily_equipment", out var old) == RewardStatus.Success, "open equipment ad for old session");
+                old.RecordOpened(LocalProgression.UtcNow);
+                Check(ShopAdRewardService.FinishAd(old, RewardedAdResult.Completed).Status == RewardStatus.Pending && pending.Count == 1 && ShopAdRewardService.IsBusy,
                     "earned request waits behind the SDK Send barrier");
                 BindClaim(old); var oldFailure = TakeFailure();
                 network.BeginAuthentication();
@@ -72,8 +73,9 @@ namespace KingdomIdle.Balance
                 discard.Invoke(null, null);
                 Check(controller.GetField("_claim", statics).GetValue(null) == null && !(bool)controller.GetField("_busy", statics).GetValue(null),
                     "stale controller claim and busy state clear together even while the old request was busy");
-                Check(ShopAdRewardService.Begin("rewarded.daily_mage", out var current) == RewardStatus.Success &&
-                    ShopAdRewardService.FinishAd(current, RewardedAdResult.Completed).Status == RewardStatus.Pending && pending.Count == 1,
+                Check(ShopAdRewardService.Begin("rewarded.daily_mage", out var current) == RewardStatus.Success, "open mage ad for replacement session");
+                current.RecordOpened(LocalProgression.UtcNow);
+                Check(ShopAdRewardService.FinishAd(current, RewardedAdResult.Completed).Status == RewardStatus.Pending && pending.Count == 1,
                     "new account can start its own request after the old callback is discarded");
                 var replacement = owner.AddComponent<Scripts.Core.Manager.NetworkManager>();
                 typeof(Scripts.Core.Manager.NetworkManager).GetProperty("AccountGeneration").SetValue(replacement, network.AccountGeneration);
@@ -170,6 +172,7 @@ namespace KingdomIdle.Balance
                 ShopAdRewardService.Receive(new Protocol.Message.Dto.AdRewardStateDTO
                 { Day = ShopAdRewardService.Today, ClaimedOfferIds = new List<string>() }, 0, "fixture");
                 var claim = new ShopAdRewardService.Claim(ShopCatalog.Find("rewarded.daily_equipment"), eCurrency.EquipmentTicket) { Earned = true };
+                claim.RecordOpened(LocalProgression.UtcNow);
                 string original = JsonConvert.SerializeObject(LocalProgression.State);
                 var reject = service.GetMethod("RejectServerResult", flags);
                 foreach (var failure in new[] { ("Business", 1014), ("Business", 1017), ("InvalidResponse", 0),
@@ -235,119 +238,201 @@ namespace KingdomIdle.Balance
             }
         }
 
-        public static Dictionary<string, object> RunReset()
-        {
-            using var scope = LocalProgression.BeginTestSession();
-            var checks = new List<string>();
-            void Check(bool ok, string text)
-            { if (!ok) throw new InvalidOperationException("SHOP AD RESET ASSERT: " + text); checks.Add(text); }
-            const string equipment = "rewarded.daily_equipment", mage = "rewarded.daily_mage";
-            string account = "shop-ad-reset-" + Guid.NewGuid().ToString("N");
-            LocalProgression.TestUtcNow = new DateTimeOffset(2026, 10, 30, 12, 0, 0, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
-            LocalProgression.OpenTestAccount(account);
-            foreach (var id in new[] { equipment, mage })
-            {
-                Check(ShopAdRewardService.Begin(id, out var claim) == RewardStatus.Success &&
-                    ShopAdRewardService.FinishAd(claim, RewardedAdResult.Completed).Succeeded, "Seed claimed offer: " + id);
-            }
-            LocalProgression.Execute("test-reset-history", state => {
-                state.Claims.Add("shop-ad:" + equipment + ":2026-10-29");
-                state.Claims.Add("offline-ad:test-reset-preserve");
-                return true;
-            });
-            string original = JsonConvert.SerializeObject(LocalProgression.State);
-            Check(!LocalProgression.TestFailedCommit(() => ShopAdRewardService.ResetTodayForTesting() == RewardStatus.Success) &&
-                JsonConvert.SerializeObject(LocalProgression.State) == original, "Failed reset save preserves all state");
-            Check(ShopAdRewardService.ResetTodayForTesting() == RewardStatus.Success &&
-                !ShopAdRewardService.IsClaimed(equipment, ShopAdRewardService.Today) &&
-                !ShopAdRewardService.IsClaimed(mage, ShopAdRewardService.Today), "Reset removes both current-day claims");
-            Check(LocalProgression.Balance(eCurrency.EquipmentTicket) == 2 && LocalProgression.Balance(eCurrency.MageTicket) == 2 &&
-                LocalProgression.State.Claims.Contains("shop-ad:" + equipment + ":2026-10-29") &&
-                LocalProgression.State.Claims.Contains("offline-ad:test-reset-preserve"), "Reset preserves tickets, previous days and offline claims");
-            LocalProgression.OpenTestAccount(account);
-            Check(!ShopAdRewardService.IsClaimed(equipment, ShopAdRewardService.Today) &&
-                !ShopAdRewardService.IsClaimed(mage, ShopAdRewardService.Today), "Reset survives reopening the account");
-            Check(ShopAdRewardService.Begin(equipment, out var again) == RewardStatus.Success &&
-                ShopAdRewardService.FinishAd(again, RewardedAdResult.Completed).Succeeded &&
-                LocalProgression.Balance(eCurrency.EquipmentTicket) == 4 && LocalProgression.Balance(eCurrency.MageTicket) == 2,
-                "Watching again adds two tickets without clearing existing balances");
-            return new Dictionary<string, object> { { "passed", checks.Count }, { "checks", checks } };
-        }
+        public static Dictionary<string, object> RunReset() => RunDaily(true);
 #endif
 
-        public static Dictionary<string, object> Run()
+        public static Dictionary<string, object> Run() => RunDaily(false);
+
+        // Exercise the real claim lifecycle with the transport deliberately held. Only
+        // server responses supply ticket balances and the current/previous claim sets.
+        private static Dictionary<string, object> RunDaily(bool reset)
         {
+            if (LocalProgression.IsReady || Scripts.Core.Manager.NetworkManager.Instance != null ||
+                Scripts.Core.UserManager.Instance != null || KingdomIdle.UGUI.UIManager.Instance != null)
+                throw new InvalidOperationException("빈 씬에서 계정과 게임 매니저 없이 실행해 주세요.");
             using var scope = LocalProgression.BeginTestSession();
+            const string equipment = "rewarded.daily_equipment", mage = "rewarded.daily_mage";
+            const string yesterday = "2026-10-30", today = "2026-10-31";
+            long midnight = new DateTimeOffset(2026, 10, 31, 0, 0, 0, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
+            LocalProgression.TestUtcNow = midnight - 70;
+            string account = "shop-ad-" + Guid.NewGuid().ToString("N");
             var checks = new List<string>();
             void Check(bool ok, string text)
             { if (!ok) throw new InvalidOperationException("SHOP AD ASSERT: " + text); checks.Add(text); }
-            const string equipment = "rewarded.daily_equipment", mage = "rewarded.daily_mage";
-            string account = "shop-ad-" + Guid.NewGuid().ToString("N");
-            long beforeMidnight = new DateTimeOffset(2026, 10, 30, 23, 59, 0, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
-            LocalProgression.TestUtcNow = beforeMidnight;
-            LocalProgression.OpenTestAccount(account);
-            string Snapshot() => JsonConvert.SerializeObject(LocalProgression.State);
-            var original = Snapshot();
-            foreach (string invalid in new[] { "missing", "ki.coins.1000", "ki.gold.30m", ShopCatalog.OfflineDoublePlacement })
-                Check(ShopAdRewardService.Begin(invalid, out _) == RewardStatus.InvalidReward, "Reject non-daily offer: " + invalid);
-            Check(ShopAdRewardService.Begin(equipment, out var first) == RewardStatus.Success && first.Day == "2026-10-30" &&
-                ShopAdRewardService.TryGrant(first).Status == RewardStatus.InvalidReward && Snapshot() == original,
-                "Starting an ad grants nothing; payout requires completion");
-            foreach (var outcome in new[] { RewardedAdResult.Skipped, RewardedAdResult.Failed, RewardedAdResult.Busy })
-                Check(ShopAdRewardService.FinishAd(first, outcome).Status == RewardStatus.NothingAvailable &&
-                    !first.Earned && Snapshot() == original, "No reward or daily usage on " + outcome);
-            Check(ShopAdRewardService.Begin(equipment, out var duplicate) == RewardStatus.Success,
-                "A second request captured before the first save still shares its durable daily key");
-            RewardResult failure = null;
-            Check(!LocalProgression.TestFailedCommit(() => {
-                failure = ShopAdRewardService.FinishAd(first, RewardedAdResult.Completed);
-                return failure.Succeeded;
-            }) && failure.Status == RewardStatus.SaveFailed && first.Earned && Snapshot() == original,
-                "Failed save keeps tickets and daily ledger unchanged, retaining earned entitlement");
-            LocalProgression.TestUtcNow = beforeMidnight + 120;
-            Check(ShopAdRewardService.TryGrant(first).Succeeded && LocalProgression.Balance(eCurrency.EquipmentTicket) == 2 &&
-                ShopAdRewardService.IsClaimed(equipment, "2026-10-30") && !ShopAdRewardService.IsClaimed(equipment, "2026-10-31"),
-                "Retry after midnight grants two tickets to the ad start date without another ad");
-            long revision = LocalProgression.State.Revision;
-            Check(ShopAdRewardService.TryGrant(first).Status == RewardStatus.NothingAvailable &&
-                ShopAdRewardService.FinishAd(duplicate, RewardedAdResult.Completed).Status == RewardStatus.NothingAvailable &&
-                LocalProgression.State.Revision == revision && LocalProgression.Balance(eCurrency.EquipmentTicket) == 2,
-                "Repeated callbacks and concurrent snapshots cannot duplicate a daily reward");
-            Check(ShopAdRewardService.Begin(equipment, out var nextDay) == RewardStatus.Success &&
-                ShopAdRewardService.FinishAd(nextDay, RewardedAdResult.Completed).Succeeded &&
-                LocalProgression.Balance(eCurrency.EquipmentTicket) == 4,
-                "The new day remains independently claimable after yesterday's delayed reward");
-            Check(ShopAdRewardService.Begin(equipment, out _) == RewardStatus.NothingAvailable,
-                "Already claimed offer rejects a new ad before playback");
-            Check(ShopAdRewardService.Begin(mage, out var mageClaim) == RewardStatus.Success &&
-                ShopAdRewardService.FinishAd(mageClaim, RewardedAdResult.Completed).Succeeded &&
-                LocalProgression.Balance(eCurrency.MageTicket) == 2 && LocalProgression.Balance(eCurrency.EquipmentTicket) == 4,
-                "Mage and equipment rewards have separate balances and daily limits");
-            Check(LocalProgression.Balance(eCurrency.AncientCoin) == 0 && LocalProgression.State.Kills == 0,
-                "Ad rewards do not spend coins, perform a draw, or award kills");
-            LocalProgression.TestUtcNow = beforeMidnight;
-            Check(ShopAdRewardService.Today == "2026-10-31" && ShopAdRewardService.Begin(mage, out _) == RewardStatus.NothingAvailable,
-                "Moving the clock backwards cannot reopen a committed daily period");
-            LocalProgression.TestUtcNow = beforeMidnight + 86460;
-            Check(ShopAdRewardService.Begin(mage, out var stale) == RewardStatus.Success, "Capture next-day account ownership");
-            LocalProgression.OpenTestAccount(account + "-other");
-            original = Snapshot();
-            Check(ShopAdRewardService.FinishAd(stale, RewardedAdResult.Completed).Status == RewardStatus.Stale && Snapshot() == original,
-                "Account switch rejects late ad completion without touching the other account");
-            LocalProgression.OpenTestAccount(account);
-            Check(LocalProgression.Balance(eCurrency.EquipmentTicket) == 4 && LocalProgression.Balance(eCurrency.MageTicket) == 2 &&
-                ShopAdRewardService.IsClaimed(equipment, "2026-10-31") && !ShopAdRewardService.IsCurrentAccount(stale),
-                "Reopening preserves tickets and daily ledger, but invalidates old in-memory requests");
-            LocalProgression.Execute("shop-ad-overflow-fixture", s => { s.Wallet[eCurrency.MageTicket] = long.MaxValue; return true; });
-            ShopAdRewardService.Begin(mage, out var overflow);
-            original = Snapshot();
-            Check(ShopAdRewardService.FinishAd(overflow, RewardedAdResult.Completed).Status == RewardStatus.InvalidReward && Snapshot() == original,
-                "Ticket overflow rejects the whole transaction including daily usage");
-            Check(RewardGrants.IsValid(new RewardGrant(eCurrency.EquipmentTicket, 2)) &&
-                RewardGrants.IsValid(new RewardGrant(eCurrency.MageTicket, 2)) &&
-                RewardGrants.IsValid(new RewardGrant(eCurrency.ExperienceBook, 1)) &&
-                !RewardGrants.IsValid(new RewardGrant((eCurrency)11, 2)), "Shared reward validation supports the tickets and experience book");
-            return new Dictionary<string, object> { { "passed", checks.Count }, { "checks", checks } };
+
+            const System.Reflection.BindingFlags statics = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            const System.Reflection.BindingFlags instance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var service = typeof(ShopAdRewardService);
+            var saved = new Dictionary<System.Reflection.FieldInfo, object>();
+            foreach (string key in new[] { "_server", "_serverOffset", "<Revision>k__BackingField", "_activeClaim", "_requestGeneration" })
+            {
+                var field = service.GetField(key, statics);
+                saved[field] = field.GetValue(null);
+            }
+            var owner = new UnityEngine.GameObject("ShopDailyContract") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
+            owner.SetActive(false);
+            RewardResult completion = null;
+            void Completed(ShopAdRewardService.Claim claim, RewardResult result, string message) => completion = result;
+            ShopAdRewardService.ClaimCompleted += Completed;
+            try
+            {
+                var network = owner.AddComponent<Scripts.Core.Manager.NetworkManager>();
+                var type = typeof(Scripts.Core.Manager.NetworkManager);
+                Scripts.Core.Manager.NetworkManager.Instance = network;
+                type.GetMethod("Init", instance).Invoke(network, null);
+                type.GetField("_sessionGUID", instance).SetValue(network, "fixture");
+                type.GetField("_context", instance).SetValue(network, new PlayFab.PlayFabAuthenticationContext());
+                type.GetProperty("LoginState").SetValue(network, Scripts.Core.Manager.GameLoginState.Ready);
+                type.GetField("_callInFlight", instance).SetValue(network, true);
+                var pending = (Queue<Action>)type.GetField("_pendingCalls", instance).GetValue(network);
+                LocalProgression.OpenTestAccount(account);
+                var records = new Protocol.Message.Dto.AdRewardStateDTO { Day = yesterday };
+                ShopAdRewardService.Receive(records, midnight - 60, "fixture");
+                string Snapshot() => JsonConvert.SerializeObject(LocalProgression.State);
+                string original = Snapshot();
+                Check(ShopAdRewardService.Today == yesterday, "Use the server clock for KST eligibility");
+                foreach (string invalid in new[] { "missing", "ki.coins.1000", "ki.gold.30m", ShopCatalog.OfflineDoublePlacement })
+                    Check(ShopAdRewardService.Begin(invalid, out _) == RewardStatus.InvalidReward, "Reject non-daily offer: " + invalid);
+                Check(ShopAdRewardService.Begin(equipment, out var first) == RewardStatus.Success && first.Day == null &&
+                    ShopAdRewardService.TryGrant(first).Status == RewardStatus.InvalidReward && Snapshot() == original,
+                    "Loading an ad grants nothing and does not choose its day");
+                foreach (var outcome in new[] { RewardedAdResult.Skipped, RewardedAdResult.Failed, RewardedAdResult.Busy })
+                    Check(ShopAdRewardService.FinishAd(first, outcome).Status == RewardStatus.NothingAvailable &&
+                        !first.Earned && Snapshot() == original, "No reward or daily usage on " + outcome);
+                Check(ShopAdRewardService.FinishAd(first, RewardedAdResult.Completed).Status == RewardStatus.InvalidReward &&
+                    pending.Count == 0 && !first.Earned, "A missing open event cannot consume the wrong date");
+                Check(ShopAdRewardService.Begin(mage, out var loading) == RewardStatus.Success,
+                    "Capture a second ad still loading at midnight");
+                ShopAdRewardService.Receive(records, LocalProgression.UtcNow, "fixture-clock");
+                Check(ShopAdRewardService.Begin(mage, out var delayed) == RewardStatus.Success,
+                    "Capture the offset in effect when playback was requested");
+                LocalProgression.TestUtcNow = midnight + 15;
+                ShopAdRewardService.Receive(records, LocalProgression.UtcNow - 5, "fixture-late-state");
+                delayed.RecordOpened(midnight + 2);
+                Check(delayed.Day == today && delayed.Request().ActualOpenedUtc == midnight + 2,
+                    "A delayed -5 second clock update cannot move an opening two seconds after midnight into yesterday");
+                first.RecordOpened(midnight - 11);
+                first.RecordOpened(midnight + 15);
+                loading.RecordOpened(midnight - 10);
+                Check(first.Day == yesterday && first.ActualOpenedUtc == midnight - 1 &&
+                    loading.Day == today && loading.ActualOpenedUtc == midnight && ShopAdRewardService.Today == today,
+                    "The first actual fullscreen timestamp wins, including server skew and delayed Unity callbacks");
+                var request = JsonConvert.DeserializeObject<Protocol.Message.Dto.OnClaimAdRewardRequestDTO>(JsonConvert.SerializeObject(first.Request()));
+                Check(request.AdType == Protocol.Message.Data.eAdType.ShopDaily && request.OfferId == equipment &&
+                    request.ActualOpenedUtc == midnight - 1 &&
+                    !JsonConvert.SerializeObject(new Protocol.Message.Dto.OnClaimAdRewardRequestDTO
+                    { AdType = Protocol.Message.Data.eAdType.OfflineBonus }).Contains("ActualOpenedUtc"),
+                    "Shop request carries the opening time. Offline requests omit it");
+                Check(ShopAdRewardService.FinishAd(first, RewardedAdResult.Completed).Status == RewardStatus.Pending &&
+                    ShopAdRewardService.TryGrant(first).Status == RewardStatus.NotReady && pending.Count == 1 && Snapshot() == original,
+                    "Completion queues exactly one request without a local payout");
+                var response = new Protocol.Message.Dto.OnClaimAdRewardResponseDTO
+                {
+                    AdType = Protocol.Message.Data.eAdType.ShopDaily, OfferId = equipment, Level = 1,
+                    Currency = new Protocol.Message.Dto.CurrencyQueryDTO(0, 0, 0, 0) { EquipmentTicket = 2 },
+                    AdRewards = new Protocol.Message.Dto.AdRewardStateDTO
+                    { Day = today, PreviousDay = yesterday, PreviousClaimedOfferIds = new List<string> { equipment } },
+                    GrantedCurrencies = new List<Protocol.Message.Dto.CurrencyAmountDTO>
+                    { new() { CurrencyType = Protocol.Message.Data.eCurrency.EquipmentTicket, Amount = 2 } }
+                };
+                void Apply(ShopAdRewardService.Claim claim)
+                {
+                    pending.Dequeue();
+                    service.GetMethod("ApplyServerResult", statics).Invoke(null, new object[] { claim, response });
+                }
+                if (!reset)
+                {
+                    Check(!LocalProgression.TestFailedCommit(() => { Apply(first); return completion.Succeeded; }) &&
+                        completion.Status == RewardStatus.SaveFailed && first.Earned && Snapshot() == original,
+                        "Failed local persistence does not mutate the ticket wallet or consume the retry");
+                    LocalProgression.TestUtcNow = midnight + 90;
+                    Check(ShopAdRewardService.TryGrant(first).Status == RewardStatus.Pending &&
+                        first.Request().ActualOpenedUtc == midnight - 1, "Retry preserves the original opening day");
+                    response.AlreadyClaimed = true;
+                    response.GrantedCurrencies.Clear();
+                }
+                Apply(first);
+                Check(completion.Status == (reset ? RewardStatus.Success : RewardStatus.NothingAvailable) &&
+                    LocalProgression.Balance(eCurrency.EquipmentTicket) == 2 && ShopAdRewardService.IsClaimed(equipment, yesterday) &&
+                    !ShopAdRewardService.IsClaimed(equipment, today), "The server receipt reconciles yesterday without using today's offer");
+                Check(ShopAdRewardService.Begin(equipment, out var next) == RewardStatus.Success, "A new day is independently claimable");
+                next.RecordOpened(LocalProgression.UtcNow);
+                Check(ShopAdRewardService.FinishAd(next, RewardedAdResult.Completed).Status == RewardStatus.Pending,
+                    "A new day's equipment payout is also asynchronous");
+                response.AlreadyClaimed = false;
+                response.Currency.EquipmentTicket = 4;
+                response.AdRewards = new Protocol.Message.Dto.AdRewardStateDTO
+                { Day = today, ClaimedOfferIds = new List<string> { equipment }, PreviousDay = yesterday, PreviousClaimedOfferIds = new List<string> { equipment } };
+                response.GrantedCurrencies = new List<Protocol.Message.Dto.CurrencyAmountDTO>
+                { new() { CurrencyType = Protocol.Message.Data.eCurrency.EquipmentTicket, Amount = 2 } };
+                Apply(next);
+                Check(completion.Succeeded && LocalProgression.Balance(eCurrency.EquipmentTicket) == 4 &&
+                    ShopAdRewardService.Begin(equipment, out _) == RewardStatus.NothingAvailable,
+                    "A claimed equipment offer cannot start a new ad");
+                Check(ShopAdRewardService.FinishAd(loading, RewardedAdResult.Completed).Status == RewardStatus.Pending,
+                    "Mage tickets have an independent limit");
+                response.OfferId = mage;
+                response.Currency.MageTicket = 2;
+                response.AdRewards = new Protocol.Message.Dto.AdRewardStateDTO
+                { Day = today, ClaimedOfferIds = new List<string> { equipment, mage }, PreviousDay = yesterday, PreviousClaimedOfferIds = new List<string> { equipment } };
+                response.GrantedCurrencies = new List<Protocol.Message.Dto.CurrencyAmountDTO>
+                { new() { CurrencyType = Protocol.Message.Data.eCurrency.MageTicket, Amount = 2 } };
+                Apply(loading);
+                Check(completion.Succeeded && LocalProgression.Balance(eCurrency.EquipmentTicket) == 4 &&
+                    LocalProgression.Balance(eCurrency.MageTicket) == 2 && LocalProgression.Balance(eCurrency.AncientCoin) == 0 &&
+                    LocalProgression.State.Kills == 0 && pending.Count == 0, "Server tickets never spend coins, draw or award kills");
+#if UNITY_EDITOR
+                if (reset)
+                {
+                    original = Snapshot();
+                    Check(ShopAdRewardService.ResetTodayForTesting() == RewardStatus.NotReady && Snapshot() == original &&
+                        ShopAdRewardService.IsClaimed(equipment,today) && ShopAdRewardService.IsClaimed(mage,today),
+                        "The retired local reset cannot erase server claims or ticket balances");
+                    ShopAdRewardService.Receive(new Protocol.Message.Dto.AdRewardStateDTO { Day = "2026-11-01",
+                        PreviousDay = today, PreviousClaimedOfferIds = new List<string> { equipment, mage } },
+                        midnight + 86400, "fixture-next-day");
+                    Check(ShopAdRewardService.Today == "2026-11-01" && ShopAdRewardService.IsClaimed(mage,today) &&
+                        !ShopAdRewardService.IsClaimed(mage,ShopAdRewardService.Today) && Snapshot() == original,
+                        "Only a new server day reopens the daily offers without resetting wallet contents");
+                }
+#endif
+                LocalProgression.TestUtcNow = midnight + 86460;
+                Check(ShopAdRewardService.Begin(mage, out var stale) == RewardStatus.Success, "Capture account ownership");
+                LocalProgression.OpenTestAccount(account + "-other");
+                original = Snapshot();
+                stale.RecordOpened(LocalProgression.UtcNow);
+                Check(ShopAdRewardService.FinishAd(stale, RewardedAdResult.Completed).Status == RewardStatus.Stale &&
+                    stale.Day == null && Snapshot() == original && pending.Count==0, "Late events cannot pay the wrong account");
+                LocalProgression.OpenTestAccount(account);
+                Check(LocalProgression.Balance(eCurrency.EquipmentTicket) == 4 && LocalProgression.Balance(eCurrency.MageTicket) == 2 &&
+                    !ShopAdRewardService.IsCurrentAccount(stale),"Reopening restores committed tickets and invalidates in-memory claims");
+                Check(LocalProgression.Execute("shop-ad-overflow-fixture", s => { s.Wallet[eCurrency.MageTicket] = long.MaxValue; return true; }),
+                    "Seed the ticket limit for the server rejection");
+                Check(ShopAdRewardService.Begin(mage, out var overflow) == RewardStatus.Success, "The next eligible ad is independent");
+                overflow.RecordOpened(LocalProgression.UtcNow);
+                original = Snapshot();
+                Check(ShopAdRewardService.FinishAd(overflow, RewardedAdResult.Completed).Status == RewardStatus.Pending &&
+                    pending.Count == 1, "Only the server can accept or reject ticket headroom");
+                pending.Dequeue();
+                var limit = Scripts.Core.Manager.NetworkManager.CreateError("Business", "fixture", null,
+                    new Protocol.Message.Dto.ErrorResponseDTO { ErrorCode = Protocol.Message.Data.eErrorCode.NumericLimit, Message = "fixture" });
+                service.GetMethod("RejectServerResult", statics).Invoke(null, new object[] { overflow, limit });
+                Check(completion.Status == RewardStatus.InvalidReward && !ShopAdRewardService.IsBusy &&
+                    Snapshot() == original && !ShopAdRewardService.IsClaimed(mage, overflow.Day),
+                    "A confirmed ticket overflow changes neither the wallet nor the daily claim set");
+                Check(RewardGrants.IsValid(new RewardGrant(eCurrency.EquipmentTicket, 2)) &&
+                    RewardGrants.IsValid(new RewardGrant(eCurrency.MageTicket, 2)) &&
+                    RewardGrants.IsValid(new RewardGrant(eCurrency.ExperienceBook, 1)) &&
+                    !RewardGrants.IsValid(new RewardGrant((eCurrency)11, 2)), "Shared reward validation supports the tickets and experience book");
+                return new Dictionary<string, object> { { "passed", checks.Count }, { "checks", checks } };
+            }
+            finally
+            {
+                ShopAdRewardService.ClaimCompleted -= Completed;
+                foreach (var field in saved) field.Key.SetValue(null, field.Value);
+                Scripts.Core.Manager.NetworkManager.Instance = null;
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
         }
     }
 }

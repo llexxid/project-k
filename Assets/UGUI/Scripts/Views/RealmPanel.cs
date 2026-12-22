@@ -90,6 +90,9 @@ namespace KingdomIdle.UGUI
             {
                 var back = ButtonAt(bar,"닫기",.838f,.12f,.143f,.76f,panel.Close);
                 back.targetGraphic.color = RusticBar;
+                // The short completion and swap panels have room above their first
+                // controls. Keep the visible header and all full-size targets intact.
+                if (height<=.55f) back.targetGraphic.raycastPadding = new Vector4(0,-18,0,-18);
             }
             ModalBackHandler.Bind(root.gameObject, () => { if (panel.Back != null) panel.Back(); else panel.Close(); });
             LocalProgression.AccountChanged += panel.Close;

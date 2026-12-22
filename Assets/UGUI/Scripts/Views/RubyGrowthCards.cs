@@ -9,6 +9,9 @@ namespace KingdomIdle.UGUI
         private readonly EnhanceCardView[] _cards = new EnhanceCardView[2];
         private readonly GachaPullButtonView[] _buy = new GachaPullButtonView[2];
         private RectTransform _sources;
+        private TMP_Text _armyLevel, _remaining;
+        private int _lastLevel = -1;
+        private long _lastExp = -1;
 
         private void OnEnable() { LocalProgression.Changed += Refresh; LocalProgression.AccountChanged += Refresh; NumberNotation.Changed += Refresh; RubyProgression.Changed += Refresh; RubyProgression.Completed += OnCompleted; EconomyBatchProgression.Changed += Refresh; Refresh(); }
         private void OnDisable() { LocalProgression.Changed -= Refresh; LocalProgression.AccountChanged -= Refresh; NumberNotation.Changed -= Refresh; RubyProgression.Changed -= Refresh; RubyProgression.Completed -= OnCompleted; EconomyBatchProgression.Changed -= Refresh; }
@@ -37,17 +40,19 @@ namespace KingdomIdle.UGUI
             }
             _sources = RealmPanel.Box(parent,"RubySources",0,0,1,1,UguiTheme.RusticPanel);
             var layout = _sources.gameObject.AddComponent<LayoutElement>();
-            layout.preferredHeight = 216;
-            layout.minHeight = 162;
+            layout.preferredHeight = 202;
+            layout.minHeight = 184;
+            var progress = RealmPanel.Box(_sources,"ArmyProgress",0,0,1,.27f,UguiTheme.RoyalBlue);
+            _armyLevel = RealmPanel.Label(progress,"",.033f,0,.44f,1,30,UguiTheme.Parchment,TextAlignmentOptions.Left);
+            _remaining = RealmPanel.Label(progress,"",.48f,0,.485f,1,28,UguiTheme.ActionGold,TextAlignmentOptions.Right);
             void Source(string title, string amount, float y)
             {
-                RealmPanel.Label(_sources,title,.035f,y,.57f,.275f,27,UguiTheme.Parchment,TextAlignmentOptions.Left);
-                RealmPanel.Label(_sources,amount,.6f,y,.36f,.275f,27,UguiTheme.ActionGold,TextAlignmentOptions.Right);
+                RealmPanel.Label(_sources,title,.033f,y,.625f,.22f,28,UguiTheme.Parchment,TextAlignmentOptions.Left);
+                RealmPanel.Label(_sources,amount,.665f,y,.3f,.22f,28,UguiTheme.ActionGold,TextAlignmentOptions.Right);
             }
-            RealmPanel.Box(_sources,"Rule",.035f,.06f,.93f,.012f,UguiTheme.Bronze);
-            Source("메인 2-5 최초 클리어","20 루비",.1f);
-            Source("해금 후 각 장 보스","회차 첫 승리 기본 10개",.375f);
-            Source("루비 던전 1~5단계","기본 20~50개",.65f);
+            Source("메인 2-5 최초 클리어","20개",.30f);
+            Source("해금 후 각 장 보스 · 회차 첫 처치","기본 10개",.52f);
+            Source("루비 던전 1~5단계","기본 20~50개",.74f);
             Refresh();
         }
         private static string Bonus(int level) => $"+{(BalanceMath.RubyMultiplier(level) - 1m) * 100m:0}%";
@@ -55,7 +60,19 @@ namespace KingdomIdle.UGUI
         private void Refresh()
         {
             var state=LocalProgression.State;
-            if (_sources != null) _sources.gameObject.SetActive(state.Realm?.Version >= 2);
+            if (_sources != null)
+            {
+                bool visible = state.Realm?.Version >= 2;
+                if (_sources.gameObject.activeSelf != visible) _sources.gameObject.SetActive(visible);
+                if (visible && (_lastLevel != state.AccountLevel || _lastExp != state.Experience))
+                {
+                    _lastLevel = state.AccountLevel;
+                    _lastExp = state.Experience;
+                    _armyLevel.text = $"왕국군 Lv. {_lastLevel} / {BalanceMath.AccountCap}";
+                    long? target = BalanceMath.NextExp(_lastLevel);
+                    _remaining.text = target.HasValue ? $"다음 레벨까지 경험치 {target.Value-_lastExp:N0}" : "최대 레벨";
+                }
+            }
             bool batch = EconomyBatchProgression.Available;
             var projection = batch ? EconomyBatchProgression.GetProjection() : default;
             bool recovering = batch && (!EconomyBatchProgression.RecoveryComplete ||

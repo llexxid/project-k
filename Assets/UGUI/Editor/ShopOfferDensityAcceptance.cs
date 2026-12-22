@@ -107,6 +107,8 @@ namespace KingdomIdle.UGUI.Editor
                                     context + " keeps package chips readable and within their card " + row.offerId);
                             }
                             bool ready = offer.Payment == ShopPayment.RewardedAd;
+                            // In EditMode Unity does not call ShopOfferView.OnEnable on these clones.
+                            row.ApplyActionAppearance();
                             Check(row.action.targetGraphic.color == (ready ? UguiTheme.ActionGold : ShopOfferView.PreviewActionColor),
                                 context + " keeps connected-ad/preview action distinction " + row.offerId);
                         }

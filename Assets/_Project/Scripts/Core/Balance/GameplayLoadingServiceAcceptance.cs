@@ -180,6 +180,7 @@ namespace KingdomIdle.Balance
                 Check(ShopAdRewardService.FinishAd(claim, RewardedAdResult.Skipped).Status == RewardStatus.NothingAvailable && claim.Loading == null,
                     "cancelled ad does not acquire payout ownership");
                 Hold();
+                claim.RecordOpened(LocalProgression.UtcNow);
                 ShopAdRewardService.FinishAd(claim, RewardedAdResult.Completed);
                 var shopLoading = claim.Loading;
                 Check(shopLoading != null && !shopLoading.IsDisposed && pending.Count == 1, "completed shop ad acquires payout ownership");

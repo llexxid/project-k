@@ -108,7 +108,7 @@ namespace KingdomIdle.UGUI
                     if (IsOpen && result != RewardedAdResult.Skipped)
                         UIManager.Instance?.ShowToast("광고를 표시하지 못했습니다. 잠시 후 다시 시도해 주세요.");
                 }
-            });
+            }, claim.RecordOpened);
         }
 
         // 진행 중인 클레임의 서버 결과만 반영한다.
@@ -173,7 +173,7 @@ namespace KingdomIdle.UGUI
             _account = LocalProgression.AccountGeneration;
             _day = day; _adBusy = adBusy; _adRevision = ShopAdRewardService.Revision;
             Set(_view.wallet, "보유 고대주화  " + NumberNotation.Format(LocalProgression.Balance(eCurrency.AncientCoin)));
-            Set(_view.income, "골드 기준 수입  " + NumberNotation.Format((long)decimal.Floor(ShopCatalog.GoldPerMinute(state))) + " / 분 · 루비 효과 포함");
+            Set(_view.income, "교환 기준  ·  1분당 골드 " + NumberNotation.Format((long)decimal.Floor(ShopCatalog.GoldPerMinute(state))) + "개");
             foreach (var row in _view.offers)
             {
                 var offer = ShopCatalog.Find(row.offerId);

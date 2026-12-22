@@ -163,12 +163,13 @@ namespace KingdomIdle.UGUI
                         if (account != LocalProgression.AccountGeneration) return;
                         var record = History();
                         long? last = record.runs > 0 ? record.last : null;
-                        record.best = record.week == week ? Math.Max(record.best,result.Damage) : result.Damage;
+                        long? previousBest = record.week == week && record.runs > 0 ? record.best : null;
+                        record.best = Math.Max(previousBest ?? 0,result.Damage);
                         record.last = result.Damage;
                         record.week = week;
                         record.runs++;
                         bool saved = verified && LocalProgression.SetModule(Key,JsonUtility.ToJson(record));
-                        Summary(result,names,last,saved,preset,verified);
+                        Summary(result,names,last,saved,preset,verified,previousBest);
                     },host.Close,false);
                     battle.BindRun(preset == null ? null : RealmProgression.Current.RaidRunId, panel.Close);
                     ModalBackHandler.Bind(host.gameObject,battle.RequestExit);
@@ -188,30 +189,39 @@ namespace KingdomIdle.UGUI
             else if (!stage.FlushPendingHunts(Settled)) Settled(false);
         }
 
-        internal static RealmPanel Summary(CrownRaidResult result,string[] names,long? last,bool saved, RealmPresetDTO preset = null, bool verified = true)
+        internal static RealmPanel Summary(CrownRaidResult result,string[] names,long? last,bool saved, RealmPresetDTO preset = null, bool verified = true, long? previousBest = null)
         {
             var panel = Open("잿빛 왕관  ·  전투 기록",.815f);
             var root = panel.Body;
+            bool newBest = verified && saved && previousBest.HasValue && result.Damage > previousBest.Value;
+            string headline = !verified ? "피해 기록 미확인" : !saved ? "기기 저장 실패" :
+                newBest ? "이번 주 최고 기록!" : "총 피해";
+            Label(root,headline,.04f,.094f,.92f,.045f,28,newBest ? ActionGold : Parchment);
+            Label(root,$"{result.Damage:N0}",.04f,.137f,.92f,.083f,62,ActionGold);
             string change = "첫 기록";
             if (last.HasValue)
             {
                 long diff = result.Damage-last.Value;
-                change = $"직전 대비 {diff:+#,0;-#,0;0}";
-                if (last.Value > 0) change += $"  ({100m*diff/last.Value:+0.0;-0.0;0}%)";
+                change = diff == 0 ? "직전과 같은 기록" : $"직전보다 {Math.Abs(diff):N0} {(diff>0 ? "증가" : "감소")}";
+                if (previousBest.HasValue)
+                    change += newBest ? $"   ·   종전 최고 {previousBest.Value:N0}" : $"   ·   이번 주 최고 {previousBest.Value:N0}";
+                else if (diff != 0 && last.Value > 0)
+                    change += $"  ({100m*diff/last.Value:+0.0;-0.0;0}%)";
             }
-            Label(root,$"{result.Damage:N0}",.04f,.107f,.92f,.09f,67,ActionGold);
-            Label(root,!verified ? "서버에서 피해 기록을 확인하지 못했습니다." : saved ? change : "기기에 기록을 저장하지 못했습니다.",.035f,.202f,.93f,.055f,31,Parchment);
-            Label(root,$"{(result.Wiped ? "전멸" : "시간 종료")}   ·   {result.Elapsed:0.0}초   ·   DPS {result.Dps:N0}",.025f,.266f,.95f,.061f,29,NavMuted);
+            Label(root,!verified ? "서버에서 확인한 피해만 왕관의 파편에 반영됩니다." :
+                saved ? change : "이 기기에 전투 기록을 저장하지 못했습니다.",.035f,.225f,.93f,.05f,30,Parchment);
+            Label(root,$"{(result.Wiped ? "전멸" : "시간 종료")}   ·   {result.Elapsed:0.0}초   ·   DPS {result.Dps:N0}",.025f,.278f,.95f,.053f,29,NavMuted);
             var paper = Frame(root,"Breakdown",.037f,.35f,.926f,.405f,Bronze,InfoSurface);
             for (int i=0;i<4;i++)
             {
                 long damage = i==3 ? result.TowerDamage : result.MemberDamage[i];
                 string title = i==3 ? "마탑" : $"{i+1}  {names[i]}";
-                string state = i==3 ? "" : result.DownAt[i]<0 ? "생존" : $"{result.DownAt[i]:0.0}초 전사";
+                string share = result.Damage > 0 ? $"{100m*damage/result.Damage:0.#}%" : "0%";
+                string state = i == 3 ? $"피해 {share}" : result.DownAt[i]>=0 ? $"{result.DownAt[i]:0.0}초 전사" : $"생존  ·  피해 {share}";
                 float y = .025f+i*.244f;
-                Label(paper,title,.04f,y,.37f,.15f,30,InfoInk,TextAlignmentOptions.Left);
-                Label(paper,state,.41f,y,.24f,.15f,26,InfoMuted);
-                Label(paper,$"{damage:N0}",.65f,y,.31f,.15f,32,RoyalBlue,TextAlignmentOptions.Right);
+                Label(paper,title,.04f,y,.296f,.15f,30,InfoInk,TextAlignmentOptions.Left);
+                Label(paper,state,.34f,y,.327f,.15f,26,InfoMuted);
+                Label(paper,$"{damage:N0}",.675f,y,.285f,.15f,32,RoyalBlue,TextAlignmentOptions.Right);
                 var bar = Box(paper,"Track",.04f,y+.15f,.92f,.033f,new Color32(203,185,154,255));
                 Box(bar,"Share",0,0,Mathf.Clamp01((float)damage/Math.Max(1,result.Damage)),1,i==3?Bronze:RoyalBlue);
             }

@@ -752,6 +752,9 @@ namespace Protocol.Message.Dto
 		public string Day { get; set; } = "";
 		// Day에 받은 상점 광고 상품 id(rewarded.daily_equipment, rewarded.daily_mage).
 		public List<string> ClaimedOfferIds { get; set; } = new List<string>();
+		// 전날 기록이 없는 응답은 미수령으로 확정하지 않는다.
+		public string PreviousDay { get; set; }
+		public List<string> PreviousClaimedOfferIds { get; set; }
 	}
 	// 재화 종류와 수량(서버 CurrencyAmountDTO 사본). 광고 보상 응답의 GrantedCurrencies에 쓴다.
 	public sealed class CurrencyAmountDTO
