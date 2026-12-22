@@ -1030,7 +1030,16 @@ namespace KingdomIdle.Combat
             unit.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, .1m, .2m), new EffectContext(0));
             Check(stats.Profile.Attack == 105, "S2 existing attack");
             unit.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.Passive, 1, 5, 10), new EffectContext(0));
-            Check(stats.Final.Attack == 112 && stats.Final.MaxHP == 4181715333L && !stats.SetInput(input), "S2 HP and unchanged input");
+            var original = stats.Final;
+            var health = unit.Health.Values;
+            int notices = 0;
+            unit.StatsChanged += () => notices++;
+            unit.HealthChanged += () => notices++;
+            unit.Effects.Changed += () => notices++;
+            bool Unchanged() => notices == 0 && !unit.Changing && stats.Input.SameInput(input) &&
+                stats.Profile.SameValues(original) && stats.Final.SameValues(original) && unit.Health.Values == health;
+            unit.SetInput(input);
+            Check(original.Attack == 112 && original.MaxHP == 4181715333L && Unchanged(), "S2 HP and unchanged input");
             var candidate = input;
             candidate.EquipmentAttack = 50;
             Check(stats.Preview(candidate).Attack == 127 && stats.Final.Attack == 112, "S2 preview");
@@ -1041,13 +1050,13 @@ namespace KingdomIdle.Combat
             Check(wide.Stats.Preview(candidate).Attack == long.MaxValue, "S2 widen before addition");
 
             bool rejected = false;
-            try { stats.SetInput(candidate); }
+            try { unit.SetInput(candidate); }
             catch (OverflowException) { rejected = true; }
-            Check(rejected && stats.Final.Attack == 112 && stats.Input.Attack == 30, "S2 overflow is atomic");
+            Check(rejected && Unchanged(), "S2 overflow is atomic");
 
             stats = new CombatStats();
             input = new CombatStatInput { MaxHP = 100, HealthLevel = 1, CriticalChance = -5, CriticalDamage = 150 };
-            stats.SetInput(input);
+            stats.Reset(input);
             var modifiers = new[]
             {
                 new StatModifier(1, CombatStat.MaxHP, StatOperation.PercentAdd, .20m, true),
@@ -1071,12 +1080,17 @@ namespace KingdomIdle.Combat
                 DamageCalculator.Calculate(hit, 0, 9).Damage == 150 && DamageCalculator.Calculate(hit, 1000, 9).Damage == 75, "D1");
             Check(DamageCalculator.Calculate(new AttackSnapshot(3, 1, 0, 150), 200, 0).Damage == 3 &&
                 DamageCalculator.Calculate(new AttackSnapshot(1, .1m, 0, 150), long.MaxValue, 0).Damage == 1, "D1 rounding");
+            var caster = new Combatant();
+            input.Attack = 100;
+            input.CriticalDamage = 170;
+            caster.Initialize(input);
+            caster.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .2m), new EffectContext(0));
             foreach (int chance in new[] { -5, 0, 100, 120 })
             {
                 input.CriticalChance = chance;
-                stats.SetInput(input);
-                var result = DamageCalculator.Calculate(new AttackSnapshot(100, 1, stats.Final.CriticalChance, 170), -5, chance <= 0 ? 0 : 99.99m);
-                Check(stats.Final.CriticalChance == chance && result.IsCritical == (chance > 0) &&
+                caster.SetInput(input);
+                var result = DamageCalculator.Calculate(caster.CaptureAttack(1), -5, chance <= 0 ? 0 : 99.99m);
+                Check(caster.Stats.Final.MaxHP == 123 && caster.Stats.Final.CriticalChance == chance && result.IsCritical == (chance > 0) &&
                     result.Damage == (chance > 0 ? 170UL : 100UL), "D2");
             }
             rejected = false;
@@ -1085,11 +1099,13 @@ namespace KingdomIdle.Combat
             Check(rejected, "D2 only percentage points");
             Check(!DamageCalculator.Calculate(new AttackSnapshot(100, 1, 120, 150, true), 0, 0).IsCritical, "D2 monster");
             input.Attack = 150;
-            stats.SetInput(input);
-            hit = new AttackSnapshot(stats.Final.Attack, 1, 10, 150);
+            input.CriticalChance = 10;
+            input.CriticalDamage = 150;
+            caster.SetInput(input);
+            hit = caster.CaptureAttack(1);
             input.Attack = 100;
-            stats.SetInput(input);
-            Check(DamageCalculator.Calculate(hit, 1000, 70).Damage == 75 &&
+            caster.SetInput(input);
+            Check(caster.Stats.Final.Attack == 100 && DamageCalculator.Calculate(hit, 1000, 70).Damage == 75 &&
                 DamageCalculator.Calculate(hit, 0, 2).IsCritical && !DamageCalculator.Calculate(hit, 0, 70).IsCritical &&
                 DamageCalculator.Calculate(hit, 0, 9).IsCritical, "D3 snapshot and rolls");
             Check(DamageCalculator.Calculate(new AttackSnapshot(105, .5m, 100, 150), 0, 0).Damage == 79, "D5 calculation only");

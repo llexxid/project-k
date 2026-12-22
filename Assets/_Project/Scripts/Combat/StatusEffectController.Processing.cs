@@ -114,15 +114,9 @@ namespace KingdomIdle.Combat
             }
         }
 
-        private static bool AffectsStats(StatusEffectInstance item)
-        {
-            // 스탯 행동이 없는 승자도 다른 후보의 수치 기여를 억제할 수 있다.
-            if (item.Policy == StackPolicy.Strongest) return true;
-            var actions = item.Definition.Actions;
-            for (int i = 0; i < actions.Count; i++)
-                if (actions[i].Kind == EffectActionKind.Stat) return true;
-            return false;
-        }
+        // 스탯 행동이 없는 승자도 다른 후보의 수치 기여를 억제할 수 있다.
+        private static bool AffectsStats(StatusEffectInstance item) =>
+            item.Policy == StackPolicy.Strongest || item.Definition.HasStat;
 
         // 통지·예약을 건드리지 않고 같은 시각의 만료를 한꺼번에 제외한다.
         private void ValidateExpirations()
@@ -150,7 +144,7 @@ namespace KingdomIdle.Combat
                     {
                         var action = actions[j];
                         if (action.Kind == EffectActionKind.Stat)
-                            totals.Add(new StatModifier(item.InstanceId, action.Target, action.Operation, action.Value, item.Permanent));
+                            totals.Add(new StatModifier(item, action));
                     }
                 }
                 totals.Evaluate(_owner.Stats.Input);
@@ -158,7 +152,7 @@ namespace KingdomIdle.Combat
         }
 
         // 같은 시각에 끝난 효과와 되살아난 후보를 모두 반영한 후 스탯을 한 번만 계산한다.
-        internal bool Commit(bool permanent, bool inputChanged = false, bool clearing = false)
+        internal bool Commit(bool permanent, out bool visible, bool inputChanged = false)
         {
             // 입력 변경이나 등록·교체 때만 억제 후보의 수치 항도 모은다.
             bool collectSuppressed = inputChanged || _items.Count > _changeStart;
@@ -168,15 +162,15 @@ namespace KingdomIdle.Combat
             ControlRestriction restrictions = 0;
             long shield = 0;
             bool modifiersChanged = permanent;
-            VisibleChanges = false;
+            visible = false;
             for (int i = 0; i < _items.Count; i++)
             {
                 var item = _items[i];
                 item.Selected = Selected(item, false, NowUs);
                 item.ProfileSelected = permanent ? item.Permanent && Selected(item, true, NowUs) : item.ProfileActive;
-                if (!clearing && (i >= _changeStart || item.Removed) && AffectsStats(item)) checkExpirations = true;
+                if ((i >= _changeStart || item.Removed) && AffectsStats(item)) checkExpirations = true;
                 bool selectionChanged = item.Selected != item.Active || item.ProfileSelected != item.ProfileActive;
-                if (selectionChanged) VisibleChanges = true;
+                if (selectionChanged) visible = true;
                 var actions = item.Definition.Actions;
                 bool includeSuppressed = collectSuppressed && !item.Removed;
                 if (!item.Selected && !item.ProfileSelected && !selectionChanged && !includeSuppressed) continue;
@@ -189,8 +183,7 @@ namespace KingdomIdle.Combat
                     {
                         if (selectionChanged) modifiersChanged = true;
                         if (item.Selected || item.ProfileSelected || includeSuppressed)
-                            _modifiers.Add(new StatModifier(item.InstanceId, action.Target, action.Operation, action.Value,
-                                item.Permanent, item.ProfileSelected, item.Selected));
+                            _modifiers.Add(new StatModifier(item, action));
                         continue;
                     }
                     if (!item.Selected) continue;

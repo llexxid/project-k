@@ -34,18 +34,21 @@ namespace KingdomIdle.Combat
                 StatusType.Slow => _slow,
                 StatusType.Taunt => _taunt,
                 StatusType.Poison => _poison,
-                StatusType.None or StatusType.Shield => default,
-                _ => throw new ArgumentOutOfRangeException(nameof(definition))
+                _ => default
             };
             var rule = common.Resolve(definition.Scope, definition.Policy);
+            if ((definition.Status == StatusType.Shield || definition.Status == StatusType.Taunt) &&
+                (rule.Scope != StackScope.ByStatusType || rule.Policy != StackPolicy.Ignore))
+                throw new ArgumentException("지원하지 않는 보호막 또는 도발 설정입니다.", nameof(definition));
             var applied = context;
             if (definition.Status == StatusType.Slow)
             {
                 if (context.Strength <= 0) return 0;
                 applied = new EffectContext(context.SourceId, context.SourceGeneration,
                     Math.Min(StatusEffectDefinition.MaxSlow, context.Strength), context.Style);
+                if (!definition.MatchesSlowStrength(applied.Strength))
+                    throw new ArgumentException("감속 강도와 이동 속도 배율이 일치하지 않습니다.", nameof(definition));
             }
-            Validate(definition, rule, applied.Strength);
             if (definition.Status == StatusType.Shield)
             {
                 var shield = Find(StatusType.Shield);
@@ -74,41 +77,6 @@ namespace KingdomIdle.Combat
                 }
             }
             return Register(definition, applied, rule);
-        }
-
-        private static void Validate(StatusEffectDefinition definition, StatusEffectRule rule, decimal strength)
-        {
-            if (definition.Lifetime < EffectLifetime.Timed || definition.Lifetime > EffectLifetime.WhileSourceAlive ||
-                definition.SourceKind < EffectSource.JobSkill || definition.SourceKind > EffectSource.MonsterSkill ||
-                definition.Disposition < EffectDisposition.Neutral || definition.Disposition > EffectDisposition.Debuff)
-                throw new ArgumentOutOfRangeException(nameof(definition));
-
-            bool shield = definition.Status == StatusType.Shield;
-            bool taunt = definition.Status == StatusType.Taunt;
-            var actions = definition.Actions;
-            if ((shield || taunt) && (rule.Scope != StackScope.ByStatusType || rule.Policy != StackPolicy.Ignore) ||
-                taunt != (definition.Lifetime == EffectLifetime.WhileSourceAlive) ||
-                shield && (definition.Lifetime != EffectLifetime.Timed || actions.Count != 1 ||
-                    actions[0].Kind != EffectActionKind.Shield || actions[0].Value <= 0))
-                throw new ArgumentException("지원하지 않는 보호막 또는 도발 설정입니다.", nameof(definition));
-
-            bool slow = false;
-            ControlRestriction restrictions = 0;
-            for (int i = 0; i < actions.Count; i++)
-            {
-                var action = actions[i];
-                if (action.Kind == EffectActionKind.Shield && !shield)
-                    throw new ArgumentException("보호막 행동은 보호막 효과에만 사용할 수 있습니다.", nameof(definition));
-                if (action.Kind == EffectActionKind.Restrict) restrictions |= action.Restrictions;
-                if (definition.Status != StatusType.Slow || action.Kind != EffectActionKind.Stat ||
-                    action.Target != CombatStat.MoveSpeed) continue;
-                if (slow || action.Operation != StatOperation.PercentMultiply || action.Value != 1m - strength)
-                    throw new ArgumentException("감속 강도와 이동 속도 배율이 일치하지 않습니다.", nameof(definition));
-                slow = true;
-            }
-            if (definition.Status == StatusType.Slow && !slow ||
-                definition.Status == StatusType.Stun && restrictions != StatusEffectDefinition.StunMask)
-                throw new ArgumentException("제어 효과에 필요한 행동이 없습니다.", nameof(definition));
         }
     }
 }

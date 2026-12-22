@@ -87,9 +87,16 @@ namespace KingdomIdle.Combat
         public StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value, bool permanent = false)
             : this(instanceId, stat, operation, value, permanent, permanent, true)
         {
+            Validate(stat, operation);
         }
 
-        internal StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value,
+        internal StatModifier(StatusEffectInstance item, in StatusEffectAction action)
+            : this(item.InstanceId, action.Target, action.Operation, action.Value,
+                item.Permanent, item.ProfileSelected, item.Selected)
+        {
+        }
+
+        private StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value,
             bool permanent, bool profile, bool final)
         {
             InstanceId = instanceId;
@@ -145,7 +152,6 @@ namespace KingdomIdle.Combat
 
             public void Add(in StatModifier modifier)
             {
-                StatModifier.Validate(modifier.Stat, modifier.Operation);
                 switch (modifier.Stat)
                 {
                     case CombatStat.Attack: Attack.Add(modifier); break;
@@ -172,8 +178,7 @@ namespace KingdomIdle.Combat
             }
         }
 
-        private Totals _permanent, _all;
-        private bool _differentSources;
+        private Totals _permanent;
 
         public CombatStatValues Preview(in CombatStatInput candidate) => _permanent.Evaluate(candidate);
 
@@ -203,9 +208,6 @@ namespace KingdomIdle.Combat
         internal void Stage(in CombatStatInput input) => _input = input;
 
         internal bool Reset(in CombatStatInput input) => Commit(input, default, default, false, true);
-
-        internal bool SetInput(in CombatStatInput input) =>
-            (Profile.MaxHP == 0 || !input.SameInput(Input)) && Commit(input, _permanent, _all, _differentSources, true);
 
         internal void ValidateActivation(IReadOnlyList<StatModifier> modifiers, long candidate, long winner, bool profile)
         {
@@ -243,8 +245,6 @@ namespace KingdomIdle.Combat
             bool changed = !next.SameValues(Profile) || !final.SameValues(Final);
             _input = input;
             _permanent = permanent;
-            _all = all;
-            _differentSources = differentSources;
             Profile = next;
             Final = final;
             return changed;

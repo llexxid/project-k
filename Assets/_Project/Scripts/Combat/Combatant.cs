@@ -62,7 +62,6 @@ namespace KingdomIdle.Combat
         {
             if (Changing) { Stats.Stage(input); return; }
             if (Stats.Final.MaxHP == 0) { Initialize(input); return; }
-            if (Stats.Input.SameInput(input)) return;
             using (BeginPermanentChange()) Stats.Stage(input);
         }
 
@@ -106,14 +105,13 @@ namespace KingdomIdle.Combat
             effects = Effects.HasChanges;
             try
             {
-                bool recheck = Effects.ActiveEffects.Count != 0 && !_original.SameInput(Stats.Input);
-                if (effects || recheck) changed = Effects.Commit(true, recheck);
-                else
+                bool inputChanged = Stats.Profile.MaxHP == 0 || !_original.SameInput(Stats.Input);
+                if (effects || inputChanged && Effects.ActiveEffects.Count != 0)
                 {
-                    var input = Stats.Input;
-                    Stats.Stage(_original);
-                    changed = Stats.SetInput(input);
+                    changed = Effects.Commit(true, out bool visible, inputChanged);
+                    effects &= visible;
                 }
+                else if (inputChanged) changed = Stats.Reset(Stats.Input);
             }
             catch
             {
@@ -123,7 +121,6 @@ namespace KingdomIdle.Combat
             }
             if (maximum == 0) Health.Restore();
             else if (changed) Health.AdjustMaximum(maximum, false);
-            effects &= Effects.VisibleChanges;
         }
 
         public void Revive(long nowUs = 0)

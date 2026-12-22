@@ -13,7 +13,6 @@ namespace KingdomIdle.Combat
         private long _serial, _next = long.MaxValue;
         private long _tickEnd;
         private int _changeStart, _actionCount;
-        internal bool VisibleChanges { get; private set; }
         private StatusEffectRule _stun, _slow, _taunt, _poison;
         public IReadOnlyList<StatusEffectInstance> ActiveEffects { get; }
         public CombatState State { get; private set; }
@@ -90,10 +89,10 @@ namespace KingdomIdle.Combat
         {
             if (_owner.Changing) { HasChanges = true; return; }
             long maximum = _owner.Stats.Final.MaxHP;
-            bool changed;
-            try { changed = Commit(permanent || removedPermanent); }
+            bool changed, visible;
+            try { changed = Commit(permanent || removedPermanent, out visible); }
             catch { Rollback(); throw; }
-            if (VisibleChanges) _owner.EffectsCommitted(maximum, changed, permanent);
+            if (visible) _owner.EffectsCommitted(maximum, changed, permanent);
         }
 
         internal bool ConsumeShield()
@@ -109,7 +108,7 @@ namespace KingdomIdle.Combat
                     State &= ~CombatState.Shield;
                     HasChanges = true;
                 }
-                else Commit(false);
+                else Commit(false, out _);
             }
             return true;
         }
@@ -148,7 +147,7 @@ namespace KingdomIdle.Combat
                     if (interval > 0) item.Next[j] = interval > long.MaxValue - NowUs ? long.MaxValue : NowUs + interval;
                 }
             }
-            changed = any && Commit(false, clearing: true);
+            changed = any && Commit(false, out _);
             if (!any && reviveAt.HasValue) Schedule();
             return any;
         }

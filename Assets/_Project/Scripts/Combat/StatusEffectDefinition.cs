@@ -179,9 +179,13 @@ namespace KingdomIdle.Combat
         public readonly StackScope Scope;
         public readonly StackPolicy Policy;
         public readonly IReadOnlyList<StatusEffectAction> Actions;
+        internal readonly bool HasStat;
+        private readonly int _slowAction = -1;
 
-        internal const ControlRestriction StunMask = ControlRestriction.Move | ControlRestriction.Attack | ControlRestriction.Skill;
+        private const ControlRestriction StunMask = ControlRestriction.Move | ControlRestriction.Attack | ControlRestriction.Skill;
         internal const decimal MaxSlow = .8m;
+
+        internal bool MatchesSlowStrength(decimal strength) => Actions[_slowAction].Value == 1m - strength;
 
         internal StatusEffectDefinition LimitDuration(long remainingUs)
         {
@@ -207,8 +211,41 @@ namespace KingdomIdle.Combat
             EffectDisposition disposition, EffectLifetime lifetime, long durationUs, StackScope scope, StackPolicy policy,
             params StatusEffectAction[] actions)
         {
+            if (sourceKind < EffectSource.JobSkill || sourceKind > EffectSource.MonsterSkill)
+                throw new ArgumentOutOfRangeException(nameof(sourceKind));
+            if (status < StatusType.None || status > StatusType.Poison)
+                throw new ArgumentOutOfRangeException(nameof(status));
+            if (disposition < EffectDisposition.Neutral || disposition > EffectDisposition.Debuff)
+                throw new ArgumentOutOfRangeException(nameof(disposition));
+            if (lifetime < EffectLifetime.Timed || lifetime > EffectLifetime.WhileSourceAlive)
+                throw new ArgumentOutOfRangeException(nameof(lifetime));
             if (lifetime == EffectLifetime.Timed && durationUs <= 0)
                 throw new ArgumentOutOfRangeException(nameof(durationUs));
+            if ((status == StatusType.Taunt) != (lifetime == EffectLifetime.WhileSourceAlive))
+                throw new ArgumentException("지원하지 않는 도발 수명입니다.", nameof(lifetime));
+
+            var snapshot = (StatusEffectAction[])actions.Clone();
+            if (status == StatusType.Shield && (lifetime != EffectLifetime.Timed || snapshot.Length != 1 ||
+                snapshot[0].Kind != EffectActionKind.Shield || snapshot[0].Value <= 0))
+                throw new ArgumentException("지원하지 않는 보호막 설정입니다.", nameof(actions));
+
+            ControlRestriction restrictions = 0;
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                ref readonly var action = ref snapshot[i];
+                if (action.Kind == EffectActionKind.Shield && status != StatusType.Shield)
+                    throw new ArgumentException("보호막 행동은 보호막 효과에만 사용할 수 있습니다.", nameof(actions));
+                if (action.Kind == EffectActionKind.Restrict) restrictions |= action.Restrictions;
+                if (action.Kind != EffectActionKind.Stat) continue;
+                HasStat = true;
+                if (status != StatusType.Slow || action.Target != CombatStat.MoveSpeed) continue;
+                if (_slowAction >= 0 || action.Operation != StatOperation.PercentMultiply)
+                    throw new ArgumentException("감속에는 이동 속도 배율이 하나만 필요합니다.", nameof(actions));
+                _slowAction = i;
+            }
+            if (status == StatusType.Slow && _slowAction < 0 || status == StatusType.Stun && restrictions != StunMask)
+                throw new ArgumentException("제어 효과에 필요한 행동이 없습니다.", nameof(actions));
+
             SourceKind = sourceKind;
             SkillId = skillId;
             EffectKey = effectKey;
@@ -218,7 +255,7 @@ namespace KingdomIdle.Combat
             DurationUs = durationUs;
             Scope = scope;
             Policy = policy;
-            Actions = Array.AsReadOnly((StatusEffectAction[])actions.Clone());
+            Actions = Array.AsReadOnly(snapshot);
         }
     }
 
