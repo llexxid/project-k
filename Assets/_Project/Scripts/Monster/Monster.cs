@@ -80,7 +80,7 @@ namespace Scripts.Monster
 		public float DectectRadius => _detectRadius;
 		public int FacingDir => _facingDir;
 		public AnimatorComponent<eMonsterAction> AnimationComponent => _animatorComponent;		
-		public float LastAttackTime => _lastAttackTime;
+		internal bool CombatReady { get; private set; }
 		[SerializeField, Min(0)] private float _bodyHeight;
 		[SerializeField] private float _bodyTopY;
 		public Vector3 HeadPosition => transform.TransformPoint(Vector3.up * (_bodyHeight > 0 ? _bodyTopY : 1.2f));
@@ -114,7 +114,6 @@ namespace Scripts.Monster
 		// ── [WaveManager 끝] ──
 		[SerializeField]
 		MonsterAnimationSO _AnimationClipSO;
-		float _lastAttackTime;
 		public event Action<IDamageable> OnDeath;
 
 		//Todo : SkillComponent . 몬스터 스킬
@@ -154,12 +153,12 @@ namespace Scripts.Monster
 
 		internal bool AdvanceCombat()
 		{
-			if (!isActiveAndEnabled || Combatant.Health.IsDead) return false;
+			if (!CombatMotion.IsValidMonster(this)) return false;
 			int life = AllocGen;
 			Combatant.Tick(CombatMotion.NowUs);
-			if (!isActiveAndEnabled || life != AllocGen || Combatant.Health.IsDead) return false;
+			if (life != AllocGen || !CombatMotion.IsValidMonster(this)) return false;
 			RemoveInvalidTaunt();
-			return isActiveAndEnabled && life == AllocGen && !Combatant.Health.IsDead;
+			return life == AllocGen && CombatMotion.IsValidMonster(this);
 		}
 
 		/// <summary>
@@ -188,13 +187,19 @@ namespace Scripts.Monster
 
 		public void Init(eMonsterType monsterType, MonsterStat stat, long droptable_number)
 		{
-			_type = monsterType;
-			_dropTableNumber = droptable_number;
+			SetSpawnInfo(monsterType, droptable_number);
 			InitializeCombatant(stat);
+		}
+
+		internal void SetSpawnInfo(eMonsterType type, long dropTable)
+		{
+			_type = type;
+			_dropTableNumber = dropTable;
 		}
 
 		private void InitializeCombatant(MonsterStat stat, long defense = 0)
 		{
+			int generation = AllocGen;
 			Combatant.Initialize(new CombatStatInput
 			{
 				IsMonster = true,
@@ -204,16 +209,16 @@ namespace Scripts.Monster
 				MoveSpeed = (float)stat._moveSpeed,
 				AttackInterval = (float)stat._atkSpeed
 			}, stat._extraHp);
+			if (generation != AllocGen) return;
+			CombatReady = true;
+			_firstAttackUs = _lastAttackUs = 0;
+			if (isActiveAndEnabled) EnterCombat();
 		}
 
         private void ResetTarget(IDamageable target)
         {
             if (Target == target) SetTarget(null);
         }
-		public void SetType(eMonsterType monsterType)
-		{
-			_type = monsterType;
-		}
         private void SetTarget(Player target)
         {
             if (ReferenceEquals(Target, target)) return;
@@ -227,25 +232,29 @@ namespace Scripts.Monster
 		}
 		public void OnAlloc()
 		{
+			CombatReady = false;
+			_allocGen++;
+			_monAI.InterruptBT();
 			_hitFlash?.ResetFlash();
             ResetCombat();
 
-			//생성자
 			OnDeath = null;
+			Exp = 0;
 			Ratio = 1.0;
+			BalanceReward = default;
+			IsBalanceBoss = false;
+			_dropTableNumber = 0;
+			_type = default;
+			_detectRadius = 8f;
 			_monAction = eMonsterAction.Walk; // stale Dead 상태 방지: 재사용 시 Action 초기화
-			_allocGen++; // stale 비동기 태스크 차단용 세대 갱신
-			_stateManchine.BeginMachine(new MonsterMoveState(this));
 			foreach (var col in GetComponentsInChildren<Collider2D>())
 				col.enabled = true;
 			foreach (var body in GetComponentsInChildren<Rigidbody2D>()) body.simulated = true;
-			_monAI.RecoveryBT();
-			InitializeCombatant(_stat);
-			return;
 		}
 
 		public void OnRelease()
 		{
+			CombatReady = false;
 			_hitFlash?.ResetFlash();
             ResetCombat();
 		}
@@ -267,7 +276,7 @@ namespace Scripts.Monster
 
 		private void HandleDamage(DamageResult hit, bool died)
 		{
-			if (!isActiveAndEnabled) return;
+			if (!CombatReady || !isActiveAndEnabled) return;
 			DamageTextBridge.ShowWorld(HeadPosition, hit.Damage, hit.IsCritical);
 			_hitFlash?.Play();
 			if (!died) return;
@@ -287,6 +296,7 @@ namespace Scripts.Monster
 
         public bool Attack(IDamageable target)
         {
+            if (!CombatMotion.IsValidMonster(this)) return false;
             AcquireTarget(target as Player);
             return TryBeginAttack();
         }
@@ -369,7 +379,7 @@ namespace Scripts.Monster
 		/// <summary>지정 방향으로 넉백 적용.</summary>
 		public void ApplyKnockback(Vector2 direction, float force)
 		{
-			if (IsBalanceBoss || Combatant.Health.IsDead || !isActiveAndEnabled) return;
+			if (IsBalanceBoss || !CombatMotion.IsValidMonster(this)) return;
             _knockbackVelocity = direction.normalized * force;
 		}
 

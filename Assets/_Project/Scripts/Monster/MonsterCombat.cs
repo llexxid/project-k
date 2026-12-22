@@ -24,6 +24,7 @@ namespace Scripts.Monster
         private AttackSnapshot _attack;
         private CombatSet _attackSet;
         private float _impactAt, _attackEnds;
+        private long _firstAttackUs, _lastAttackUs;
         private bool _pendingImpact;
         private MonsterMoveState _moveState;
         private MonsterAttackState _attackState;
@@ -48,7 +49,24 @@ namespace Scripts.Monster
             IsValidTarget(player) && player.PlayerIndex == slot && player.LifeGeneration == life &&
             CombatMotion.Players.Contains(player);
 
-        private void OnEnable() { if (!CombatMotion.Monsters.Contains(this)) CombatMotion.Monsters.Add(this); }
+        private void OnEnable()
+        {
+            // 풀은 OnAlloc보다 먼저 오브젝트를 활성화한다.
+            if (CombatReady) EnterCombat();
+        }
+
+        private void EnterCombat()
+        {
+            // 같은 할당을 일시적으로 비활성화해도 첫 공격 대기를 다시 시작하지 않는다.
+            if (_firstAttackUs == 0 && _lastAttackUs == 0)
+            {
+                _firstAttackUs = CombatMotion.NowUs + 250000;
+                _stateManchine.BeginMachine(_moveState ??= new MonsterMoveState(this));
+                _monAI.RecoveryBT();
+            }
+            if (!CombatMotion.Monsters.Contains(this)) CombatMotion.Monsters.Add(this);
+        }
+
         private void OnDisable()
         {
             CombatMotion.Monsters.Remove(this);
@@ -62,10 +80,6 @@ namespace Scripts.Monster
             SetTarget(null);
             CancelAttack();
             _knockbackVelocity = Vector2.zero;
-            // 풀 할당은 스폰 수치 적용보다 먼저다. 첫 할당은 프리팹, 재할당은 직전 기준 간격을 쓴다.
-            float interval = Combatant.Stats.Profile.AttackInterval;
-            if (interval == 0) interval = Mathf.Max(.7f, (float)_stat._atkSpeed);
-            _lastAttackTime = Time.time - interval + .25f;
             transform.rotation = Quaternion.identity; _facingDir = 1;
         }
 
@@ -79,10 +93,10 @@ namespace Scripts.Monster
 
         public bool TryTaunt(Player knight)
         {
-            if (!IsValidTarget(knight) || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
+            if (!IsValidTarget(knight) || !CombatMotion.IsValidMonster(this)) return false;
             var set = CombatSet.Capture();
             int life = AllocGen, ownerLife = knight.LifeGeneration, sourceId = knight.PlayerIndex;
-            bool Valid() => this != null && life == AllocGen && isActiveAndEnabled && !Combatant.Health.IsDead &&
+            bool Valid() => CombatMotion.IsValidMonster(this) && life == AllocGen &&
                 set.IsCurrent && IsTauntSource(knight, sourceId, ownerLife);
             if (!Valid() || !AdvanceTarget(knight, ownerLife) || !Valid() || !AdvanceCombat() || !Valid()) return false;
             var effects = Combatant.Effects;
@@ -222,24 +236,31 @@ namespace Scripts.Monster
             CombatMotion.MoveTowards(this, destination, Combatant.Stats.Final.MoveSpeed * Time.deltaTime, BodyRadius);
         }
 
+        private bool AttackReady(long nowUs)
+        {
+            if (!CombatReady || !isActiveAndEnabled) return false;
+            return _firstAttackUs != 0 ? nowUs >= _firstAttackUs :
+                nowUs - _lastAttackUs >= CombatMotion.DurationUs(Combatant.Stats.Final.AttackInterval);
+        }
+
         public bool TryBeginAttack()
         {
             var set = CombatSet.Capture();
             if (!AdvanceCombat() || !set.IsCurrent || _monAI.IsAbort || IsAttackLocked || IsRetreating ||
                 (Combatant.Effects.Restrictions & ControlRestriction.Attack) != 0 || !CanReachTarget()) return false;
-            float interval = Combatant.Stats.Final.AttackInterval;
-            if (Time.time < _lastAttackTime + interval) { SetIdle(); return false; }
+            long nowUs = CombatMotion.NowUs;
+            if (!AttackReady(nowUs)) { SetIdle(); return false; }
             int life = AllocGen;
             var target = (Player)Target;
             int targetLife = target.LifeGeneration;
-            if (!AdvanceTarget(target, targetLife) || !ReferenceEquals(Target, target) || life != AllocGen || !isActiveAndEnabled ||
-                Combatant.Health.IsDead || _monAI.IsAbort || !set.IsCurrent) return false;
+            if (!AdvanceTarget(target, targetLife) || !ReferenceEquals(Target, target) || life != AllocGen ||
+                !CombatMotion.IsValidMonster(this) || _monAI.IsAbort || !set.IsCurrent) return false;
+            float interval = Combatant.Stats.Final.AttackInterval;
             _attackSet = set;
             _attack = Combatant.CaptureAttack(1m);
             _attackTarget = target;
             _attackTargetGeneration = targetLife;
             SetFlip(_attackTarget.transform.position.x - transform.position.x);
-            _lastAttackTime = Time.time;
             CombatDiagnostics.Record("monster-windup",this,_attackTarget,interval);
             float clipLength = GetAnimationLength(eMonsterAction.Attack);
             float duration = AttackMotionDuration(interval, clipLength);
@@ -249,6 +270,8 @@ namespace Scripts.Monster
             ChangeState(_attackState ??= new MonsterAttackState(this));
             _am.speed = Mathf.Max(.05f, clipLength / duration);
             _am.Play("Attack", 0, 0);
+            _firstAttackUs = 0;
+            _lastAttackUs = nowUs;
             return true;
         }
 
@@ -364,6 +387,7 @@ namespace Scripts.Monster
 
         private void LateUpdate()
         {
+            if (!CombatReady) return;
             if (!Combatant.Health.IsDead)
             {
                 Vector2 feet = FootPosition;

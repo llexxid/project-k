@@ -33,7 +33,7 @@ namespace KingdomIdle.Combat
         private static void Reset() { Players.Clear(); Monsters.Clear(); }
 
         internal static bool IsValidMonster(Monster monster) =>
-            monster != null && monster.isActiveAndEnabled && monster.Combatant.Stats.Final.MaxHP > 0 &&
+            monster != null && monster.CombatReady && monster.isActiveAndEnabled && monster.Combatant.Stats.Final.MaxHP > 0 &&
             !monster.Combatant.Health.IsDead;
 
         internal static void CollectTargets(List<MonsterTarget> targets, CombatSet set)

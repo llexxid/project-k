@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using Scripts.Core.DataStructure;
 using KingdomIdle.Combat;
 using Scripts.Core;
 using Scripts.Monster;
@@ -72,12 +74,12 @@ namespace KingdomIdle.EditorTools
             return report.Result();
         }
 
-        // Synchronous PlayMode fixture. No account, manager, network, profile or progression is opened.
+        // Isolated PlayMode fixture. No account, manager, network, profile or progression is opened.
         // Actual prefab events and actual projectile Update are exercised with isolated actors.
-        public static Dictionary<string, object> RunRuntime()
+        public static async Task<Dictionary<string, object>> RunRuntime()
         {
             var report = new Report();
-            if (!Application.isPlaying || CombatMotion.Players.Count != 0 || CombatMotion.Monsters.Count != 0)
+            if (!Application.isPlaying || Time.timeScale <= 0 || CombatMotion.Players.Count != 0 || CombatMotion.Monsters.Count != 0)
             {
                 report.Check(false, "RunRuntime requires an empty PlayMode scene without live combat actors");
                 return report.Result();
@@ -95,6 +97,14 @@ namespace KingdomIdle.EditorTools
                 target.playerOrder.InterruptBT();
                 target.transform.position += new Vector3(.7f, 0, 0) - target.VfxFootPosition;
                 var roster = Roster();
+                foreach (string poolType in new[] { "GOBLIN", "HERESY_MIMIC", "GOBLIN_KING" })
+                {
+                    var host = new GameObject(poolType + " pool");
+                    host.transform.SetParent(root.transform);
+                    try { await CheckPool(host.transform, target, roster.Single(s => s.type.ToString() == poolType), report); }
+                    catch (Exception e) { report.Check(false, poolType + " pool: " + e.GetBaseException().Message); }
+                    finally { if (host != null) Object.DestroyImmediate(host); }
+                }
                 foreach (string name in new[] { "GOBLIN", "HERESY_MIMIC", "GOBLIN_BOMBER", "ORC_HUNTER" })
                 {
                     GameObject actor = null, shotTemplate = null;
@@ -103,14 +113,19 @@ namespace KingdomIdle.EditorTools
                         var spec = roster.Single(s => s.type.ToString() == name);
                         actor = Object.Instantiate(spec.prefab, root.transform);
                         var monster = actor.GetComponent<Monster>();
+                        int life = Life(monster);
                         monster.OnAlloc();
+                        long placed = CombatMotion.NowUs;
                         monster.Init(spec.type, new Monster.MonsterStat(1000, 0, 1, 1, spec.interval), 0);
                         actor.transform.position -= monster.FootPosition;
                         monster.AcquireTarget();
                         target.Combatant.Tick(CombatMotion.NowUs);
                         target.Combatant.Effects.Apply(IronWill.Shield(10000, 3600000000L),
                             new EffectContext(target.PlayerIndex, target.LifeGeneration));
-                        Set(monster, "_lastAttackTime", Time.time - spec.interval - .001f);
+                        report.Check(Life(monster) == life + 1 && monster.Combatant.Health.CurrentHP == 1000 &&
+                            monster.CanReachTarget() && !monster.TryBeginAttack(), name + " one direct placement and no instant attack");
+                        await WaitForAttack(monster, placed + 250000);
+                        long beganUs = CombatMotion.NowUs;
                         float began = Time.time;
                         report.Check(monster.TryBeginAttack(), name + " real attack begins");
                         float duration = Get<float>(monster, "_attackEnds") - began;
@@ -159,10 +174,10 @@ namespace KingdomIdle.EditorTools
                             report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " completed flight and duplicate event cannot double-hit");
                         }
 
-                        Set(monster, "_attackEnds", Time.time - .001f);
-                        Set(monster, "_lastAttackTime", Time.time - spec.interval + .01f);
+                        monster.InterruptBehaviourTree();
+                        monster.RestartBehaviourTree();
                         report.Check(!monster.TryBeginAttack(), name + " completed motion cannot bypass start interval");
-                        Set(monster, "_lastAttackTime", Time.time - spec.interval - .001f);
+                        await WaitForAttack(monster, beganUs + CombatMotion.DurationUs(spec.interval));
                         report.Check(monster.TryBeginAttack(), name + " catalog interval permits the next attack");
                         if (shotTemplate == null)
                         {
@@ -198,6 +213,88 @@ namespace KingdomIdle.EditorTools
                 CombatDiagnostics.Events.Clear(); CombatDiagnostics.Events.AddRange(priorDiagnostics);
             }
             return report.Result();
+        }
+
+        private static int Life(Monster monster) =>
+            (int)typeof(Combatant).GetProperty("Life", Private).GetValue(monster.Combatant);
+
+        private static async Task WaitForAttack(Monster monster, long deadline)
+        {
+            // Let Play Mode advance the scaled combat clock without the AI consuming the test attack.
+            monster.InterruptBehaviourTree();
+            double timeout = Time.realtimeSinceStartupAsDouble + 20;
+            while (CombatMotion.NowUs < deadline)
+            {
+                if (!Application.isPlaying || !monster || Time.realtimeSinceStartupAsDouble >= timeout)
+                    throw new TimeoutException("Combat clock did not reach attack deadline");
+                await Task.Yield();
+            }
+            monster.RestartBehaviourTree();
+            // The idle actor can be displaced by separation or viewport clamping during the wait.
+            monster.transform.position -= monster.FootPosition;
+        }
+
+        private static async Task CheckPool(Transform host, Player target, Spec spec, Report report)
+        {
+            string name = spec.type.ToString();
+            var pool = new ObjectPool<Monster>();
+            pool.Init(1, host, spec.prefab.GetComponent<Monster>());
+            var monster = host.GetComponentInChildren<Monster>(true);
+            var ready = (Func<long, bool>)typeof(Monster).GetMethod("AttackReady", Private)
+                .CreateDelegate(typeof(Func<long, bool>), monster);
+            report.Check(!ready(CombatMotion.NowUs + 10000000), name + " prewarm has no first deadline");
+            foreach (float interval in new[] { 2.5f, .7f })
+            {
+                int before = Life(monster);
+                int updates = 0;
+                long firstHp = 0;
+                void OnHp(float ratio)
+                {
+                    if (++updates == 1 && ratio == 1) firstHp = monster.Combatant.Health.CurrentHP;
+                }
+                monster.OnHpChanged += OnHp;
+                var allocated = pool.Alloc(Vector3.zero, Quaternion.identity);
+                report.Check(allocated == monster && before == Life(monster) && !ready(CombatMotion.NowUs + 10000000), name + " alloc preserves life");
+                int maximum = interval > 1 ? 1200 : 900;
+                long placed = CombatMotion.NowUs;
+                monster.Init(spec.type, new Monster.MonsterStat(maximum, 0, 1, 1, interval), 0);
+                monster.OnHpChanged -= OnHp;
+                report.Check(Life(monster) == before + 1 && updates == 1 && firstHp == maximum &&
+                    monster.Combatant.Stats.Final.AttackInterval == interval, name + " one life and final HP");
+                monster.transform.position -= monster.FootPosition;
+                monster.AcquireTarget(target);
+                report.Check(monster.CanReachTarget() && !monster.TryBeginAttack() &&
+                    !ready(placed + 249000) && ready(placed + 250000), name + " initial attack boundary");
+                var input = monster.Combatant.Stats.Input;
+                input.AttackInterval = interval > 1 ? .7f : 2.5f;
+                monster.Combatant.SetInput(input);
+                report.Check(monster.Combatant.Stats.Final.AttackInterval == input.AttackInterval &&
+                    !ready(placed + 249000) && ready(placed + 250000), name + " first interval unaffected by speed");
+                if (interval > 1)
+                {
+                    float scale = Time.timeScale;
+                    try
+                    {
+                        Time.timeScale = 0;
+                        await Task.Yield();
+                        await Task.Yield();
+                        report.Check(CombatMotion.NowUs == placed && !monster.TryBeginAttack(), name + " paused first attack");
+                    }
+                    finally { Time.timeScale = scale; }
+                }
+                await WaitForAttack(monster, placed + 250000);
+                report.Check(monster.TryTaunt(target) && monster.CanReachTarget() && !ready(placed + 249000) &&
+                    ready(placed + 250000), name + " taunt and speed retain first deadline");
+                long began = CombatMotion.NowUs;
+                report.Check(monster.TryBeginAttack(), name + " resumed first attack");
+                input.AttackInterval = interval;
+                monster.Combatant.SetInput(input);
+                long next = began + CombatMotion.DurationUs(interval);
+                report.Check(!ready(next - 1000) && ready(next), name + " subsequent attack uses live interval");
+                pool.Release(monster);
+                report.Check(Life(monster) == before + 1 && !monster.gameObject.activeSelf && !ready(next) &&
+                    !Get<bool>(monster, "_pendingImpact"), name + " release leaves no windup");
+            }
         }
 
         private static List<Spec> Roster()
