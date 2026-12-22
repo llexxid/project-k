@@ -18,7 +18,7 @@ namespace KingdomIdle.Combat
         private CombatStatInput _original;
         internal bool Changing => _changeDepth > 0;
 
-        // 치명타 판정 검증 시 원하는 난수 값을 지정하기 위해 rollCritical을 주입한다.
+        // 치명타 판정 검증 시에만 원하는 난수 값을 지정하기 위해 rollCritical을 주입한다.
         public Combatant(Func<decimal> rollCritical = null)
         {
             _rollCritical = rollCritical;

@@ -225,7 +225,7 @@ namespace KingdomIdle.MageTower
                 var player = players[i];
                 if (player == null || player.playerStatus == null) continue;
                 var stats = player.Combatant.Stats;
-                total = checked(total + (casting ? stats.Final.Attack : stats.Permanent.Attack));
+                total = checked(total + (casting ? stats.Final.Attack : stats.Profile.Attack));
             }
             return total;
         }

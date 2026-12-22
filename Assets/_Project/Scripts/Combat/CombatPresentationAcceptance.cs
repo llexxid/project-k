@@ -25,8 +25,8 @@ namespace KingdomIdle.Combat
             SpriteRenderer Icon(Component owner,string name)=>owner.GetComponentsInChildren<SpriteRenderer>(true).FirstOrDefault(r=>r.name=="Status_"+name);
             bool Visible(Component owner,string name)=>Icon(owner,name)!=null && Icon(owner,name).enabled;
             var monster=CombatMotion.Monsters.Where(m=>m!=null&&!m.Combatant.Health.IsDead).OrderByDescending(m=>m.Combatant.Stats.Final.MaxHP).First();
-            bool Speed(float factor) => monster.Combatant.Stats.Permanent.MoveSpeed > 0 &&
-                Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * factor);
+            bool Speed(float factor) => monster.Combatant.Stats.Profile.MoveSpeed > 0 &&
+                Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * factor);
             var party=CombatMotion.Players.Where(p=>p!=null&&!p.Combatant.Health.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
             var player=party[0];
             foreach(var p in party)p.playerOrder.InterruptBT();

@@ -53,7 +53,7 @@ namespace Scripts.Monster
             CancelAttack();
             _knockbackVelocity = Vector2.zero;
             // 풀 할당은 스폰 수치 적용보다 먼저다. 첫 할당은 프리팹, 재할당은 직전 기준 간격을 쓴다.
-            float interval = Combatant.Stats.Permanent.AttackInterval;
+            float interval = Combatant.Stats.Profile.AttackInterval;
             if (interval == 0) interval = Mathf.Max(.7f, (float)_stat._atkSpeed);
             _lastAttackTime = Time.time - interval + .25f;
             transform.rotation = Quaternion.identity; _facingDir = 1;

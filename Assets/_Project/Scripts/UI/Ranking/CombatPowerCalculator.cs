@@ -13,7 +13,7 @@ namespace KingdomIdle.UGUI
         public static decimal CharacterDps(Player player)
         {
             if (player?.playerStatus == null) return 0;
-            return CharacterDps(player.playerStatus.JobName, player.Combatant.Stats.Permanent.Attack);
+            return CharacterDps(player.playerStatus.JobName, player.Combatant.Stats.Profile.Attack);
         }
 
         private static decimal CharacterDps(string jobName, long attack)
@@ -32,7 +32,7 @@ namespace KingdomIdle.UGUI
             return BalanceMath.Damage(attack,multiplier) / Math.Max(.01m,interval) * uptime + special;
         }
         public static long CalculateCharacterPowerV1(Player player) => player?.playerStatus == null ? 0 :
-            CalculateCharacterPowerV1(player.playerStatus.JobName, player.Combatant.Stats.Permanent.Attack, player.Combatant.Stats.Permanent.MaxHP);
+            CalculateCharacterPowerV1(player.playerStatus.JobName, player.Combatant.Stats.Profile.Attack, player.Combatant.Stats.Profile.MaxHP);
         public static long CalculateCharacterPowerV1(string jobName, long attack, long maxHp) =>
             BalanceMath.Round(5m * CharacterDps(jobName, attack) + .25m * maxHp);
         public static long CalculatePartyPowerV1(IReadOnlyList<Player> players)
@@ -44,7 +44,7 @@ namespace KingdomIdle.UGUI
             {
                 var player = players[i];
                 if (player == null || player.playerStatus == null) continue;
-                var stats = player.Combatant.Stats.Permanent;
+                var stats = player.Combatant.Stats.Profile;
                 partyAttack = checked(partyAttack + stats.Attack);
                 dps += CharacterDps(player.playerStatus.JobName, stats.Attack);
                 health += stats.MaxHP;

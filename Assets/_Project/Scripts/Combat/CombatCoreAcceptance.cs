@@ -340,7 +340,7 @@ namespace KingdomIdle.Combat
                 effects.Remove(effects.ActiveEffects[0].InstanceId);
                 effects.ApplyPassive(EffectSource.PartyAura, 2, 0, .05m, .05m);
             }
-            Check(actor.Stats.Permanent.Attack == 105 && actor.Stats.Permanent.MaxHP == 1150 &&
+            Check(actor.Stats.Profile.Attack == 105 && actor.Stats.Profile.MaxHP == 1150 &&
                 actor.Stats.Final.Attack == 116 && actor.Health.CurrentHP == 1150, "E1 changed supplier");
             actor.Tick(Second);
             Check(actor.Health.CurrentHP == 1140 && actor.Stats.Final.Attack == 105, "E1 preserved temporary");
@@ -549,7 +549,7 @@ namespace KingdomIdle.Combat
             };
             unit.Initialize(input);
             unit.Effects.ApplyPassive(EffectSource.PartyAura, 1, 0, .1m, .2m);
-            Check(stats.Permanent.Attack == 105, "S2 existing attack");
+            Check(stats.Profile.Attack == 105, "S2 existing attack");
             unit.Effects.ApplyPassive(EffectSource.Passive, 1, 0, 5, 10);
             Check(stats.Final.Attack == 112 && stats.Final.MaxHP == 4181715333L && !stats.SetInput(input), "S2 HP and unchanged input");
             var candidate = input;
@@ -578,10 +578,10 @@ namespace KingdomIdle.Combat
                 new StatModifier(3, CombatStat.CriticalDamage, StatOperation.Flat, 20)
             };
             stats.ReplaceModifiers(modifiers, true);
-            Check(stats.Permanent.MaxHP == 123 && stats.Final.MaxHP == 162 && stats.Final.CriticalDamage == 170, "S1 order, D2 points");
+            Check(stats.Profile.MaxHP == 123 && stats.Final.MaxHP == 162 && stats.Final.CriticalDamage == 170, "S1 order, D2 points");
             modifiers[0] = new StatModifier(1, CombatStat.MaxHP, StatOperation.PercentAdd, .10m, true);
             stats.ReplaceModifiers(modifiers, true);
-            Check(stats.Permanent.MaxHP == 113 && stats.Final.MaxHP == 149, "S1 aura change");
+            Check(stats.Profile.MaxHP == 113 && stats.Final.MaxHP == 149, "S1 aura change");
             modifiers[0] = new StatModifier(1, CombatStat.MaxHP, StatOperation.PercentAdd, .20m, true);
             stats.ReplaceModifiers(modifiers, true);
             stats.ReplaceModifiers(new[] { modifiers[0] }, false);

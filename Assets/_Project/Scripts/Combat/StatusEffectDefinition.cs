@@ -4,25 +4,56 @@ using System.Collections.Generic;
 namespace KingdomIdle.Combat
 {
     // 같은 스킬 번호라도 전직·마탑·편성·개인 출처를 구별한다.
-    public enum EffectSource { JobSkill, MageTower, PartyAura, Passive }
-    // 상태 종류는 표시·중복 분류다. 행동 제한은 별도 비트로 결합한다.
-    public enum StatusType { None, Stun, Slow, Taunt, Shield, Poison }
-    // 시간제, 편성 중 상시, 공급자 생존 중의 수명이다.
-    public enum EffectLifetime { Timed, WhileAssigned, WhileSourceAlive }
-    // 공통 None은 정의에 위임한다. Group은 독립 등록에서만 쓴다.
-    public enum StackScope { None, BySkillEffect, PerSource, ByStatusType, Group }
+    public enum EffectSource
+    {
+        JobSkill, //플레이어 스킬
+        MageTower, //마탑 스킬
+        PartyAura, //직업 오라
+        Passive //패시브 스킬
+    }
+    // 상태이상의 종류
+    public enum StatusType
+    {
+        None,
+        Stun,
+        Slow,
+        Taunt,
+        Shield,
+        Poison
+    }
+    public enum EffectLifetime
+    {
+        Timed, //시간제
+        WhileAssigned, //상시 효과(시전자가 죽어도 유지) ex. 오라...
+        WhileSourceAlive //시전자가 생존시 지속
+    }
+    /// <summary>
+    /// 스킬 시전 시 중복으로 처리하는 범위
+    /// </summary>
+    public enum StackScope
+    {
+        None,
+        BySkillEffect, // 스킬 ID가 같으면 중복으로 처리
+        PerSource, // 스킬 ID 동일 + 시전자ID가 같으면 중복으로 처리
+        ByStatusType, //StatusType이 같으면 중복으로 처리
+        Group //따로 중복처리를 해야할 스킬에서만 사용
+    }
+    /// <summary>
+    /// 중복 스킬 시전 시 처리방식
+    /// </summary>
     public enum StackPolicy
     {
         None,            // 개별 정의의 정책 사용
-        Ignore,          // 기존 인스턴스 유지
-        RefreshDuration, // 최초 수치와 주기를 보존하고 만료만 갱신
-        Independent,     // 별도 등록 및 만료
-        Strongest,       // 최강 후보 하나만 행동과 수치를 적용
-        AddStack,          // 후속 중첩 수 증가
-        Replace,           // 후속 새 시전 값으로 교체
-        ReplaceIfStronger  // 후속 더 강한 시전만 교체
+        Ignore,          // 새로 들어온 스킬을 무시함
+        RefreshDuration, // 기존 스킬을 유지하고 지속시간만 갱신
+        Independent,     // 별개의 스킬로 처리
+        Strongest,       // 가장 큰 수치만 활성화
+        AddStack,          // 후속 : 중첩 수 증가
+        Replace,           // 후속 : 최근 시전된 스킬로 갱신
+        ReplaceIfStronger  // 후속 : 더 강한 수치의 효과가 들어올 때만 갱신
     }
 
+    //비트플래그 연산
     [Flags]
     public enum CombatState { None = 0, Stun = 1, Slow = 2, Taunt = 4, Shield = 8, Poison = 16 }
     [Flags]

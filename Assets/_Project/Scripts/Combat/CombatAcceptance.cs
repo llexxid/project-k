@@ -117,20 +117,20 @@ namespace KingdomIdle.Combat
             var cc = monster.GetComponent<MonsterCCState>();
             var effects = monster.Combatant.Effects;
             Check(cc != null && (effects.State & CombatState.Stun) != 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
-                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .75f), "Stun and strongest slow coexist");
             Check(monster.MonAction == Scripts.Core.eMonsterAction.Idle, "Stun cancels the visible attack pose");
             yield return new WaitForSeconds(.45f);
             Check((effects.State & CombatState.Stun) == 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
-                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .75f), "Original poison survives stun expiry");
             yield return new WaitForSeconds(.85f);
-            Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed, "Control expires without a permanent movement penalty");
+            Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Profile.MoveSpeed, "Control expires without a permanent movement penalty");
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .25f, .4f);
             MonsterCCState.Apply(monster, CrowdControlKind.Slow, .8f, .2f);
-            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
             yield return new WaitForSeconds(.35f);
-            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
-            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed && !cc.enabled, "Pool release clears every control clock");
+            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Profile.MoveSpeed && !cc.enabled, "Pool release clears every control clock");
             var prefab = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).prefab;
             var first = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f); int generation = first.SpawnGen;
             first.Release(); var second = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f);

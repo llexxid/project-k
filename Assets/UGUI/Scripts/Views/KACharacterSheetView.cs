@@ -79,13 +79,13 @@ namespace KingdomIdle.UGUI
                 popupLayout.preferredHeight = -1f;
             }
 
-            var permanent = actor.Stats.Permanent;
+            var profile = actor.Stats.Profile;
             var final = actor.Stats.Final;
-            _rows[0].BuildStatEquation(actor, permanent.Attack, final.Attack, player.playerStatus.AtkBreakdown());
-            _rows[1].BuildStatEquation(actor, permanent.MaxHP, final.MaxHP, player.playerStatus.MaxHPBreakdown());
-            _rows[2].BuildStatEquation(actor, permanent.Defense, final.Defense);
-            _rows[3].BuildStatEquation(actor, permanent.CriticalChance, final.CriticalChance);
-            _rows[4].BuildStatEquation(actor, permanent.CriticalDamage, final.CriticalDamage);
+            _rows[0].BuildStatEquation(actor, profile.Attack, final.Attack, player.playerStatus.AtkBreakdown());
+            _rows[1].BuildStatEquation(actor, profile.MaxHP, final.MaxHP, player.playerStatus.MaxHPBreakdown());
+            _rows[2].BuildStatEquation(actor, profile.Defense, final.Defense);
+            _rows[3].BuildStatEquation(actor, profile.CriticalChance, final.CriticalChance);
+            _rows[4].BuildStatEquation(actor, profile.CriticalDamage, final.CriticalDamage);
             if (_openTerm == TermKind.Temporary) _openSources?.ShowSources();
         }
 
@@ -101,7 +101,7 @@ namespace KingdomIdle.UGUI
             private readonly List<TMP_Text> _operators = new();
             private int _valueCount, _operatorCount, _position;
             private Combatant _actor;
-            private (decimal permanent, decimal final, bool temporary, long basis, int gear, decimal passive,
+            private (decimal profile, decimal final, bool temporary, long basis, int gear, decimal passive,
                 decimal aura, decimal account, decimal reincarnation, decimal growth) _shown;
 
             public Equation(KACharacterSheetView sheet, RectTransform terms, GameObject prefab, CombatStat stat, string label)
@@ -120,11 +120,11 @@ namespace KingdomIdle.UGUI
 
             private bool Percent => _stat is CombatStat.CriticalChance or CombatStat.CriticalDamage;
 
-            public void BuildStatEquation(Combatant actor, decimal permanent, decimal final, PlayerStatus.StatBreakdown? detail = null)
+            public void BuildStatEquation(Combatant actor, decimal profile, decimal final, PlayerStatus.StatBreakdown? detail = null)
             {
                 bool temporary = HasContribution(actor);
                 var terms = detail.GetValueOrDefault();
-                var current = (permanent, final, temporary, terms.Base, terms.Equip, terms.Passive,
+                var current = (profile, final, temporary, terms.Base, terms.Equip, terms.Passive,
                     terms.AuraRate, terms.AccountRate, terms.ReincarnationRate, terms.GrowthMultiplier);
                 if (_actor == actor && current == _shown) return;
                 _actor = actor;
@@ -146,12 +146,12 @@ namespace KingdomIdle.UGUI
                         Term((1m + b.AuraRate + b.AccountRate + b.ReincarnationRate).ToString("0.00#"), TermKind.Rates);
                     }
                 }
-                else Term(Format(permanent), TermKind.Base);
+                else Term(Format(profile), TermKind.Base);
 
                 if (temporary)
                 {
-                    Op(final < permanent ? "−" : "+");
-                    var amount = System.Math.Abs(final - permanent);
+                    Op(final < profile ? "−" : "+");
+                    var amount = System.Math.Abs(final - profile);
                     Term(Percent ? $"[{amount:0.####}%p]" : $"[{NumberNotation.Format(amount)}]", TermKind.Temporary);
                 }
                 Op("=");

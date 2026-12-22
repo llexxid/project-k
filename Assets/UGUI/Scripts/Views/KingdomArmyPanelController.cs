@@ -1278,7 +1278,7 @@ namespace KingdomIdle.UGUI
         {
             if(table==null || player==null) return;
             int row = 0;
-            var current = player.Combatant.Stats.Permanent;
+            var current = player.Combatant.Stats.Profile;
             var preview = PartyPassiveEffectController.Preview(player, job);
             SetCompareRow(table,row++,"스탯","현재","적용 후","변화",UguiTheme.TextSecondary,UguiTheme.TextSecondary,isHead:true);
             SetStatCompareRow(table,row++,"HP",current.MaxHP,preview.MaxHP,true);
