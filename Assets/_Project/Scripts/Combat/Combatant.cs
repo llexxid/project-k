@@ -106,7 +106,7 @@ namespace KingdomIdle.Combat
             effects = Effects.HasChanges;
             try
             {
-                bool recheck = !_original.SameInput(Stats.Input) && Effects.HasSuppressedStats();
+                bool recheck = Effects.ActiveEffects.Count != 0 && !_original.SameInput(Stats.Input);
                 if (effects || recheck) changed = Effects.Commit(true, recheck);
                 else
                 {

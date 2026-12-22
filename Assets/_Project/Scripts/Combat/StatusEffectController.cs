@@ -148,7 +148,7 @@ namespace KingdomIdle.Combat
                     if (interval > 0) item.Next[j] = interval > long.MaxValue - NowUs ? long.MaxValue : NowUs + interval;
                 }
             }
-            changed = any && Commit(false);
+            changed = any && Commit(false, clearing: true);
             if (!any && reviveAt.HasValue) Schedule();
             return any;
         }

@@ -798,6 +798,65 @@ namespace KingdomIdle.Combat
             unit.Tick(Second);
             Check(unit.Stats.Final.Attack == long.MaxValue, "T3 suppressed candidate excludes its own winner");
 
+            {
+                var actor = Actor(100);
+                var effects = actor.Effects;
+                long winner = effects.Apply(Candidate(1, Second, Attack(20), Damage(10)), new EffectContext(1, strength: 3));
+                long prior = effects.Apply(Candidate(2, 2 * Second, Attack(long.MaxValue - 100), Damage(5)),
+                    new EffectContext(2, strength: 1));
+                actor.Tick(800000);
+                var input = actor.Stats.Input;
+                int changes = 0;
+                actor.StatsChanged += () => changes++;
+                actor.HealthChanged += () => changes++;
+                effects.Changed += () => changes++;
+                bool rejected = false;
+                try { effects.Apply(Temporary(3 * Second, Attack(1)), new EffectContext(0)); }
+                catch (OverflowException) { rejected = true; }
+                Check(rejected && changes == 0 && effects.NowUs == 800000 && effects.ActiveEffects.Count == 2 &&
+                    effects.Find(StatusType.Poison)?.InstanceId == winner && effects.ActiveEffects[1].InstanceId == prior &&
+                    actor.Stats.Input.SameInput(input) && actor.Stats.Final.Attack == 120 && actor.Health.CurrentHP == 100,
+                    "T3 late temporary overflow rejected without changing the winner or candidate");
+                actor.Tick(Second);
+                Check(actor.Health.CurrentHP == 90 && effects.Find(StatusType.Poison)?.InstanceId == prior &&
+                    actor.Stats.Final.Attack == long.MaxValue, "T3 winner ticks before exact-bound candidate takes over");
+                actor.Tick(2 * Second);
+                Check(actor.Health.CurrentHP == 85 && actor.Stats.Final.Attack == 100 && effects.ActiveEffects.Count == 0,
+                    "T3 late rejection preserves final tick and expiry");
+                actor.Tick(3 * Second);
+                Check(effects.NowUs == 3 * Second, "T3 clock advances after suppressed candidate expires");
+            }
+
+            foreach (long end in new[] { Second, 2 * Second, 2500000, 3 * Second })
+            {
+                var actor = Actor();
+                var effects = actor.Effects;
+                long winner = effects.Apply(Candidate(1, 2 * Second, Attack(20)), new EffectContext(1, strength: 3));
+                effects.Apply(Temporary(end, Attack(-1)), new EffectContext(0));
+                var candidate = Candidate(2, 3 * Second, Attack(long.MaxValue - 99), Damage(5));
+                long Apply()
+                {
+                    try { return effects.Apply(candidate, new EffectContext(2, strength: 1)); }
+                    catch (OverflowException) { return -1; }
+                }
+                bool valid = end == 3 * Second;
+                long id = Apply();
+                Check((valid ? id > 0 : id == -1) && effects.ActiveEffects.Count == (valid ? 3 : 2) &&
+                    actor.Stats.Final.Attack == 119, "T3 suppressed candidate accounts for modifier expiry " + end);
+                actor.Tick(Second);
+                Check(effects.Find(StatusType.Poison)?.InstanceId == winner && actor.Stats.Final.Attack == (end == Second ? 120 : 119),
+                    "T3 modifier expiry preserves winner");
+                if (valid) Check(Apply() == -1, "T3 reject extension past modifier expiry");
+                actor.Tick(2 * Second);
+                Check(actor.Stats.Final.Attack == (valid ? long.MaxValue : end > 2 * Second ? 99 : 100) &&
+                    (!valid || effects.Find(StatusType.Poison) is { } active && active.InstanceId == id && active.ExpiresUs == 3 * Second),
+                    "T3 rejected refresh preserves exact bound and original expiry");
+                actor.Tick(3 * Second);
+                Check(effects.NowUs == 3 * Second && effects.ActiveEffects.Count == 0 && actor.Stats.Final.Attack == 100 &&
+                    actor.Health.CurrentHP == (valid ? 95 : 100),
+                    "T3 modifier and candidate expire cleanly");
+            }
+
             foreach (bool batch in new[] { false, true })
             {
                 var actor = Actor();

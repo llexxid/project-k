@@ -109,7 +109,7 @@ namespace KingdomIdle.Combat
         public CombatStatValues Profile { get; private set; } //전투력에 표기되는 스탯(기본스탯 + 강화 + 장비 + 패시브 + 오라 등 상시 적용되는 효과)
         public CombatStatValues Final { get; private set; } //실제 전투 로직에 사용되는 스탯, 상시 / 일시 스탯변동 전부 적용
 
-        private struct Terms
+        internal struct Terms
         {
             public decimal Flat, Aura, Rate;
             public decimal? Product;
@@ -138,7 +138,7 @@ namespace KingdomIdle.Combat
                     input.ReincarnationLevel, 1m + Rate, Product ?? 1m);
         }
 
-        private struct Totals
+        internal struct Totals
         {
             public Terms Attack, MaxHP, Defense, Speed, Interval;
             public decimal Chance, Damage;
