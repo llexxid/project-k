@@ -63,7 +63,7 @@ public class StageSpawnController
             }
             bool boss = entry.IsBoss;
             monster.SetSpawnInfo(entry.MonsterType, info._dropTableNumber);
-            monster.ApplyBalance(entry.Combat.Numbers, boss, entry.IsRanged, d.Type == eStageType.GoldDungeon, entry.Combat.MoveSpeed, entry.Combat.AttackIntervalSec, entry.Combat.Defense);
+            monster.ApplyBalance(entry.Combat.Numbers, boss, d.Type == eStageType.GoldDungeon, entry.Combat.MoveSpeed, entry.Combat.AttackIntervalSec, entry.Combat.Defense);
             HpBarManager.Instance?.Bind(monster);
             _session.RegisterMonster(monster); if (boss) _boss = monster;
             _queue.Dequeue(); _spawned++; _wait = 0;

@@ -351,18 +351,9 @@ namespace Scripts.Monster
 			_animatorComponent = new AnimatorComponent<eMonsterAction>(_am, dic);
 		}
 
-		private void GiveRewardToPlayer(IRewardable target)
-		{
-			DropInfo info = DropManager.Instance.GetDropInfo((eDropTable)_dropTableNumber);
-
-			int totalGold = (int)(info._incomeGold * Ratio);
-			int totalAncientCoin = (int)(info._incomeAncientCoin * Ratio);
-			target.GiveReward(totalGold, totalAncientCoin);
-		}
-
         public bool IsBalanceBoss { get; private set; }
         public KingdomIdle.Balance.BalanceMath.Enemy BalanceReward { get; private set; }
-        public void ApplyBalance(KingdomIdle.Balance.BalanceMath.Enemy numbers, bool boss, bool ranged, bool mimic, float moveSpeed = 0, float attackIntervalSec = 0, long defense = 0)
+        public void ApplyBalance(KingdomIdle.Balance.BalanceMath.Enemy numbers, bool boss, bool mimic, float moveSpeed = 0, float attackIntervalSec = 0, long defense = 0)
         {
             BalanceReward = numbers; IsBalanceBoss = boss;
             Exp = numbers.Experience; Ratio = 1;

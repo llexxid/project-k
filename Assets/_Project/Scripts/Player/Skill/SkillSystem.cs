@@ -77,7 +77,7 @@ public class SkillSystem
                 _specials.Add(skill);
                 // 첫 번째 스페셜 스킬을 슬롯 2 에 표시
                 if (_specials.Count == 1)
-                    SetSlot(2, skill.DisplayName, skill.IsSelfTriggered ? false : false);
+                    SetSlot(2, skill.DisplayName, false);
             }
         }
     }
@@ -134,7 +134,7 @@ public class SkillSystem
             case SpecialSkillKind.ChargeShot:
                 return new ChargeShot(_player, cfg.range, cfg.cooldown, cfg.hitCount, cfg.damageMultiplier);
             case SpecialSkillKind.EnergyPulse:
-                return new EnergyPulse(_player, _basicAttack, cfg.triggerRange, cfg.cooldown, cfg.knockbackForce, cfg.damageMultiplier);
+                return new EnergyPulse(_player, cfg.triggerRange, cfg.cooldown, cfg.knockbackForce, cfg.damageMultiplier);
         }
         return null;
     }

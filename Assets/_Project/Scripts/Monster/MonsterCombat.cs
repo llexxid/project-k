@@ -174,13 +174,18 @@ namespace Scripts.Monster
             if (forced != null) return forced;
             if (IsValidTarget(requested)) return requested;
             if (Target is Player current && IsValidTarget(current)) return current;
+            return FindNearestPlayer(float.MaxValue);
+        }
 
-            Player best = null; float nearest = float.MaxValue;
+        private Player FindNearestPlayer(float maxDistanceSquared)
+        {
+            var origin = FootPosition;
+            Player best = null;
             foreach (var candidate in CombatMotion.Players)
             {
                 if (!IsValidTarget(candidate)) continue;
-                float distance = (candidate.VfxFootPosition - FootPosition).sqrMagnitude;
-                if (distance < nearest) { nearest = distance; best = candidate; }
+                float distance = (candidate.VfxFootPosition - origin).sqrMagnitude;
+                if (distance < maxDistanceSquared) { maxDistanceSquared = distance; best = candidate; }
             }
             return best;
         }
@@ -349,18 +354,7 @@ namespace Scripts.Monster
             else CombatDiagnostics.Record("monster-melee-miss",this,_attackTarget,interval);
         }
 
-        private Player NearestRetreatThreat()
-        {
-            Player nearest = null;
-            float distance = AttackRadius * AttackRadius * .75f * .75f;
-            foreach (var player in CombatMotion.Players)
-            {
-                if (player == null || !player.isActiveAndEnabled || player.Combatant.Health.IsDead) continue;
-                float candidate = (player.VfxFootPosition - FootPosition).sqrMagnitude;
-                if (candidate < distance) { distance = candidate; nearest = player; }
-            }
-            return nearest;
-        }
+        private Player NearestRetreatThreat() => FindNearestPlayer(AttackRadius * AttackRadius * .75f * .75f);
 
         private void EndRetreat()
         {

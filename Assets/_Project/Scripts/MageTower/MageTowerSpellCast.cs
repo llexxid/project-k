@@ -102,19 +102,18 @@ namespace KingdomIdle.MageTower
             bool area = skill != null && (skill.spellKind == MageSpellKind.Meteor || skill.spellKind == MageSpellKind.VoidRift ||
                 skill.spellKind == MageSpellKind.VenomMist || skill.spellKind == MageSpellKind.StoneSeal || skill.spellKind == MageSpellKind.Lightning ||
                 (skill.spellKind == MageSpellKind.ArcaneVolley && bloom));
+            float targetRadius = area ? skill.TargetRadius(bloom) : 0f;
+            float targetRadiusSquared = targetRadius * targetRadius;
             foreach (var candidate in candidates)
             {
                 float next = (candidate.Monster.FootPosition - center).sqrMagnitude;
                 int neighbours = 0;
                 if (area) foreach(var other in candidates)
-                    if ((candidate.Monster.FootPosition-other.Monster.FootPosition).sqrMagnitude <= skill.TargetRadius(bloom)*skill.TargetRadius(bloom)) neighbours++;
+                    if ((candidate.Monster.FootPosition-other.Monster.FootPosition).sqrMagnitude <= targetRadiusSquared) neighbours++;
                 if (neighbours > cluster || (neighbours == cluster && next < distance)) { target = candidate.Monster; distance = next; cluster = neighbours; }
             }
             return target != null;
         }
-
-        public static bool NeedsHealing()
-            => TryFindHealingPoint(out _);
 
         public static bool TryFindHealingPoint(out Vector3 point)
         {

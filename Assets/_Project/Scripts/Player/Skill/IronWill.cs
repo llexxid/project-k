@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Scripts.Monster;
 using UnityEngine;
 using KingdomIdle.Balance;
 using KingdomIdle.Combat;
@@ -18,7 +17,7 @@ public sealed class IronWill : ActiveSkill
 
     private readonly float _cooldown, _duration;
     private readonly decimal _shieldFraction;
-    private readonly List<(Monster target, int generation)> _targets = new(8);
+    private readonly List<MonsterTarget> _targets = new(8);
     public override string DisplayName => "강철의 의지";
     public override float Cooldown => _cooldown;
     public override bool IsSelfTriggered => true;
@@ -50,12 +49,12 @@ public sealed class IronWill : ActiveSkill
         if (!Valid()) return 0f;
         foreach (var monster in CombatMotion.Monsters)
             if (monster != null && Vector2.Distance(monster.transform.position, _player.transform.position) <= 2.2f)
-                _targets.Add((monster, monster.AllocGen));
+                _targets.Add(new MonsterTarget(monster));
         for (int i = 0; i < _targets.Count; i++)
         {
-            var (monster, generation) = _targets[i];
             if (!Valid()) break;
-            if (monster != null && monster.AllocGen == generation) monster.TryTaunt(_player);
+            var target = _targets[i];
+            if (target.Alive) target.Monster.TryTaunt(_player);
         }
         _targets.Clear();
         _nextAvailableTime = Time.time + _cooldown;

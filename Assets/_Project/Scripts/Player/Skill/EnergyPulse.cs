@@ -18,7 +18,7 @@ public sealed class EnergyPulse : ActiveSkill
     private readonly float _cooldown;
     private readonly float _knockbackForce;
     private readonly float _damageMultiplier;
-    private readonly List<(Monster monster, int generation)> _targets = new(6);
+    private readonly List<MonsterTarget> _targets = new(6);
     private CombatSet _set;
     private AttackSnapshot _attack;
 
@@ -33,8 +33,7 @@ public sealed class EnergyPulse : ActiveSkill
     public override bool IsActive => _isPlaying;
     public override bool IsSelfTriggered => true;
 
-    public EnergyPulse(Player player, ActiveSkill basicAttack,
-                       float triggerRange, float cooldown, float knockbackForce, float damageMultiplier = .35f)
+    public EnergyPulse(Player player, float triggerRange, float cooldown, float knockbackForce, float damageMultiplier = .35f)
         : base(player)
     {
         _triggerRange = triggerRange;
@@ -46,20 +45,25 @@ public sealed class EnergyPulse : ActiveSkill
     public override bool CanExecute()
     {
         if (!_player.isActiveAndEnabled || _player.Combatant.Health.IsDead || _isPlaying) return false;
-        _targets.Clear();
-        foreach (var mon in CombatMotion.Monsters)
-            if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
+        CollectInRange();
         for (int i = 0; i < _targets.Count; i++)
         {
-            var (mon, generation) = _targets[i];
-            if (mon == null || mon.AllocGen != generation) continue;
-            mon.Combatant.Tick(CombatMotion.NowUs);
-            if (mon != null && generation == mon.AllocGen && InRange(mon)) return true;
+            var target = _targets[i];
+            if (!target.Alive) continue;
+            target.Monster.Combatant.Tick(CombatMotion.NowUs);
+            if (target.Alive && InRange(target.Monster)) return true;
         }
         return false;
     }
 
-    private bool InRange(Monster mon) => mon != null && mon.isActiveAndEnabled && !mon.Combatant.Health.IsDead &&
+    private void CollectInRange()
+    {
+        _targets.Clear();
+        foreach (var mon in CombatMotion.Monsters)
+            if (CombatMotion.IsValidMonster(mon) && InRange(mon)) _targets.Add(new MonsterTarget(mon));
+    }
+
+    private bool InRange(Monster mon) =>
         ((Vector2)(mon.transform.position-_player.transform.position)).sqrMagnitude <= _triggerRange*_triggerRange;
 
     public override float Execute()
@@ -77,21 +81,19 @@ public sealed class EnergyPulse : ActiveSkill
 
     private void Impact()
     {
-        // Resolve where the wave expands, after the casting pose, using living targets.
-        _targets.Clear();
-        foreach (var mon in CombatMotion.Monsters)
-            if (InRange(mon)) _targets.Add((mon, mon.AllocGen));
+        // 시전 자세가 끝난 실제 타격 시점의 범위로 다시 수집한다.
+        CollectInRange();
 
         // 마지막 적 처치로 세트가 끝나기 전에 이번 파동의 연출을 시작한다.
         SpawnVFX();
         for (int i = 0; i < _targets.Count; i++)
         {
-            var (mon, generation) = _targets[i];
+            var target = _targets[i];
             if (!_set.IsCurrent || _player.LifeGeneration != _lifeGeneration) return;
-            if (mon == null || !mon.isActiveAndEnabled || mon.AllocGen != generation || mon.Combatant.Health.IsDead) continue;
+            if (!target.Alive) continue;
+            var mon = target.Monster;
             CombatDiagnostics.Record(mon.IsBalanceBoss ? "pulse-boss-immune" : "pulse-control",_player,mon);
-            if (!mon.TakeHit(_attack, out _) || mon == null || mon.AllocGen != generation ||
-                !mon.isActiveAndEnabled || mon.Combatant.Health.IsDead || !_set.IsCurrent || mon.IsBalanceBoss ||
+            if (!mon.TakeHit(_attack, out _) || !target.Alive || !_set.IsCurrent || mon.IsBalanceBoss ||
                 _player == null || _player.Combatant.Health.IsDead || _player.LifeGeneration != _lifeGeneration) continue;
 
             Vector2 dir = ((Vector2)mon.transform.position - (Vector2)_player.transform.position).normalized;

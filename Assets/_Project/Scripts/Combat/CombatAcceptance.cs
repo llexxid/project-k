@@ -218,7 +218,8 @@ namespace KingdomIdle.Combat
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));
             Check(knight.Combatant.Health.ShieldHP==60 && Mathf.Approximately(hp,knight.Combatant.Health.Ratio),"Shield absorbs damage before health");
             mage.transform.position=Vector3.zero;monster.transform.position=new Vector3(.6f,0,0);
-            var pulse = new EnergyPulse(mage,null,1,12,10,0);
+            var pulse = new EnergyPulse(mage,1,12,10,0);
+            Check(pulse.CanExecute(), "EnergyPulse detects a living target in range before casting");
             pulse.Execute();
             yield return new WaitForSeconds(.21f);
             pulse.Tick();
