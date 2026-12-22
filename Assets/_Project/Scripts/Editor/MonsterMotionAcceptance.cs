@@ -106,7 +106,7 @@ namespace KingdomIdle.EditorTools
                         monster.OnAlloc();
                         monster.Init(spec.type, new Monster.MonsterStat(1000, 0, 1, 1, spec.interval), 0);
                         actor.transform.position -= monster.FootPosition;
-                        monster.SetTarget(target);
+                        monster.AcquireTarget();
                         target.GrantShield(10000, 3600);
                         Set(monster, "_lastAttackTime", Time.time - spec.interval - .001f);
                         float began = Time.time;

@@ -149,17 +149,23 @@ namespace KingdomIdle.Combat
             var monster=CombatMotion.Monsters.First(m=>m!=null && !m.Combatant.Health.IsDead);
             var knight=players[0];var other=players[1];var mage=players[2];
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            Check(monster.TryTaunt(knight) && monster.TauntOwner==knight,"First living taunt owner acquired");
+            monster.AcquireTarget(other);
+            Check(monster.TryTaunt(knight) && monster.TauntOwner==knight && ReferenceEquals(monster.Target,knight),
+                "First living taunt owner replaces the previous target immediately");
             Check(!monster.TryTaunt(other) && monster.TauntOwner==knight,"Second taunt cannot overwrite owner");
-            monster.SetTarget(other);
+            monster.Attack(other);
             Check(ReferenceEquals(monster.Target,knight),"Ordinary retarget cannot override taunt");
             knight.TakeDamage(new ActiveSkill.DamageProxy(ulong.MaxValue,other));
-            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt,"Owner death releases taunt");
+            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt && !ReferenceEquals(monster.Target,knight) &&
+                monster.Combatant.Effects.Find(StatusType.Taunt)==null,"Owner death immediately releases taunt and target");
+            monster.AcquireTarget();
+            Check(monster.Target is Player next && !next.Combatant.Health.IsDead,"Normal targeting resumes after taunt");
             knight.Revive();
             Check(!monster.HasTaunt,"Revived instance cannot reclaim old taunt");
             Check(monster.TryTaunt(other),"New taunt accepted after former owner died");
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            Check(!monster.HasTaunt,"Pool disable clears taunt ownership");
+            Check(!monster.HasTaunt && monster.Target==null && monster.Combatant.Effects.Find(StatusType.Taunt)==null,
+                "Pool disable clears taunt and target");
             knight.GrantShield(100,5);
             float hp=knight.Combatant.Health.Ratio;
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));

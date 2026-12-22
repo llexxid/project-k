@@ -18,7 +18,8 @@ namespace Scripts.Monster
         [SerializeField] private bool _usesTongueAttack;
         [SerializeField] private bool _retreatAfterAttack;
         private float _retreatUntil, _retreatStarted;
-        private Player _attackTarget, _tauntOwner;
+        private Player _attackTarget;
+        private Player _tauntSubscription; // 효과가 제거된 뒤에도 사망 알림을 해제할 때 필요하다.
         private int _attackTargetGeneration;
         private AttackSnapshot _attack;
         private CombatSet _attackSet;
@@ -33,10 +34,27 @@ namespace Scripts.Monster
         private float TongueLane => Mathf.Max(CombatMotion.MeleeImpactLane, _bodyHeight * .45f);
         public float BodyRadius => Mathf.Clamp(_bodyHeight * .34f, .19f, .5f);
         public bool IsAttackLocked => Time.time < _attackEnds;
-        public bool HasTaunt => _tauntOwner != null && _tauntOwner.isActiveAndEnabled && !_tauntOwner.Combatant.Health.IsDead &&
-            Combatant.Effects.Find(StatusType.Taunt)?.SourceGeneration == _tauntOwner.LifeGeneration &&
-            CombatMotion.Players.Contains(_tauntOwner);
-        public Player TauntOwner => HasTaunt ? _tauntOwner : null;
+        private StatusEffectInstance ActiveTaunt => (Combatant.Effects.State & CombatState.Taunt) != 0
+            ? Combatant.Effects.Find(StatusType.Taunt) : null;
+        public bool HasTaunt => TauntOwner != null;
+        public Player TauntOwner => FindTauntSource(ActiveTaunt);
+
+        private static bool IsValidTarget(Player player) =>
+            player != null && player.isActiveAndEnabled && !player.Combatant.Health.IsDead;
+
+        private Player FindTauntSource(StatusEffectInstance taunt)
+        {
+            if (taunt == null) return null;
+            bool Matches(Player player) => IsValidTarget(player) && player.PlayerIndex == taunt.SourceId &&
+                player.LifeGeneration == taunt.SourceGeneration;
+
+            // 같은 편성 칸에 새로 생성된 플레이어는 생명 세대까지 같을 수 있다.
+            if (!ReferenceEquals(_tauntSubscription, null))
+                return Matches(_tauntSubscription) ? _tauntSubscription : null;
+            foreach (var player in CombatMotion.Players)
+                if (Matches(player)) return player;
+            return null;
+        }
 
         private void OnEnable() { if (!CombatMotion.Monsters.Contains(this)) CombatMotion.Monsters.Add(this); }
         private void OnDisable()
@@ -62,33 +80,35 @@ namespace Scripts.Monster
         // 대상의 마지막 주기 피해가 같은 프레임의 공격보다 먼저 끝날 수 있다.
         internal static bool AdvanceTarget(Player target, int generation)
         {
-            if (target == null || !target.isActiveAndEnabled || target.Combatant.Health.IsDead || target.LifeGeneration != generation) return false;
+            if (!IsValidTarget(target) || target.LifeGeneration != generation) return false;
             target.Combatant.Tick(CombatMotion.NowUs);
-            return target != null && target.isActiveAndEnabled && !target.Combatant.Health.IsDead && target.LifeGeneration == generation;
+            return IsValidTarget(target) && target.LifeGeneration == generation;
         }
 
         public bool TryTaunt(Player knight)
         {
-            if (knight == null || !knight.isActiveAndEnabled || knight.Combatant.Health.IsDead) return false;
+            if (!IsValidTarget(knight)) return false;
             var set = CombatSet.Capture();
             int life = AllocGen, ownerLife = knight.LifeGeneration;
             if (!AdvanceTarget(knight, ownerLife) || life != AllocGen ||
-                !AdvanceCombat() || !set.IsCurrent || knight == null ||
-                !knight.isActiveAndEnabled || knight.Combatant.Health.IsDead || knight.LifeGeneration != ownerLife ||
-                !CombatMotion.Players.Contains(knight) || HasTaunt) return false;
-            if (!Combatant.Effects.ApplyTaunt(knight.PlayerIndex, ownerLife)) return false;
+                !AdvanceCombat() || !set.IsCurrent || !IsValidTarget(knight) ||
+                knight.LifeGeneration != ownerLife || !CombatMotion.Players.Contains(knight)) return false;
+            var effects = Combatant.Effects;
+            int sourceId = knight.PlayerIndex;
+            if (!effects.ApplyTaunt(sourceId, ownerLife)) return false;
             if (life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
-            _tauntOwner = knight;
-            if (!set.IsCurrent || !HasTaunt)
+            var taunt = ActiveTaunt;
+            if (!set.IsCurrent || !ReferenceEquals(FindTauntSource(taunt), knight))
             {
-                var taunt = Combatant.Effects.Find(StatusType.Taunt);
-                _tauntOwner = null;
-                if (taunt != null) Combatant.Effects.Remove(taunt.InstanceId);
+                if (taunt != null && taunt.SourceId == sourceId && taunt.SourceGeneration == ownerLife)
+                    effects.Remove(taunt.InstanceId);
                 return false;
             }
+            _tauntSubscription = knight;
             knight.Combatant.Damaged += OnTauntOwnerDamaged;
             CombatStatusVisuals.Ensure(this);
-            CancelAttack(); SetTarget(knight);
+            CancelAttack();
+            AcquireTarget();
             CombatDiagnostics.Record("taunt",this,knight);
             return true;
         }
@@ -96,22 +116,19 @@ namespace Scripts.Monster
         private void OnTauntOwnerDamaged(DamageResult hit, bool died)
         {
             // Player.OnDeath는 사망 모션이 끝나야 오므로 실제 사망 전환에서 해제한다.
-            if (died) ValidateTaunt();
+            if (died) RemoveInvalidTaunt();
         }
 
-        private void ValidateTaunt()
+        private void RemoveInvalidTaunt()
         {
-            if (ReferenceEquals(_tauntOwner, null) || HasTaunt) return;
-            var taunt = Combatant.Effects.Find(StatusType.Taunt);
-            DetachTaunt();
-            if (taunt != null) Combatant.Effects.Remove(taunt.InstanceId);
+            var taunt = ActiveTaunt;
+            if (taunt != null && FindTauntSource(taunt) == null) Combatant.Effects.Remove(taunt.InstanceId);
         }
 
         private void OnEffectsChanged()
         {
             var effects = Combatant.Effects;
-            if (!ReferenceEquals(_tauntOwner, null) && (effects.State & CombatState.Taunt) == 0)
-                DetachTaunt();
+            if ((effects.State & CombatState.Taunt) == 0) DetachTaunt();
             if (!isActiveAndEnabled || Combatant.Health.IsDead) return;
 
             // StopAction이 예약과 모션을 모두 비우므로 같은 기절을 갱신해도 다시 중단하지 않는다.
@@ -126,27 +143,30 @@ namespace Scripts.Monster
 
         private void DetachTaunt()
         {
-            var owner = _tauntOwner;
+            var owner = _tauntSubscription;
             if (ReferenceEquals(owner, null)) return;
-            _tauntOwner = null;
+            _tauntSubscription = null;
             owner.Combatant.Damaged -= OnTauntOwnerDamaged;
             ResetTarget(owner);
         }
 
-        public void AcquireTarget()
+        public void AcquireTarget(Player requested = null) => SetTarget(SelectTarget(requested));
+
+        private Player SelectTarget(Player requested)
         {
-            ValidateTaunt();
-            if (HasTaunt) { SetTarget(_tauntOwner); return; }
-            if (Target is Player current && current.isActiveAndEnabled && !current.Combatant.Health.IsDead) return;
-            SetTarget(null);
+            var forced = TauntOwner;
+            if (forced != null) return forced;
+            if (IsValidTarget(requested)) return requested;
+            if (Target is Player current && IsValidTarget(current)) return current;
+
             Player best = null; float nearest = float.MaxValue;
             foreach (var candidate in CombatMotion.Players)
             {
-                if (candidate == null || candidate.Combatant.Health.IsDead) continue;
+                if (!IsValidTarget(candidate)) continue;
                 float distance = (candidate.VfxFootPosition - FootPosition).sqrMagnitude;
                 if (distance < nearest) { nearest = distance; best = candidate; }
             }
-            SetTarget(best);
+            return best;
         }
 
         public bool CanReachTarget()

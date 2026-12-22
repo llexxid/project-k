@@ -158,7 +158,7 @@ namespace Scripts.Monster
 			int life = AllocGen;
 			Combatant.Tick(CombatMotion.NowUs);
 			if (!isActiveAndEnabled || life != AllocGen || Combatant.Health.IsDead) return false;
-			ValidateTaunt();
+			RemoveInvalidTaunt();
 			return isActiveAndEnabled && life == AllocGen && !Combatant.Health.IsDead;
 		}
 
@@ -206,20 +206,17 @@ namespace Scripts.Monster
 			}, stat._extraHp);
 		}
 
-		public void ResetTarget(IDamageable target)
-		{
-            if (Target != target) return;
-            if (Target != null) Target.OnDeath -= ResetTarget;
-            Target = null;
-		}
+        private void ResetTarget(IDamageable target)
+        {
+            if (Target == target) SetTarget(null);
+        }
 		public void SetType(eMonsterType monsterType)
 		{
 			_type = monsterType;
 		}
-        public void SetTarget(IDamageable target)
+        private void SetTarget(Player target)
         {
-            if (HasTaunt && !ReferenceEquals(target, _tauntOwner)) return;
-            if (Target == target) return;
+            if (ReferenceEquals(Target, target)) return;
             if (Target != null) Target.OnDeath -= ResetTarget;
             Target = target;
             if (Target != null) Target.OnDeath += ResetTarget;
@@ -251,10 +248,6 @@ namespace Scripts.Monster
 		{
 			_hitFlash?.ResetFlash();
             ResetCombat();
-
-			//만약에 리지드 바디가 있다면, 초기화.
-            SetTarget(null);
-			return;
 		}
 		internal bool TakeHit(in AttackSnapshot attack, out DamageResult result)
 		{
@@ -294,7 +287,7 @@ namespace Scripts.Monster
 
         public bool Attack(IDamageable target)
         {
-            SetTarget(target);
+            AcquireTarget(target as Player);
             return TryBeginAttack();
         }
 
