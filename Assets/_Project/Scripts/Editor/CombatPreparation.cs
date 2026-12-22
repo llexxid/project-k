@@ -14,6 +14,12 @@ namespace KingdomIdle.EditorTools
 {
     public static class CombatPreparation
     {
+        [MenuItem("KingdomIdle/Combat/Run Combat Validation")]
+        public static void RunCombatValidation()
+        {
+            Debug.Log(CombatCoreAcceptance.Run());
+        }
+
         public static void BuildDevice()
         {
             var importMode=EditorSettings.refreshImportMode;

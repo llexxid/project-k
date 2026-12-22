@@ -127,12 +127,12 @@ namespace KingdomIdle.Combat
             effects &= Effects.VisibleChanges;
         }
 
-        public void Revive()
+        public void Revive(long nowUs = 0)
         {
             var previous = Health.Values;
             CommitPending(out bool stats, out bool sources);
             Life++;
-            bool effects = Effects.ClearTemporary(out bool changed, reviving: true);
+            bool effects = Effects.ClearTemporary(out bool changed, nowUs);
             Health.Restore();
             Publish(previous, changed || stats, effects || sources);
         }

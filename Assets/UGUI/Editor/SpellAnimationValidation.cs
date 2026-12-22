@@ -154,7 +154,14 @@ namespace KingdomIdle.UGUI.Editor
                 var names=actors.Select(m=>m.name).ToArray();
                 var begin=MageSkillDiagnostics.Events.First(e=>e.kind=="begin");
                 var center=new Vector3(begin.x,begin.y,0);
-                if(meteor && actors.Length>0) MonsterCCState.Apply(actors[0],CrowdControlKind.Slow,4,.25f,slowStyle:SlowVisualKind.Venom);
+                if(meteor && actors.Length>0)
+                {
+                    var set=CombatSet.Capture();
+                    var target=new MonsterTarget(actors[0]);
+                    if(target.Alive && actors[0].AdvanceCombat() && target.Alive && set.IsCurrent)
+                        actors[0].Combatant.Effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower,4,1,4_000_000,.25m),
+                            new EffectContext(0,strength:.25m,style:(int)SlowVisualKind.Venom));
+                }
                 if(meteor && shakeEnabled)
                 {
                     float timer=mage.GetCooldownRemaining(0);

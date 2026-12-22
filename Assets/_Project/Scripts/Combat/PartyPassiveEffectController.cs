@@ -115,6 +115,20 @@ namespace KingdomIdle.Combat
             _ => default
         };
 
+        internal static StatusEffectDefinition Passive(EffectSource sourceKind, int skillId, decimal attack, decimal health)
+        {
+            var operation = sourceKind switch
+            {
+                EffectSource.PartyAura => StatOperation.PercentAdd,
+                EffectSource.Passive => StatOperation.Flat,
+                _ => throw new ArgumentOutOfRangeException(nameof(sourceKind))
+            };
+            return new StatusEffectDefinition(sourceKind, skillId, 0, StatusType.None, EffectDisposition.Buff,
+                EffectLifetime.WhileAssigned, 0, StackScope.PerSource, StackPolicy.Ignore,
+                StatusEffectAction.Stat(CombatStat.Attack, operation, attack),
+                StatusEffectAction.Stat(CombatStat.MaxHP, operation, health));
+        }
+
         public static void Refresh()
         {
             var members = UserManager.Instance?.GetPlayers();
@@ -139,7 +153,8 @@ namespace KingdomIdle.Combat
                     if ((previous?.SkillId ?? 0) == aura.id) continue;
                     if (!Prepare(actor)) return;
                     if (previous != null) effects.Remove(previous.InstanceId);
-                    if (aura.id != 0) effects.ApplyPassive(EffectSource.PartyAura, aura.id, slot, aura.attack, aura.health);
+                    if (aura.id != 0)
+                        effects.Apply(Passive(EffectSource.PartyAura, aura.id, aura.attack, aura.health), new EffectContext(slot));
                 }
             }
         }

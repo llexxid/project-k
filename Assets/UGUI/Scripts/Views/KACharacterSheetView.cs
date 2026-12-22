@@ -235,7 +235,7 @@ namespace KingdomIdle.UGUI
                 for (int i = 0; i < effects.Count; i++)
                 {
                     var effect = effects[i];
-                    if (!effect.Active || effect.Permanent) continue;
+                    if (effect.Active == effect.ProfileActive) continue;
                     var actions = effect.Definition.Actions;
                     for (int j = 0; j < actions.Count; j++)
                         if (actions[j].Kind == EffectActionKind.Stat && actions[j].Target == _stat) return true;
@@ -245,14 +245,14 @@ namespace KingdomIdle.UGUI
 
             public void ShowSources()
             {
-                var sources = new Dictionary<(EffectSource kind, int skill), Contributions>();
+                var sources = new Dictionary<(EffectSource kind, int skill, bool suppressed), Contributions>();
                 foreach (var effect in _actor.Effects.ActiveEffects)
                 {
-                    if (!effect.Active || effect.Permanent) continue;
+                    if (effect.Active == effect.ProfileActive) continue;
                     foreach (var action in effect.Definition.Actions)
                     {
                         if (action.Kind != EffectActionKind.Stat || action.Target != _stat) continue;
-                        var key = (effect.SourceKind, effect.SkillId);
+                        var key = (effect.SourceKind, effect.SkillId, effect.ProfileActive);
                         if (!sources.TryGetValue(key, out var values)) sources[key] = values = new Contributions();
                         values.Add(action);
                     }
@@ -261,7 +261,11 @@ namespace KingdomIdle.UGUI
 
                 var lines = new List<string>(sources.Count);
                 foreach (var entry in sources)
-                    lines.Add($"{SkillName(entry.Key.kind, entry.Key.skill)}    {_label} {entry.Value.Text(Percent)}");
+                {
+                    var (kind, skill, suppressed) = entry.Key;
+                    string suffix = suppressed ? " (억제됨)" : "";
+                    lines.Add($"{SkillName(kind, skill)}    {_label} {entry.Value.Text(Percent)}{suffix}");
+                }
                 _sheet.termPopupLabel.text = string.Join("\n", lines);
             }
 
@@ -269,6 +273,9 @@ namespace KingdomIdle.UGUI
             {
                 if (source == EffectSource.MageTower)
                     return MageTowerManager.Instance?.GetSkillById(skill)?.nameKor ?? $"마탑 스킬 {skill}";
+                if (source == EffectSource.MonsterSkill) return $"몬스터 스킬 {skill}";
+                if (source == EffectSource.PartyAura) return $"파티 오라 {skill}";
+                if (source == EffectSource.Passive) return $"패시브 {skill}";
                 return (SpecialSkillKind)skill switch
                 {
                     SpecialSkillKind.IronWill => "강철의 의지",

@@ -4,6 +4,14 @@ using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
+    public enum SlowVisualKind
+    {
+        Generic = 0, // 기본 감속
+        Venom = 1,   // 독 안개
+        Void = 2,    // 공허 균열
+        Molten = 3   // 메테오 장판
+    }
+
     /// <summary>전투원이 보유한 효과만 표시하며 여기서 전투 시각을 진행시키지 않는다.</summary>
     [DefaultExecutionOrder(100), DisallowMultipleComponent]
     public sealed class CombatStatusVisuals : MonoBehaviour

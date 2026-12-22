@@ -32,10 +32,11 @@ namespace KingdomIdle.Combat
             foreach(var p in party)p.playerOrder.InterruptBT();
             foreach(var m in CombatMotion.Monsters)m.InterruptBehaviourTree();
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,1.6f,.25f,slowStyle:SlowVisualKind.Venom);
-            MonsterCCState.Apply(monster,CrowdControlKind.Stun,.55f,0);
-            var cc=monster.GetComponent<MonsterCCState>();
+            monster.AdvanceCombat();
             var effects=monster.Combatant.Effects;
+            var venom = new EffectContext(0, strength: .25m, style: (int)SlowVisualKind.Venom);
+            long venomId = effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 1600000, .25m), venom);
+            effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 550000), new EffectContext(0));
             yield return null;yield return null;
             Check((effects.State & CombatState.Stun)!=0&&Speed(.75f),"Stun and venom movement penalty apply together");
             Check(Visible(monster,"Stun")&&Visible(monster,"Slow"),"Independent stun and slow visuals coexist");
@@ -56,19 +57,25 @@ namespace KingdomIdle.Combat
             capture?.Invoke("status-stun-venom");
             yield return new WaitForSeconds(.7f);
             Check((effects.State & CombatState.Stun)==0 && !Visible(monster,"Stun") && Visible(monster,"Slow"),"Stun visual expires while longer slow remains");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,.35f,.4f,slowStyle:SlowVisualKind.Void);
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 9, 1, 350000, .4m),
+                new EffectContext(0, strength: .4m, style: (int)SlowVisualKind.Void));
             yield return null;yield return null;
             Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Void&&Speed(.6f),"Stronger void slow wins without multiplying slows");
             yield return new WaitForSeconds(.45f);
             Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Venom&&Speed(.75f),"Original venom slow and color resume after stronger slow expires");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,.7f,.25f,slowStyle:SlowVisualKind.Venom);
+            monster.AdvanceCombat();
+            long renewed = effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 700000, .25m), venom);
             yield return new WaitForSeconds(.4f);
-            Check(Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
+            Check(renewed == 0 && effects.Find(StatusType.Slow)?.InstanceId == venomId &&
+                Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
             yield return new WaitForSeconds(.4f);
-            Check(!cc.enabled&&Speed(1f)&&!Visible(monster,"Slow"),"Final slow expiry restores speed and removes ring");
+            Check(effects.Find(StatusType.Slow)==null&&Speed(1f)&&!Visible(monster,"Slow"),"Final slow expiry restores speed and removes ring");
             Check(monster.TryTaunt(player),"Taunt acquires first living owner");
-            player.GrantShield(100,.6f);
-            MonsterCCState.Apply(monster,CrowdControlKind.Stun,2,0);
+            player.Combatant.Tick(CombatMotion.NowUs);
+            player.Combatant.Effects.Apply(IronWill.Shield(100, 600000), new EffectContext(player.PlayerIndex, player.LifeGeneration));
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 2000000), new EffectContext(0));
             yield return null;yield return null;
             Check(Visible(monster,"Taunt")&&Visible(player,"Shield"),"Taunt and protective shield states have live indicators");
             Check(Vector3.Distance(Icon(monster,"Taunt").transform.position,Icon(monster,"Stun").transform.position)>.4f,"Coexisting overhead indicators do not overlap");
@@ -90,7 +97,8 @@ namespace KingdomIdle.Combat
             Check(!effect.gameObject.activeSelf,"Healing visual releases on recipient death");
             player.Revive();
             Check(!monster.HasTaunt,"Revival cannot restore stale taunt ownership");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,10,.25f);
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 10000000, .25m), venom);
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             yield return null;yield return null;
             Check((effects.State & CombatState.Stun)==0&&effects.Find(StatusType.Slow)==null&&!Visible(monster,"Stun")&&!Visible(monster,"Slow")&&!Visible(monster,"Taunt"),"Pool disable/reuse clears every persistent status visual");

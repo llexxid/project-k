@@ -22,6 +22,9 @@ namespace KingdomIdle.MageTower
         private readonly decimal _areaMultiplier, _secondaryMultiplier;
         private readonly int _awakening;
         private readonly bool _bloom;
+        private const int ControlKey = 1;
+        private const long MeteorContactUs = 120_000;
+        private readonly (StatusEffectDefinition definition, EffectContext context) _meteorSlow;
         private readonly Vector3 _initial;
         private readonly List<MonsterTarget> _targets = new(32);
         private readonly List<MonsterTarget> _lineTargets = new(16);
@@ -43,6 +46,8 @@ namespace KingdomIdle.MageTower
                 (decimal)skill.CriticalChanceFor(bloom), (decimal)skill.criticalDamage);
             _areaMultiplier = (decimal)skill.bloomAreaPowerMultiplier;
             _secondaryMultiplier = _attack.Coefficient * (decimal)skill.secondaryPowerRatio;
+            if (bloom && skill.spellKind == MageSpellKind.ArcaneVolley)
+                _meteorSlow = Slow(MeteorContactUs, (decimal)skill.bloomSlowFraction, SlowVisualKind.Molten);
             _battle = LocalProgression.State.ActiveBattleId; _initial = position ?? target.FootPosition;
             // Broad effects may centre just inside the arena edge; their visible boundary
             // and actual hit centre stay together. Small targeted strikes remain exact.
@@ -152,7 +157,15 @@ namespace KingdomIdle.MageTower
             return survived && Valid && target.Alive;
         }
 
-        private void Area(Vector3 center, float radius, decimal multiplier, float stun = 0, float slow = 0, bool ground = false)
+        private (StatusEffectDefinition, EffectContext) Slow(long durationUs, decimal strength, SlowVisualKind style)
+        {
+            if (durationUs <= 0 || strength <= 0) return default;
+            return (StatusEffectDefinition.Slow(EffectSource.MageTower, _skill.id, ControlKey, durationUs, strength),
+                new EffectContext(0, strength: strength, style: (int)style));
+        }
+
+        private void Area(Vector3 center, float radius, decimal multiplier,
+            (StatusEffectDefinition definition, EffectContext context) control = default, bool ground = false)
         {
             if (!Valid) return;
             Collect(center, radius, _targets, ground);
@@ -160,10 +173,8 @@ namespace KingdomIdle.MageTower
             for (int i = 0; i < count && Valid; i++)
             {
                 var target = _targets[i];
-                if (!Hit(target, multiplier)) continue;
-                var monster = target.Monster;
-                if (stun > 0) MonsterCCState.Apply(monster, CrowdControlKind.Stun, stun, 0, skillId: _skill.id);
-                else if (slow > 0) MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, slow, slowStyle: SlowVisualKind.Venom, skillId: _skill.id);
+                if (Hit(target, multiplier) && control.definition != null)
+                    target.Monster.Combatant.Effects.Apply(control.definition, control.context);
             }
         }
 
@@ -388,6 +399,8 @@ namespace KingdomIdle.MageTower
         private IEnumerator Persistent()
         {
             bool moving = _skill.spellKind == MageSpellKind.FireTornado;
+            var control = moving ? default : Slow(CombatMotion.DurationUs(_skill.controlDuration),
+                (decimal)_skill.slowFraction, SlowVisualKind.Venom);
             Vector3 center = _initial;
             var visual = Visual(_skill.prefab, center, Hits * _skill.tickInterval + .2f);
             yield return Delay(.12f);
@@ -399,7 +412,7 @@ namespace KingdomIdle.MageTower
                 if (visual != null) visual.transform.position = center;
                 if (tick <= 0)
                 {
-                    Area(center, _skill.radius, _attack.Coefficient, slow: moving ? 0 : _skill.slowFraction);
+                    Area(center, _skill.radius, _attack.Coefficient, control);
                     emitted++; tick += _skill.tickInterval;
                 }
                 yield return null; tick -= Time.deltaTime;
@@ -410,13 +423,15 @@ namespace KingdomIdle.MageTower
 
         private IEnumerator Stone()
         {
+            long durationUs = CombatMotion.DurationUs(_skill.controlDuration);
+            var stun = durationUs > 0 ? StatusEffectDefinition.Stun(EffectSource.MageTower, _skill.id, ControlKey, durationUs) : null;
             Visual(_skill.castingPrefab, _initial, .5f); yield return Delay(.4f);
             for (int i = 0; i < Hits && Valid; i++)
             {
                 Visual(_skill.prefab, _initial, .65f);
                 yield return Delay(.17f); if (!Valid) yield break;
                 Sound(.45f,.82f);
-                Area(_initial, _skill.radius, _attack.Coefficient, stun: _skill.controlDuration);
+                Area(_initial, _skill.radius, _attack.Coefficient, (stun, default));
                 yield return Delay(.28f);
             }
         }
@@ -443,7 +458,7 @@ namespace KingdomIdle.MageTower
             if (!Valid) yield break;
             if (falling != null) falling.Release();
             Visual(_skill.bloomSecondaryPrefab, _initial, _skill.bloomDuration);
-            float groundEnd = Time.time + _skill.bloomDuration;
+            long groundEndUs = CombatMotion.NowUs + CombatMotion.DurationUs(_skill.bloomDuration);
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
             MageSkillDiagnostics.Record(_skill.id, "meteor-contact", "ground", 0, true, _initial);
 #endif
@@ -452,10 +467,10 @@ namespace KingdomIdle.MageTower
             Sound(.75f,.78f,"Fire_Tornado_SFX"); ImpactShake(9, .28f);
             Area(_initial, _skill.bloomRadius, _attack.Coefficient, ground: true);
             float nextTick = Time.time;
-            while (Valid && Time.time < groundEnd)
+            while (Valid && CombatMotion.NowUs < groundEndUs)
             {
                 bool damageTick = Time.time >= nextTick;
-                MeteorGround(damageTick, groundEnd - Time.time);
+                MeteorGround(damageTick, groundEndUs - CombatMotion.NowUs);
                 if (damageTick) nextTick += _skill.bloomTickInterval;
                 yield return null;
             }
@@ -465,17 +480,20 @@ namespace KingdomIdle.MageTower
         }
 
         // 장판 피해의 대상 상한은 지속 감속에 적용하지 않는다.
-        private void MeteorGround(bool damageTick, float remaining)
+        private void MeteorGround(bool damageTick, long remainingUs)
         {
-            if (!Valid) return;
+            if (!Valid || remainingUs <= 0) return;
             Collect(_initial, _skill.bloomGroundRadius, _targets, ground: true, groundAspect: .42f);
+            // 같은 프레임의 모든 대상이 장판 종료 시각을 공유한다.
+            var (slow, context) = _meteorSlow;
+            if (_targets.Count == 0) return;
+            slow = slow?.LimitDuration(remainingUs);
             for (int i = 0; i < _targets.Count && Valid; i++)
             {
                 var target = _targets[i];
                 if (!target.Alive) continue;
                 if (damageTick && i < _skill.bloomMaxTargets && !Hit(target, _areaMultiplier)) continue;
-                MonsterCCState.Apply(target.Monster, CrowdControlKind.Slow, Mathf.Min(.12f, remaining),
-                    _skill.bloomSlowFraction, slowStyle: SlowVisualKind.Molten, skillId: _skill.id);
+                if (slow != null) target.Monster.Combatant.Effects.Apply(slow, context);
             }
         }
 
@@ -520,6 +538,7 @@ namespace KingdomIdle.MageTower
 
         private IEnumerator Void()
         {
+            var (slow, context) = Slow(CombatMotion.DurationUs(_skill.controlDuration), (decimal)_skill.slowFraction, SlowVisualKind.Void);
             Vector3 center = _initial;
             Visual(_skill.prefab, center + Vector3.up*.5f, Hits * _skill.tickInterval + .6f);
             yield return Delay(.15f);
@@ -539,8 +558,8 @@ namespace KingdomIdle.MageTower
                     if (delta.sqrMagnitude > .04f) monster.ApplyKnockback(delta, Mathf.Min(1.6f, delta.magnitude * 3));
                     if (tickTimer <= 0 && delta.sqrMagnitude <= _skill.radius * _skill.radius && hitCount++ < _skill.maxTargets)
                     {
-                        if (!Hit(target, _attack.Coefficient)) continue;
-                        MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, _skill.slowFraction, slowStyle: SlowVisualKind.Void, skillId: _skill.id);
+                        if (Hit(target, _attack.Coefficient) && slow != null)
+                            monster.Combatant.Effects.Apply(slow, context);
                     }
                 }
                 if (tickTimer <= 0) { ticks++; tickTimer += _skill.tickInterval; }

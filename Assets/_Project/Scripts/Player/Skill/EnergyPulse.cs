@@ -12,6 +12,8 @@ using UnityEngine;
 /// </summary>
 public sealed class EnergyPulse : ActiveSkill
 {
+    private static readonly StatusEffectDefinition Stun = StatusEffectDefinition.Stun(
+        EffectSource.JobSkill, (int)SpecialSkillKind.EnergyPulse, effectKey: 1, durationUs: 1_000_000);
     private readonly float _triggerRange;
     private readonly float _cooldown;
     private readonly float _knockbackForce;
@@ -95,8 +97,7 @@ public sealed class EnergyPulse : ActiveSkill
             Vector2 dir = ((Vector2)mon.transform.position - (Vector2)_player.transform.position).normalized;
             if (dir.sqrMagnitude < .001f) dir = _player.transform.localScale.x < 0 ? Vector2.left : Vector2.right;
             mon.ApplyKnockback(dir, _knockbackForce);
-            MonsterCCState.Apply(mon, CrowdControlKind.Stun, 1f, 0, sourceKind: EffectSource.JobSkill,
-                skillId: (int)SpecialSkillKind.EnergyPulse, sourceId: _player.PlayerIndex);
+            mon.Combatant.Effects.Apply(Stun, new EffectContext(_player.PlayerIndex, _lifeGeneration));
         }
     }
 

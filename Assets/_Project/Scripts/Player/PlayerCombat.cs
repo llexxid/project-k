@@ -35,14 +35,6 @@ public partial class Player
     public bool IsInMeleeReach(Vector3 target, float range, float lane = CombatMotion.MeleeLane) =>
         CombatMotion.InFront(VfxFootPosition, target, Mathf.Sign(transform.localScale.x), range, lane);
 
-    public void GrantShield(long amount, float duration)
-    {
-        int life = LifeGeneration;
-        Combatant.Tick(CombatMotion.NowUs);
-        if (this == null || !isActiveAndEnabled || Combatant.Health.IsDead || life != LifeGeneration) return;
-        Combatant.Effects.GrantShield(amount, CombatMotion.DurationUs(duration), PlayerIndex);
-    }
-
     private void OnEffectsChanged()
     {
         if (!isActiveAndEnabled || Combatant.Health.IsDead) return;

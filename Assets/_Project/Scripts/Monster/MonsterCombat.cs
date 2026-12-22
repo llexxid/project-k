@@ -37,24 +37,16 @@ namespace Scripts.Monster
         private StatusEffectInstance ActiveTaunt => (Combatant.Effects.State & CombatState.Taunt) != 0
             ? Combatant.Effects.Find(StatusType.Taunt) : null;
         public bool HasTaunt => TauntOwner != null;
-        public Player TauntOwner => FindTauntSource(ActiveTaunt);
+        public Player TauntOwner => ActiveTaunt is { } taunt &&
+            IsTauntSource(_tauntSubscription, taunt.SourceId, taunt.SourceGeneration) ? _tauntSubscription : null;
 
         private static bool IsValidTarget(Player player) =>
             player != null && player.isActiveAndEnabled && !player.Combatant.Health.IsDead;
 
-        private Player FindTauntSource(StatusEffectInstance taunt)
-        {
-            if (taunt == null) return null;
-            bool Matches(Player player) => IsValidTarget(player) && player.PlayerIndex == taunt.SourceId &&
-                player.LifeGeneration == taunt.SourceGeneration;
-
-            // 같은 편성 칸에 새로 생성된 플레이어는 생명 세대까지 같을 수 있다.
-            if (!ReferenceEquals(_tauntSubscription, null))
-                return Matches(_tauntSubscription) ? _tauntSubscription : null;
-            foreach (var player in CombatMotion.Players)
-                if (Matches(player)) return player;
-            return null;
-        }
+        // 같은 슬롯과 생명 세대를 가진 다른 객체에 도발을 넘기지 않는다.
+        private static bool IsTauntSource(Player player, long slot, int life) =>
+            IsValidTarget(player) && player.PlayerIndex == slot && player.LifeGeneration == life &&
+            CombatMotion.Players.Contains(player);
 
         private void OnEnable() { if (!CombatMotion.Monsters.Contains(this)) CombatMotion.Monsters.Add(this); }
         private void OnDisable()
@@ -87,25 +79,34 @@ namespace Scripts.Monster
 
         public bool TryTaunt(Player knight)
         {
-            if (!IsValidTarget(knight)) return false;
+            if (!IsValidTarget(knight) || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
             var set = CombatSet.Capture();
-            int life = AllocGen, ownerLife = knight.LifeGeneration;
-            if (!AdvanceTarget(knight, ownerLife) || life != AllocGen ||
-                !AdvanceCombat() || !set.IsCurrent || !IsValidTarget(knight) ||
-                knight.LifeGeneration != ownerLife || !CombatMotion.Players.Contains(knight)) return false;
+            int life = AllocGen, ownerLife = knight.LifeGeneration, sourceId = knight.PlayerIndex;
+            bool Valid() => this != null && life == AllocGen && isActiveAndEnabled && !Combatant.Health.IsDead &&
+                set.IsCurrent && IsTauntSource(knight, sourceId, ownerLife);
+            if (!Valid() || !AdvanceTarget(knight, ownerLife) || !Valid() || !AdvanceCombat() || !Valid()) return false;
             var effects = Combatant.Effects;
-            int sourceId = knight.PlayerIndex;
-            if (!effects.ApplyTaunt(sourceId, ownerLife)) return false;
-            if (life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead) return false;
-            var taunt = ActiveTaunt;
-            if (!set.IsCurrent || !ReferenceEquals(FindTauntSource(taunt), knight))
+            // Apply의 Changed 콜백 안에서도 실제 시전자와 사망 전환을 확인할 수 있어야 한다.
+            if (ActiveTaunt == null)
             {
-                if (taunt != null && taunt.SourceId == sourceId && taunt.SourceGeneration == ownerLife)
-                    effects.Remove(taunt.InstanceId);
+                _tauntSubscription = knight;
+                knight.Combatant.Damaged += OnTauntOwnerDamaged;
+            }
+            long id;
+            try
+            {
+                id = effects.Apply(IronWill.Taunt, new EffectContext(sourceId, ownerLife));
+            }
+            finally
+            {
+                if (life == AllocGen && ActiveTaunt == null) DetachTaunt();
+            }
+            if (id == 0 || life != AllocGen || ActiveTaunt?.InstanceId != id) return false;
+            if (!Valid() || !ReferenceEquals(TauntOwner, knight))
+            {
+                effects.Remove(id);
                 return false;
             }
-            _tauntSubscription = knight;
-            knight.Combatant.Damaged += OnTauntOwnerDamaged;
             CombatStatusVisuals.Ensure(this);
             CancelAttack();
             AcquireTarget();
@@ -122,7 +123,8 @@ namespace Scripts.Monster
         private void RemoveInvalidTaunt()
         {
             var taunt = ActiveTaunt;
-            if (taunt != null && FindTauntSource(taunt) == null) Combatant.Effects.Remove(taunt.InstanceId);
+            if (taunt != null && !IsTauntSource(_tauntSubscription, taunt.SourceId, taunt.SourceGeneration))
+                Combatant.Effects.Remove(taunt.InstanceId);
         }
 
         private void OnEffectsChanged()

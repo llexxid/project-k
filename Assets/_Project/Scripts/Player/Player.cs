@@ -415,10 +415,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     public void Revive()
     {
-        // 사망 구간에 예정된 상시 효과는 이전 생명에서 넘긴다.
-        if (Combatant.Health.IsDead) Combatant.Tick(CombatMotion.NowUs);
         CancelCombat();
-        Combatant.Revive();
+        Combatant.Revive(CombatMotion.NowUs);
 
         if (_initialSpawnPosCaptured)
             transform.position = _initialSpawnPos;

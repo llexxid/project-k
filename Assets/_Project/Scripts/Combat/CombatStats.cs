@@ -48,13 +48,13 @@ namespace KingdomIdle.Combat
 
     public enum CombatStat
     {
-        Attack,
-        MaxHP,
-        Defense,
-        CriticalChance,
-        CriticalDamage,
-        MoveSpeed,
-        AttackInterval
+        Attack,         // 공격력
+        MaxHP,          // 최대 체력
+        Defense,        // 피해를 줄이는 방어력
+        CriticalChance, // 치명타 확률
+        CriticalDamage, // 치명타 피해량
+        MoveSpeed,      // 이동 속도
+        AttackInterval  // 기본 공격 간격
     }
 
     public enum StatOperation
@@ -72,14 +72,33 @@ namespace KingdomIdle.Combat
         public readonly StatOperation Operation;
         public readonly decimal Value;
         public readonly bool Permanent;
+        internal readonly bool Profile, Final;
+
+        internal static void Validate(CombatStat stat, StatOperation operation)
+        {
+            if (stat < CombatStat.Attack || stat > CombatStat.AttackInterval)
+                throw new ArgumentOutOfRangeException(nameof(stat));
+            if (operation < StatOperation.Flat || operation > StatOperation.PercentMultiply)
+                throw new ArgumentOutOfRangeException(nameof(operation));
+            if ((stat == CombatStat.CriticalChance || stat == CombatStat.CriticalDamage) && operation != StatOperation.Flat)
+                throw new ArgumentException("치명타 수치는 %p 단위로만 변경합니다.", nameof(operation));
+        }
 
         public StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value, bool permanent = false)
+            : this(instanceId, stat, operation, value, permanent, permanent, true)
+        {
+        }
+
+        internal StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value,
+            bool permanent, bool profile, bool final)
         {
             InstanceId = instanceId;
             Stat = stat;
             Operation = operation;
             Value = value;
             Permanent = permanent;
+            Profile = profile;
+            Final = final;
         }
     }
 
@@ -126,9 +145,7 @@ namespace KingdomIdle.Combat
 
             public void Add(in StatModifier modifier)
             {
-                if ((modifier.Stat == CombatStat.CriticalChance || modifier.Stat == CombatStat.CriticalDamage) &&
-                    modifier.Operation != StatOperation.Flat)
-                    throw new ArgumentException("치명타 수치는 %p 단위로만 변경합니다.", nameof(modifier));
+                StatModifier.Validate(modifier.Stat, modifier.Operation);
                 switch (modifier.Stat)
                 {
                     case CombatStat.Attack: Attack.Add(modifier); break;
@@ -156,7 +173,7 @@ namespace KingdomIdle.Combat
         }
 
         private Totals _permanent, _all;
-        private bool _hasTemporary;
+        private bool _differentSources;
 
         public CombatStatValues Preview(in CombatStatInput candidate) => _permanent.Evaluate(candidate);
 
@@ -188,33 +205,33 @@ namespace KingdomIdle.Combat
         internal bool Reset(in CombatStatInput input) => Commit(input, default, default, false, true);
 
         internal bool SetInput(in CombatStatInput input) =>
-            (Profile.MaxHP == 0 || !input.SameInput(Input)) && Commit(input, _permanent, _all, _hasTemporary, true);
+            (Profile.MaxHP == 0 || !input.SameInput(Input)) && Commit(input, _permanent, _all, _differentSources, true);
 
         // 출처는 효과에만 보관한다. 한 묶음의 변경을 모두 계산한 뒤에만 캐시를 교체한다.
         internal bool ReplaceModifiers(IReadOnlyList<StatModifier> active, bool permanentChanged)
         {
             Totals permanent = permanentChanged ? default : _permanent;
             Totals all = default;
-            bool temporary = false;
+            bool differentSources = false;
             for (int i = 0; i < active.Count; i++)
             {
                 var modifier = active[i];
-                if (!modifier.Permanent) temporary = true;
-                else if (permanentChanged) permanent.Add(modifier);
-                all.Add(modifier);
+                if (modifier.Profile != modifier.Final) differentSources = true;
+                if (permanentChanged && modifier.Profile) permanent.Add(modifier);
+                if (modifier.Final) all.Add(modifier);
             }
-            return Commit(Input, permanent, all, temporary, permanentChanged);
+            return Commit(Input, permanent, all, differentSources, permanentChanged);
         }
 
-        private bool Commit(in CombatStatInput input, in Totals permanent, in Totals all, bool temporary, bool permanentChanged)
+        private bool Commit(in CombatStatInput input, in Totals permanent, in Totals all, bool differentSources, bool permanentChanged)
         {
             var next = permanentChanged ? permanent.Evaluate(input) : Profile;
-            var final = temporary ? all.Evaluate(input) : next;
+            var final = differentSources ? all.Evaluate(input) : next;
             bool changed = !next.SameValues(Profile) || !final.SameValues(Final);
             _input = input;
             _permanent = permanent;
             _all = all;
-            _hasTemporary = temporary;
+            _differentSources = differentSources;
             Profile = next;
             Final = final;
             return changed;

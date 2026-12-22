@@ -114,11 +114,30 @@ namespace KingdomIdle.UGUI
                                 StartCoroutine(KingdomIdle.Combat.CombatPresentationAcceptance.Run(result=>Write(c.id,new{result,state=Snapshot()})));
                                 continue;
                             case "status-fixture":
-                                var statusTarget=KingdomIdle.Combat.CombatMotion.Monsters.First(m=>m!=null&&!m.Combatant.Health.IsDead);
-                                if(c.value==0)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Stun,4,0);
-                                if(c.value==1)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Slow,4,.25f,slowStyle:KingdomIdle.Combat.SlowVisualKind.Venom);
-                                if(c.value==2)KingdomIdle.Combat.MonsterCCState.Apply(statusTarget,KingdomIdle.Combat.CrowdControlKind.Slow,4,.20f,slowStyle:KingdomIdle.Combat.SlowVisualKind.Void);
-                                if(c.value==3){statusTarget.TryTaunt(UserManager.Instance.GetPlayers()[0]);UserManager.Instance.GetPlayers()[0].GrantShield(1000000,4);}
+                                var statusTarget=CombatMotion.Monsters.First(CombatMotion.IsValidMonster);
+                                var set=CombatSet.Capture();
+                                if(c.value==3)
+                                {
+                                    var knight=UserManager.Instance.GetPlayers()[0];
+                                    int life=knight.LifeGeneration;
+                                    statusTarget.TryTaunt(knight);
+                                    if(Scripts.Monster.Monster.AdvanceTarget(knight,life) && set.IsCurrent)
+                                        knight.Combatant.Effects.Apply(IronWill.Shield(1000000,4_000_000),new EffectContext(knight.PlayerIndex,life));
+                                }
+                                else if(c.value is 0 or 1 or 2)
+                                {
+                                    var target=new MonsterTarget(statusTarget);
+                                    if(!statusTarget.AdvanceCombat() || !target.Alive || !set.IsCurrent) break;
+                                    var effects=statusTarget.Combatant.Effects;
+                                    if(c.value==0)
+                                        effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower,5,1,4_000_000),new EffectContext(0));
+                                    else
+                                    {
+                                        var (skill,strength,style)=c.value==1 ? (4,.25m,SlowVisualKind.Venom) : (9,.20m,SlowVisualKind.Void);
+                                        effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower,skill,1,4_000_000,strength),
+                                            new EffectContext(0,strength:strength,style:(int)style));
+                                    }
+                                }
                                 if(c.captureMs>0)StartCoroutine(FreezeAfter(c.captureMs/1000f));
                                 break;
                             case "combat-acceptance":
@@ -288,16 +307,13 @@ namespace KingdomIdle.UGUI
                 combatEvents=KingdomIdle.Combat.CombatDiagnostics.Events.ToArray(),
                 combatParty=players?.Select(p=>new{p.PlayerIndex,p.Combatant.Health.ShieldHP,p.BasicAttackSerial,p.LifeGeneration,facing=p.transform.localScale.x,sprite=p.GetComponent<SpriteRenderer>()?.sprite?.name,retreat=p.playerOrder?._move?.IsRetreating}).ToArray(),
                 mageCooldown=Enumerable.Range(0,5).Select(i=>new{slot=i,casting=MageTowerManager.Instance?.IsCasting(i),ratio=MageTowerManager.Instance?.GetCooldownRatio(i)}).ToArray(),
-                crowdControl=FindObjectsByType<KingdomIdle.Combat.MonsterCCState>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>
+                crowdControl=CombatMotion.Monsters.Where(CombatMotion.IsValidMonster).Select(x=>
                 {
-                    var effects = x.GetComponent<Scripts.Monster.Monster>().Combatant.Effects;
-                    string kind = (effects.State & CombatState.Stun) != 0 ? "Stun" :
-                        (effects.State & CombatState.Slow) != 0 ? "Slow" : "None";
-                    long end = 0;
-                    foreach (var effect in effects.ActiveEffects)
-                        if (effect.Status is StatusType.Stun or StatusType.Slow) end = Math.Max(end, effect.ExpiresUs);
-                    return new { target=x.name, active=x.enabled, kind, remaining=Math.Max(0L,end-CombatMotion.NowUs)/1000000f };
-                }).ToArray(),
+                    var effects=x.Combatant.Effects;
+                    var current=effects.Find(StatusType.Stun) ?? effects.Find(StatusType.Slow);
+                    return current==null ? null : new { target=x.name, active=true, kind=current.Status.ToString(),
+                        remaining=Math.Max(0L,current.ExpiresUs-CombatMotion.NowUs)/1000000f };
+                }).Where(x=>x!=null).ToArray(),
                 mageVisuals=FindObjectsByType<KingdomIdle.Combat.PooledSpellVfx>(FindObjectsSortMode.None).Where(x=>x.isActiveAndEnabled).Select(x=>new{x.name,generation=x.SpawnGen,position=new[]{x.transform.position.x,x.transform.position.y},renderers=x.GetComponentsInChildren<SpriteRenderer>().Select(r=>new{r.name,sprite=r.sprite?.name,alpha=r.color.a,size=new[]{r.bounds.size.x,r.bounds.size.y},localPosition=new[]{r.transform.localPosition.x,r.transform.localPosition.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray()}).ToArray(),
                 statusVisuals=FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None).Where(r=>r.enabled&&r.name.StartsWith("Status_")).Select(r=>new{r.name,sprite=r.sprite?.name,position=new[]{r.transform.position.x,r.transform.position.y},layer=r.sortingLayerName,order=r.sortingOrder}).ToArray(),
                 time=Time.time,timeScale=Time.timeScale,

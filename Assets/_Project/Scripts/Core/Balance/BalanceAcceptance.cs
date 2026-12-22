@@ -125,8 +125,8 @@ namespace KingdomIdle.Balance
             var actor = new Combatant();
             var stats = new PlayerStatus(actor);
             stats.SetEquipmentBonus(40,2000000);
-            actor.Effects.ApplyPassive(EffectSource.Passive, 1, 0, 5, 10);
-            actor.Effects.ApplyPassive(EffectSource.PartyAura, 1, 0, .10m, .20m);
+            actor.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.Passive, 1, 5, 10), new EffectContext(0));
+            actor.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, .10m, .20m), new EffectContext(0));
             stats.SetProgression(10,300,10,5);
             long Displayed(PlayerStatus.StatBreakdown parts) => BalanceMath.Round(parts.AdditiveSum * parts.GrowthMultiplier *
                 (1m + parts.AuraRate + parts.AccountRate + parts.ReincarnationRate));

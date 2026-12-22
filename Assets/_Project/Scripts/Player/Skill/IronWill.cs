@@ -6,6 +6,16 @@ using KingdomIdle.Combat;
 
 public sealed class IronWill : ActiveSkill
 {
+    private const int SkillId = (int)SpecialSkillKind.IronWill;
+    private const int ShieldKey = 1, TauntKey = 2;
+
+    public static StatusEffectDefinition Shield(long amount, long durationUs) =>
+        new(EffectSource.JobSkill, SkillId, ShieldKey, StatusType.Shield, EffectDisposition.Buff,
+            EffectLifetime.Timed, durationUs, StackScope.ByStatusType, StackPolicy.Ignore, StatusEffectAction.Shield(amount));
+
+    public static readonly StatusEffectDefinition Taunt = new(EffectSource.JobSkill, SkillId, TauntKey,
+        StatusType.Taunt, EffectDisposition.Debuff, EffectLifetime.WhileSourceAlive, 0, StackScope.ByStatusType, StackPolicy.Ignore);
+
     private readonly float _cooldown, _duration;
     private readonly decimal _shieldFraction;
     private readonly List<(Monster target, int generation)> _targets = new(8);
@@ -22,20 +32,29 @@ public sealed class IronWill : ActiveSkill
     internal override void CancelCast() => _targets.Clear();
     public override float Execute()
     {
-        int life = _player.LifeGeneration;
+        int life = _player.LifeGeneration, sourceId = _player.PlayerIndex;
         var set = CombatSet.Capture();
         var job = _player.playerStatus.JobName;
+        bool Valid() => _player != null && CanExecute() && life == _player.LifeGeneration &&
+            sourceId == _player.PlayerIndex && set.IsCurrent && job == _player.playerStatus.JobName;
+
+        _player.Combatant.Tick(CombatMotion.NowUs);
+        if (!Valid()) return 0f;
         _player.PlaySkillAnimation("IronWill", .65f);
-        _player.GrantShield(BalanceMath.Floor(_player.Combatant.Stats.Final.MaxHP * _shieldFraction), _duration);
+        if (!Valid()) return 0f;
+        long amount = BalanceMath.Floor(_player.Combatant.Stats.Final.MaxHP * _shieldFraction);
+        long duration = CombatMotion.DurationUs(_duration);
+        if (amount > 0 && duration > 0)
+            _player.Combatant.Effects.Apply(Shield(amount, duration), new EffectContext(sourceId, life));
         _targets.Clear();
-        if (_player == null || _player.Combatant.Health.IsDead || life != _player.LifeGeneration || !set.IsCurrent || job != _player.playerStatus.JobName) return 0f;
+        if (!Valid()) return 0f;
         foreach (var monster in CombatMotion.Monsters)
             if (monster != null && Vector2.Distance(monster.transform.position, _player.transform.position) <= 2.2f)
                 _targets.Add((monster, monster.AllocGen));
         for (int i = 0; i < _targets.Count; i++)
         {
             var (monster, generation) = _targets[i];
-            if (_player == null || _player.Combatant.Health.IsDead || life != _player.LifeGeneration || !set.IsCurrent) break;
+            if (!Valid()) break;
             if (monster != null && monster.AllocGen == generation) monster.TryTaunt(_player);
         }
         _targets.Clear();
