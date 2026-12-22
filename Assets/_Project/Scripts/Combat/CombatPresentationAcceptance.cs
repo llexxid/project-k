@@ -56,7 +56,11 @@ namespace KingdomIdle.Combat
                 Mathf.Abs(report.indicatorMovementX-report.actorMovementX)<.01f,"Sustained indicator follows movement");
             capture?.Invoke("status-stun-venom");
             yield return new WaitForSeconds(.7f);
-            Check((effects.State & CombatState.Stun)==0 && !Visible(monster,"Stun") && Visible(monster,"Slow"),"Stun visual expires while longer slow remains");
+            // 만료 상태는 대기 직후 기록하고, 아이콘은 해당 프레임의 LateUpdate가 끝난 뒤 확인한다.
+            bool stunExpiredWithSlow = (effects.State & CombatState.Stun) == 0 &&
+                effects.Find(StatusType.Slow) != null && Speed(.75f);
+            yield return null;
+            Check(!Visible(monster,"Stun") && Visible(monster,"Slow") && stunExpiredWithSlow,"Stun visual expires while longer slow remains");
             monster.AdvanceCombat();
             effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 9, 1, 350000, .4m),
                 new EffectContext(0, strength: .4m, style: (int)SlowVisualKind.Void));
@@ -70,7 +74,9 @@ namespace KingdomIdle.Combat
             Check(renewed == 0 && effects.Find(StatusType.Slow)?.InstanceId == venomId &&
                 Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
             yield return new WaitForSeconds(.4f);
-            Check(effects.Find(StatusType.Slow)==null&&Speed(1f)&&!Visible(monster,"Slow"),"Final slow expiry restores speed and removes ring");
+            bool slowExpired = effects.Find(StatusType.Slow) == null && Speed(1f);
+            yield return null;
+            Check(!Visible(monster,"Slow") && slowExpired,"Final slow expiry restores speed and removes ring");
             Check(monster.TryTaunt(player),"Taunt acquires first living owner");
             player.Combatant.Tick(CombatMotion.NowUs);
             player.Combatant.Effects.Apply(IronWill.Shield(100, 600000), new EffectContext(player.PlayerIndex, player.LifeGeneration));
@@ -83,7 +89,9 @@ namespace KingdomIdle.Combat
             Check(player.Combatant.Health.ShieldHP==60&&Mathf.Approximately(hp,player.Combatant.Health.Ratio),"Shield absorbs actual incoming damage");
             capture?.Invoke("status-taunt-shield");
             yield return new WaitForSeconds(.7f);
-            Check(player.Combatant.Health.ShieldHP==0&&!Visible(player,"Shield"),"Shield timeout removes its visual");
+            bool shieldExpired = player.Combatant.Health.ShieldHP == 0;
+            yield return null;
+            Check(!Visible(player,"Shield") && shieldExpired,"Shield timeout removes its visual");
             var heal=MageTowerManager.Instance.GetSkillById(7).secondaryPrefab;
             var effect=PooledSpellVfx.Spawn(heal,player.VfxFootPosition,2,player.transform,player.VfxFootPosition-player.transform.position);
             player.transform.position+=new Vector3(.25f,.1f,0);
