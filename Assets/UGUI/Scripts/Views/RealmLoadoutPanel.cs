@@ -38,7 +38,7 @@ namespace KingdomIdle.UGUI
             var preset = new RealmPresetDTO
             {
                 Jobs = new int[3], Equipment = new long[3],
-                Relics = s.Realm.EquippedRelics.ToArray(), Skills = s.MageSlots.Take(raid ? 3 : 5).ToArray()
+                Relics = s.Realm.EquippedRelics.ToArray(), Skills = s.MageSlots.Take(raid ? RealmProgression.RaidSkillSlots : MageTowerManager.SlotCount).ToArray()
             };
             for (int i = 0; i < 3; i++)
             {

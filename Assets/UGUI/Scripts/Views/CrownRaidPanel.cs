@@ -96,7 +96,7 @@ namespace KingdomIdle.UGUI
             var skills = new List<string>();
             var tower = MageTowerManager.Instance;
             if (tower != null)
-                for (int i=0; i<MageTowerManager.SlotCount; i++)
+                for (int i=0; i<RealmProgression.RaidSkillSlots; i++)
                 {
                     int id = tower.GetEquippedSkillId(i);
                     if (id >= 0 && tower.IsOwned(id) && tower.GetSkillById(id) is { } skill)
@@ -112,10 +112,10 @@ namespace KingdomIdle.UGUI
             Label(paper,record.week == Week ? $"{record.best:N0}" : "—",0,.29f,.5f,.34f,47,RoyalBlue);
             Label(paper,record.runs > 0 ? $"{record.last:N0}" : "—",.5f,.29f,.5f,.34f,47,InfoInk);
             Label(paper,"이 기기의 기록 · 월요일 0시 갱신 (한국 시간)",.02f,.69f,.96f,.22f,26,InfoMuted);
-            long power = CombatPowerCalculator.CalculatePartyPowerV1(UserManager.Instance?.GetPlayers());
+            long power = CombatPowerCalculator.CalculatePartyPowerV1(UserManager.Instance?.GetPlayers(), RealmProgression.RaidSkillSlots);
             Label(root,$"전투력    {NumberNotation.Format(power)}",.05f,.594f,.9f,.064f,35,ActionGold,TextAlignmentOptions.Left);
             Label(root,$"왕국군    {string.Join("  /  ",names)}",.05f,.661f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
-            Label(root,"마탑        " + (skills.Count == 0 ? "장착 스킬 없음" : string.Join("  /  ",skills)),.05f,.718f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
+            Label(root,$"마탑 1~{RealmProgression.RaidSkillSlots}칸    " + (skills.Count == 0 ? "장착 스킬 없음" : string.Join("  /  ",skills)),.05f,.718f,.90f,.052f,29,Parchment,TextAlignmentOptions.Left);
             Label(root,"제한 시간 60초 · 왕국군이 전멸하면 전투가 끝납니다.",.05f,.787f,.90f,.052f,26,NavMuted,TextAlignmentOptions.Left);
             ButtonAt(root,"편성 변경",.04f,.866f,.34f,.098f,()=>Change(panel));
             ButtonAt(root,"측정 시작",.4f,.866f,.56f,.098f,()=>Enter(panel),true);

@@ -16,7 +16,7 @@ namespace KingdomIdle.UGUI
         private static MageTowerDetailPopupView _view;
         private static int _skillId;
         private static MageTowerManager _subscribedManager;
-        private static long _displayedPartyAttack;
+        private static (long attack, decimal damage, decimal healing) _displayedInputs;
 
         public static bool IsOpen => _view != null && _view.gameObject.activeSelf;
 
@@ -149,26 +149,26 @@ namespace KingdomIdle.UGUI
         private static void OnPermanentInputsChanged()
         {
             var mgr = MageTowerManager.Instance;
-            if (!IsOpen || mgr == null || _displayedPartyAttack == mgr.PermanentPartyAttack) return;
+            if (!IsOpen || mgr == null || _displayedInputs == MageSkillPresentation.PowerInputs(mgr)) return;
             var so = mgr.GetSkillById(_skillId);
             if (so != null) RefreshPower(mgr, so);
         }
 
         private static void RefreshPower(MageTowerManager mgr, MageTowerSkillSO so)
         {
-            _displayedPartyAttack = mgr.PermanentPartyAttack;
+            _displayedInputs = MageSkillPresentation.PowerInputs(mgr);
             int eLv = mgr.GetEnhanceLevel(_skillId);
             int aLv = mgr.GetAwakeningLevel(_skillId);
             bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
-            long effDmg = mgr.GetEffectiveDamage(_skillId);
+            long castPower = MageTowerManager.CastPower(so, eLv, aLv, _displayedInputs.attack);
             if (_view.lblEffDmg != null)
             {
                 string critical = so.IsHealing ? "" :
                     $"\n치명타 확률 {so.CriticalChanceFor(bloomEnabled):0.##}% · 치명타 피해 {so.criticalDamage:0.##}%";
-                _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, effDmg, bloomEnabled) +
+                _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, castPower, bloomEnabled) +
                     $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영" + critical;
             }
-            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, mgr.IsBloomEnabled(_skillId));
+            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, bloomEnabled, _displayedInputs.attack);
         }
 
         private static void RefreshEnhancement(MageTowerManager mgr, MageTowerSkillSO so)
@@ -282,6 +282,7 @@ namespace KingdomIdle.UGUI
             if (mgr == null) return;
             _subscribedManager = mgr;
             PartyPassiveEffectController.PermanentInputsChanged += OnPermanentInputsChanged;
+            LocalProgression.Changed += OnPermanentInputsChanged;
             mgr.OnActionCompleted += OnActionCompleted;
             mgr.OnStateChanged += RefreshContent;
             EconomyBatchProgression.Changed += OnProjectionChanged;
@@ -291,6 +292,7 @@ namespace KingdomIdle.UGUI
         private static void Unsubscribe()
         {
             PartyPassiveEffectController.PermanentInputsChanged -= OnPermanentInputsChanged;
+            LocalProgression.Changed -= OnPermanentInputsChanged;
             if (_subscribedManager != null)
             {
                 _subscribedManager.OnActionCompleted -= OnActionCompleted;

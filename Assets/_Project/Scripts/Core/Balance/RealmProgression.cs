@@ -70,6 +70,7 @@ namespace KingdomIdle.Balance
         public const int EquipRelics = 3, SaveRaid = 4, SaveReturn = 5, SelectReturn = 6,
             StartRaid = 7, FinishRaid = 8, Book = 9, Guide = 10, CheckRaid = 11;
         public const int Pick = 12, Cart = 13, Crown = 14;
+        internal const int RaidSkillSlots = 3;
         public static readonly long[] CrownGoals = { 100000, 1000000, 5000000 };
         public static readonly long[] Starts = { 0x200010001, 0x200010005, 0x200020001, 0x200020005 };
         public static string StageName(long stage) => $"{StageParser.GetStageNumber((eStage)stage)}-{StageParser.GetWaveNumber((eStage)stage)}";
@@ -96,7 +97,7 @@ namespace KingdomIdle.Balance
             p?.Jobs?.Length == 3 && p.Jobs.All(j => j is 1 or 4 or 8 or 16 or 32) &&
             p.Equipment?.Length == 3 && p.Equipment.All(i => i >= 0) &&
             p.Equipment.Where(i => i != 0).Distinct().Count() == p.Equipment.Count(i => i != 0) &&
-            p.Skills?.Length == (raid ? 3 : 5) && Unique(p.Skills, -1) &&
+            p.Skills?.Length == (raid ? RaidSkillSlots : MageTowerManager.SlotCount) && Unique(p.Skills, -1) &&
             p.Skills.All(i => i == -1 || MageSkillRules.IsAvailable(i)) &&
             ValidLoadout(p.Relics);
 

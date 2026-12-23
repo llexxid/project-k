@@ -7,9 +7,19 @@ namespace KingdomIdle.UGUI
 {
     public static class MageSkillPresentation
     {
-        public static string PowerSummary(MageTowerSkillSO skill, long power, bool bloom)
+        internal static (long attack, decimal damage, decimal healing) PowerInputs(MageTowerManager manager) =>
+            (manager.PermanentPartyAttack, RealmProgression.Relic(4), RealmProgression.Relic(5));
+
+        private static long PerTarget(MageTowerSkillSO skill, long castPower, bool bloom, bool secondary = false)
         {
-            long effective = bloom ? BalanceMath.Damage(power, (decimal)skill.bloomPowerMultiplier) : power;
+            long amount = bloom ? BalanceMath.Damage(castPower,
+                (decimal)(secondary ? skill.bloomAreaPowerMultiplier : skill.bloomPowerMultiplier)) : castPower;
+            return skill.IsHealing ? MageTowerManager.ReceivedHealing(amount) : amount;
+        }
+
+        public static string PowerSummary(MageTowerSkillSO skill, long castPower, bool bloom)
+        {
+            long effective = PerTarget(skill, castPower, bloom);
             string label = bloom && skill.spellKind == MageSpellKind.ArcaneVolley ? "충돌" :
                 bloom && skill.spellKind == MageSpellKind.IceSpike ? "단일" : skill.IsHealing ? "1회 회복" : "1회 피해";
             return $"{label} {NumberNotation.Format(effective)}";
@@ -28,19 +38,20 @@ namespace KingdomIdle.UGUI
             };
         }
 
-        public static string EffectivePower(MageTowerSkillSO skill, long power, bool bloom)
+        public static string EffectivePower(MageTowerSkillSO skill, long castPower, bool bloom)
         {
             string unit=skill.IsHealing ? "회복" : "피해";
             if (skill.spellKind == MageSpellKind.VoidRift)
-                return $"지속 피해 {NumberNotation.Format(power)}\n붕괴 피해 {NumberNotation.Format(BalanceMath.Damage(power, (decimal)skill.secondaryPowerRatio))}";
-            if (!bloom) return $"1회 {unit} {NumberNotation.Format(power)}";
-            string primary=NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomPowerMultiplier));
+                return $"지속 피해 {NumberNotation.Format(castPower)}\n붕괴 피해 {NumberNotation.Format(BalanceMath.Damage(castPower, (decimal)skill.secondaryPowerRatio))}";
+            string primary = NumberNotation.Format(PerTarget(skill, castPower, bloom));
+            if (!bloom) return $"1회 {unit} {primary}";
+            string Secondary() => NumberNotation.Format(PerTarget(skill, castPower, true, true));
             if (skill.spellKind==MageSpellKind.ArcaneVolley)
-                return $"충돌 피해: {primary}\n0.5초마다 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+                return $"충돌 피해: {primary}\n0.5초마다 {Secondary()}";
             if (skill.spellKind==MageSpellKind.IceSpike)
-                return $"적 한 명 {primary}\n송곳 하나당 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+                return $"적 한 명 {primary}\n송곳 하나당 {Secondary()}";
             if (skill.spellKind==MageSpellKind.Sanctuary)
-                return $"주 대상 회복 {primary}\n추가 회복 {NumberNotation.Format(BalanceMath.Damage(power,(decimal)skill.bloomAreaPowerMultiplier))}";
+                return $"주 대상 회복 {primary}\n추가 회복 {Secondary()}";
             return $"1회 {unit} {primary}";
         }
 
@@ -62,16 +73,14 @@ namespace KingdomIdle.UGUI
             string unlock = skill.SupportsBloom && awakening < MageSkillRules.BloomAwakening ? "\n10각성 시 개화" : "";
             return $"각성마다 기본 {(skill.IsHealing ? "회복량" : "피해")} +5% · 공격력 반영 비율 +2.5% · 쿨타임 -2%\n{count}{unlock}";
         }
-        public static string NextAwakening(MageTowerSkillSO skill, int enhance, int awakening, bool bloom)
+        public static string NextAwakening(MageTowerSkillSO skill, int enhance, int awakening, bool bloom, long partyAttack)
         {
             if (awakening >= skill.maxAwakeningLevel) return "";
             int next = awakening + 1;
-            long partyAttack = MageTowerManager.Instance != null ? MageTowerManager.Instance.PermanentPartyAttack : 0;
-            long before = MageTowerManager.EffectivePower(skill, enhance, awakening, partyAttack);
-            long after = MageTowerManager.EffectivePower(skill, enhance, next, partyAttack);
             bool activates = skill.SupportsBloom && next == MageSkillRules.BloomAwakening;
+            long before = PerTarget(skill, MageTowerManager.CastPower(skill, enhance, awakening, partyAttack), bloom);
+            long after = PerTarget(skill, MageTowerManager.CastPower(skill, enhance, next, partyAttack), bloom || activates);
             float factor = bloom ? skill.bloomCooldownMultiplier : 1;
-            if (activates) after = BalanceMath.Damage(after, (decimal)skill.bloomPowerMultiplier);
             float beforeCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening) * factor;
             float afterCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, next) * (activates ? skill.bloomCooldownMultiplier : factor);
             string extra = "";

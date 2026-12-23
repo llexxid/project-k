@@ -1087,6 +1087,16 @@ namespace KingdomIdle.UGUI.Editor
                     long raw = BalanceMath.MageDamage((long)so.BaseDamage,2,1,300);
                     Check(MageTowerManager.EffectivePower(so,2,1,300)==BalanceMath.Round(raw*(id=="Sanctuary"?1.03m:1.02m)),
                         id+" includes the correct relic in the next awakening");
+                    if (so.IsHealing)
+                    {
+                        long cast = MageTowerManager.CastPower(so, 0, 10, 300);
+                        Check(cast == 110 && MageSkillPresentation.PowerSummary(so, cast, true) == "1회 회복 125" &&
+                            MageSkillPresentation.EffectivePower(so, cast, true) == "주 대상 회복 125\n추가 회복 63",
+                            "Dawn sanctuary rounds each target before applying the silver bell");
+                        Check(MageSkillPresentation.EffectivePower(so, cast, false) == "1회 회복 113" &&
+                            MageSkillPresentation.NextAwakening(so, 0, 9, false, 300).Contains("주 대상 회복 109 → 125"),
+                            "Sanctuary preview applies the bell once before and after unlocking bloom");
+                    }
                 }
                 var popup = UnityEngine.Object.Instantiate(_catalog.popupReincarnation,_canvas.transform,false).GetComponent<ReincarnationPopupView>();
                 popup.gameObject.SetActive(true);
@@ -1154,12 +1164,61 @@ namespace KingdomIdle.UGUI.Editor
                         MageTowerDetailPopupController.Hide();
                     }
                 }
+                MageTowerPopupController.Show();
+                try
+                {
+                    foreach (int id in new[] { 7, 0 })
+                    {
+                        int relic = id == 7 ? 5 : 4;
+                        var skill = _mage.GetSkillById(id);
+                        bool bloom = _mage.IsBloomEnabled(id);
+                        var cell = _canvas.GetComponentsInChildren<MageSkillCellView>().Single(c =>
+                            c.nameLabel.text == skill.DisplayName(bloom));
+                        MageTowerDetailPopupController.Show(id);
+                        var label = _canvas.GetComponentInChildren<MageTowerDetailPopupView>().lblEffDmg;
+                        string oldDetail = label.text, oldSummary = cell.dmgLabel.text;
+                        int initial = LocalProgression.State.Realm.Relics[relic];
+                        Check(LocalProgression.Execute("qa-mage-relic", s =>
+                        {
+                            s.Realm.Relics[relic] = initial + 1;
+                            return true;
+                        }), "Commit a relic change with the tower open " + id);
+                        long cast = _mage.CastPower(skill, _mage.PermanentPartyAttack);
+                        Check(oldSummary != cell.dmgLabel.text && oldDetail != label.text &&
+                            cell.dmgLabel.text == MageSkillPresentation.PowerSummary(skill, cast, bloom) &&
+                            label.text.StartsWith(MageSkillPresentation.EffectivePower(skill, cast, bloom)),
+                            "Open tower list and detail reflect a relic change without an attack change " + id);
+                        Check(LocalProgression.Execute("qa-restore-relic", s =>
+                        {
+                            s.Realm.Relics[relic] = initial;
+                            return true;
+                        }) && label.text == oldDetail && cell.dmgLabel.text == oldSummary,
+                            "Restoring a relic also restores both tower labels " + id);
+                        MageTowerDetailPopupController.Hide();
+                    }
+                }
+                finally
+                {
+                    MageTowerDetailPopupController.Hide();
+                    MageTowerPopupController.Hide();
+                }
                 Check(LocalProgression.Execute("qa-equipped-preview",s=>
                 {
                     int[] ids={0,3,7};
                     for (int i=0;i<3;i++) { s.MageSlots[i]=ids[i]; s.MageSkills[ids[i]]=new MageSave(); }
                     return true;
                 }),"Equipped tower preview");
+                var mainParty = UserManager.Instance.GetPlayers();
+                long raidPower = CombatPowerCalculator.CalculatePartyPowerV1(mainParty);
+                Check(LocalProgression.Execute("qa-extra-main-skills", s =>
+                {
+                    s.MageSlots[3] = 1;
+                    s.MageSlots[4] = 2;
+                    s.MageSkills[1] = new MageSave();
+                    s.MageSkills[2] = new MageSave();
+                    return true;
+                }) && CombatPowerCalculator.CalculatePartyPowerV1(mainParty) > raidPower,
+                    "Fourth and fifth skills raise main power");
                 var dungeon = UnityEngine.Object.Instantiate(_catalog.panelDungeon,_canvas.transform,false).GetComponent<DungeonPanelView>();
                 dungeon.gameObject.SetActive(true);
                 dungeon.SetTitle("던전");
@@ -1186,6 +1245,13 @@ namespace KingdomIdle.UGUI.Editor
                 detail.Hide();
                 var button = dungeon.GetComponentsInChildren<Button>().Single(b=>b.name=="CrownRaid");
                 button.onClick.Invoke();
+                var raidLabels = _canvas.GetComponentInChildren<RealmPanel>().GetComponentsInChildren<TMP_Text>();
+                var raidSkills = raidLabels.Single(t => t.text.StartsWith("마탑 1~3칸")).text;
+                Check(raidLabels.Any(t => t.text.StartsWith("전투력") && t.text.Substring(3).Trim() == NumberNotation.Format(raidPower)),
+                    "Raid power excludes main slots four and five");
+                Check(raidSkills.EndsWith(string.Join("  /  ", new[] {0,3,7}.Select(i => _mage.GetSkillById(i).DisplayName(false)))) &&
+                    _mage.GetEquippedSkillId(3) == 1 && _mage.GetEquippedSkillId(4) == 2,
+                    "Raid preview uses only the first three slots and preserves the other main skills");
                 Capture(output,"raid-entry");
                 _canvas.GetComponentInChildren<RealmPanel>().Close();
                 bool exited = false, recorded = false;

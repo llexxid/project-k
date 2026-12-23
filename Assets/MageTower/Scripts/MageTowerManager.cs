@@ -217,9 +217,21 @@ namespace KingdomIdle.MageTower
 
         public static long EffectivePower(MageTowerSkillSO skill, int enhance, int awakening, long partyAttack)
         {
-            long power = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack);
-            return BalanceMath.Round(power * (1m + RealmProgression.Relic(skill.IsHealing ? 5 : 4)));
+            long power = CastPower(skill, enhance, awakening, partyAttack);
+            return skill.IsHealing ? ReceivedHealing(power) : power;
         }
+
+        // 피해 유물은 시전 시, 순은 경종은 각 대상의 회복량이 정해진 뒤에 적용한다.
+        internal static long CastPower(MageTowerSkillSO skill, int enhance, int awakening, long partyAttack)
+        {
+            long power = BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack);
+            return skill.IsHealing ? power : BalanceMath.Round(power * (1m + RealmProgression.Relic(4)));
+        }
+
+        internal static long ReceivedHealing(long amount) => BalanceMath.Round(amount * (1m + RealmProgression.Relic(5)));
+
+        internal long CastPower(MageTowerSkillSO skill, long partyAttack) =>
+            CastPower(skill, GetEnhanceLevel(skill.id), GetAwakeningLevel(skill.id), partyAttack);
 
         public long PermanentPartyAttack => SumPartyAttack(false);
 
@@ -479,10 +491,7 @@ namespace KingdomIdle.MageTower
                 LocalProgression.State.ActiveBattleId != battle || _equipped[slotIndex] != skillId ||
                 IsOnCooldown(slotIndex) || _casting[slotIndex] || !IsOwned(skillId) || bloom != IsBloomEnabled(skillId)) return false;
             int awakening = GetAwakeningLevel(skillId);
-            // 회복 보너스는 받는 순간에 한 번만 적용한다.
-            long power = skill.IsHealing
-                ? BalanceMath.MageDamage((long)skill.BaseDamage, GetEnhanceLevel(skill.id), awakening, SumPartyAttack(true))
-                : Power(skill, awakening, SumPartyAttack(true));
+            long power = CastPower(skill, GetEnhanceLevel(skill.id), awakening, SumPartyAttack(true));
             // 기간 경계 저장이 거절되면 미집계 시전이나 쿨다운 소비 없이 다시 시도할 수 있다.
             if (!LocalProgression.RecordSkillCast(skillId)) return false;
             _casting[slotIndex] = true;

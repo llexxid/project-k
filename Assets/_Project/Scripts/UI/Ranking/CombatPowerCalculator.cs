@@ -35,7 +35,10 @@ namespace KingdomIdle.UGUI
             CalculateCharacterPowerV1(player.playerStatus.JobName, player.Combatant.Stats.Permanent.Attack, player.Combatant.Stats.Permanent.MaxHP);
         public static long CalculateCharacterPowerV1(string jobName, long attack, long maxHp) =>
             BalanceMath.Round(5m * CharacterDps(jobName, attack) + .25m * maxHp);
-        public static long CalculatePartyPowerV1(IReadOnlyList<Player> players)
+        public static long CalculatePartyPowerV1(IReadOnlyList<Player> players) =>
+            CalculatePartyPowerV1(players, MageTowerManager.SlotCount);
+
+        internal static long CalculatePartyPowerV1(IReadOnlyList<Player> players, int mageSlots)
         {
             if (players == null) return 0;
             decimal dps = 0, health = 0;
@@ -50,7 +53,7 @@ namespace KingdomIdle.UGUI
                 health += stats.MaxHP;
             }
             var mage = MageTowerManager.Instance;
-            if (mage != null) foreach(int id in LocalProgression.State.MageSlots.Where(x => x >= 0).Distinct())
+            if (mage != null) foreach(int id in LocalProgression.State.MageSlots.Take(mageSlots).Where(x => x >= 0).Distinct())
             {
                 dps += mage.SingleTargetDps(id, partyAttack);
             }

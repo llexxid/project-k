@@ -59,7 +59,7 @@ namespace KingdomIdle.Raid
 
         public readonly Member[] Party = new Member[3];
         public GameObject Missile, Pulse;
-        public readonly List<Spell> Spells = new(MageTowerManager.SlotCount);
+        public readonly List<Spell> Spells = new(RealmProgression.RaidSkillSlots);
 
         public static RaidLineup Capture(RealmPresetDTO preset = null)
         {
@@ -113,7 +113,7 @@ namespace KingdomIdle.Raid
             }
             var tower = MageTowerManager.Instance;
             if (tower == null) return setup;
-            for (int slot = 0; slot < 3; slot++)
+            for (int slot = 0; slot < RealmProgression.RaidSkillSlots; slot++)
             {
                 int id = preset == null ? tower.GetEquippedSkillId(slot) : preset.Skills[slot];
                 if (!MageSkillRules.IsAvailable(id) || !tower.IsOwned(id) || setup.Spells.Exists(s => s.Data.id == id)) continue;
