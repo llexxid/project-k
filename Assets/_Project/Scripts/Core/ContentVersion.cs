@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 
 namespace Scripts.Core
 {
-    // 일반 갱신에서는 카탈로그만 바뀔 수 있다. 거래 원문에는 이 값을 넣지 않는다.
+    // 모든 콘텐츠 빌드가 새 버전을 발급한다. 거래 원문에는 이 값을 넣지 않는다.
     public static class ContentVersion
     {
         public const string FileName = "content-version.json";

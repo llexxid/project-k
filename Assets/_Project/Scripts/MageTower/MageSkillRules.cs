@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using KingdomIdle.Balance;
 using KingdomIdle.Combat;
+using Scripts.Core;
 
 namespace KingdomIdle.MageTower
 {
@@ -50,14 +51,30 @@ namespace KingdomIdle.MageTower
         public const int DuplicateFragments = 30;
         public const float LightningScatterRadius = 1.15f;
 
-        public static bool ValidateRoster(IReadOnlyList<MageTowerSkillSO> skills)
+        public static bool ValidateRoster(IReadOnlyList<MageTowerSkillSO> skills) => ValidateRoster(skills, out _);
+
+        public static bool ValidateRoster(IReadOnlyList<MageTowerSkillSO> skills, out string error)
         {
+            error = "마탑 등록 목록의 빈 항목, 중복, 폐기 번호와 범위를 확인하세요.";
             if (skills == null || skills.Count == 0 || skills.Count > IdCapacity - 2) return false;
             var ids = new HashSet<int>();
             foreach (var skill in skills)
                 if (skill == null || !IsStoredId(skill.id) || skill.id is 6 or 8 || !ids.Add(skill.id)) return false;
-            // 최초 클리어 보상이 직접 참조하는 세 스킬은 반드시 포함한다.
-            return ids.Contains(0) && ids.Contains(1) && ids.Contains(2);
+            var stages = StageCatalogRules.Database.Stages;
+            if (stages.Count == 0) { error = "스테이지 목록이 비었습니다."; return false; }
+            for (int i = 0; i < stages.Count; i++)
+            {
+                var reward = stages[i].Encounter.FirstClear;
+                if (!reward.Defined) continue;
+                if (reward.UnlockSkillId != -1 && !ids.Contains(reward.UnlockSkillId) ||
+                    reward.SkillFragments > 0 && !ids.Contains(reward.FragmentSkillId))
+                {
+                    error = $"{stages[i].Id}의 최초 클리어 보상에서 스킬 또는 파편 연결을 먼저 해제하세요.";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
         }
 
         public static MageTowerSkillSO SelectSkill(IReadOnlyList<MageTowerSkillSO> skills, int ticket)

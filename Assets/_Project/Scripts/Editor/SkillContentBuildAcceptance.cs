@@ -7,6 +7,7 @@ using KingdomIdle.EditorTools;
 using KingdomIdle.MageTower;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Build;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEditor.Build;
@@ -25,37 +26,61 @@ namespace Scripts.Core.Parser
             var source = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(MageExport.RegistryPath);
             var saved = source.skills.ToArray();
             string output = original.RemoteCatalogBuildPath.GetValue(original);
-            string previousGuid = null;
-            foreach (bool cancel in new[] { true, false })
+            foreach (bool test in new[] { false, true })
             {
-                string registry = null, skill = null;
-                try
+                var expected = MageExport.Validate(test);
+                string[] previous = null;
+                for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    SharedSkillUpdate.WithTestRegistry(settings =>
+                    string[] paths = null;
+                    try
                     {
-                        registry = SharedSkillUpdate.RegistryPath;
-                        var copy = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(registry);
-                        skill = AssetDatabase.GetAssetPath(copy.skills.Last());
-                        string guid = AssetDatabase.AssetPathToGUID(skill);
-                        if (settings == original || settings.groups.Any(original.groups.Contains) ||
-                            settings.RemoteCatalogBuildPath.GetValue(settings) == output ||
-                            copy == source || copy.skills.Count != saved.Length + 1 || copy.skills.Last().id != 10 ||
-                            !copy.skills.Take(saved.Length).SequenceEqual(saved) || !SharedSkillUpdate.Includes(skill) ||
-                            previousGuid != null && guid != previousGuid)
-                            throw new InvalidOperationException("공유 시험 목록 또는 출력 경로가 분리되지 않았습니다.");
-                        previousGuid = guid;
-                        if (cancel) throw new OperationCanceledException();
-                    });
+                        SharedSkillUpdate.WithRegistry(test, settings =>
+                        {
+                            string prefix = Hash128.Compute("OtherProjectFolder").ToString();
+                            CachedBundleState Bundle(string kind) => new()
+                            {
+                                bundleFileId = "{UnityEngine.AddressableAssets.Addressables.RuntimePath}/Android/" + $"{prefix}_{kind}_{prefix}.bundle"
+                            };
+                            var scripts = Bundle("monoscripts");
+                            var builtIn = Bundle("unitybuiltinassets");
+                            SharedSkillUpdate.UseBaselineBundleNames(settings, new[] { scripts, builtIn });
+                            if (settings.MonoScriptBundleNaming != MonoScriptBundleNaming.Custom ||
+                                settings.BuiltInBundleNaming != BuiltInBundleNaming.Custom ||
+                                settings.MonoScriptBundleCustomNaming != prefix || settings.BuiltInBundleCustomNaming != prefix)
+                                throw new InvalidOperationException("기준 APK의 로컬 번들 이름이 변경됐습니다.");
+                            foreach (var invalid in new[] { new[] { scripts }, new[] { scripts, builtIn, scripts } })
+                            {
+                                try { SharedSkillUpdate.UseBaselineBundleNames(settings, invalid); }
+                                catch (BuildFailedException) { continue; }
+                                throw new InvalidOperationException("기준 번들 누락 또는 중복을 허용했습니다.");
+                            }
+                            var list = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(SharedSkillUpdate.RegistryPath);
+                            paths = list.skills.Skip(saved.Length).Select(AssetDatabase.GetAssetPath).ToArray();
+                            if (test) paths = paths.Append(SharedSkillUpdate.RegistryPath).ToArray();
+                            var guids = paths.Select(AssetDatabase.AssetPathToGUID).ToArray();
+                            if (settings == original || settings.groups.Any(original.groups.Contains) ||
+                                settings.RemoteCatalogBuildPath.GetValue(settings) != SharedSkillUpdate.Output(test) ||
+                                (list != source) != test || !list.skills.Take(saved.Length).SequenceEqual(saved) ||
+                                !list.skills.Select(s => s.id).SequenceEqual(expected.skills.Select(s => s.id)) ||
+                                paths.Any(p => !SharedSkillUpdate.Includes(p)) ||
+                                previous != null && !guids.SequenceEqual(previous))
+                                throw new InvalidOperationException("채널 목록 또는 출력 경로가 분리되지 않았습니다.");
+                            previous = guids;
+                            if (attempt == 0) throw new OperationCanceledException();
+                            if (attempt == 1) throw new BuildFailedException("모의 실패");
+                        });
+                    }
+                    catch (OperationCanceledException) when (attempt == 0 && paths != null) { }
+                    catch (BuildFailedException ex) when (attempt == 1 && ex.Message == "모의 실패") { }
+                    if (paths == null || paths.Any(p => File.Exists(p) || File.Exists(p + ".meta")) ||
+                        SharedSkillUpdate.RegistryPath != MageExport.RegistryPath || !source.skills.SequenceEqual(saved) ||
+                        original.RemoteCatalogBuildPath.GetValue(original) != output)
+                        throw new InvalidOperationException("채널 빌드 정리 오류");
+                    StageContentBuildValidation.Validate(original);
                 }
-                catch (OperationCanceledException) when (cancel && previousGuid != null) { }
-                if (registry == null || skill == null || File.Exists(registry) || File.Exists(skill) ||
-                    File.Exists(registry + ".meta") || File.Exists(skill + ".meta") ||
-                    SharedSkillUpdate.RegistryPath != MageExport.RegistryPath || !source.skills.SequenceEqual(saved) ||
-                    original.RemoteCatalogBuildPath.GetValue(original) != output)
-                    throw new InvalidOperationException("공유 시험 빌드 정리 오류");
-                StageContentBuildValidation.Validate(original);
             }
-            return $"공유 시험 목록 {saved.Length} + 10번, 고정 GUID, 취소·정상 종료 후 원본 복원 통과";
+            return $"Remote {saved.Length}종, Test {MageExport.Validate(true).skills.Count}종, 고정 GUID, 취소·실패·정상 종료 후 복원 통과";
         }
 
         // 원본과 설정은 읽기만 한다. 손상 입력은 컬렉션 사본과 메모리 SO에만 적용한다.

@@ -38,17 +38,15 @@ namespace Scripts.Core
         internal static StatusEffectRuleSO StatusRules => _rules != null ? _rules :
             Local<StatusEffectRuleSO>("Assets/_Project/ScriptableObjects/Skills/StatusEffectRules.asset");
         internal static MageTowerSkillRegistrySO EditorRegistry =>
-            Local<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
+            Local<MageTowerSkillRegistrySO>(MageTowerSkillRegistrySO.RegistryPath);
 
         internal static void PrepareEditor()
         {
             if (AddressableAssetSettingsDefaultObject.Settings.ActivePlayModeDataBuilder is not BuildScriptFastMode)
                 throw new InvalidOperationException("Addressables에서 Use Asset Database를 선택한 뒤 다시 실행하세요.");
             Reset();
-            // 시험 스킬은 플레이 세션의 사본에만 추가한다. 서버 추출과 번들 빌드는 원본을 사용한다.
-            _registry = UnityEngine.Object.Instantiate(EditorRegistry);
-            foreach (string guid in AssetDatabase.FindAssets("t:MageTowerSkillSO l:SkillTestOnly", new[] { "Assets/MageTower/Editor" }))
-                _registry.skills.Add(Local<MageTowerSkillSO>(AssetDatabase.GUIDToAssetPath(guid)));
+            _registry = ScriptableObject.CreateInstance<MageTowerSkillRegistrySO>();
+            _registry.skills = MageTowerSkillRegistrySO.ForChannel(true).skills;
             Register(Jobs, _registry, StatusRules, PlayerPrefab);
         }
 #else
@@ -147,7 +145,7 @@ namespace Scripts.Core
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Reset()
+        internal static void Reset()
         {
             Application.quitting -= Reset;
             _hash = null;

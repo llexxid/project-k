@@ -19,52 +19,74 @@ namespace KingdomIdle.EditorTools
         private MageTowerSkillRegistrySO _registry;
         private bool _basic, _assign;
         private GUIStyle _referenceLink;
+        private static readonly string[] RegistrationNames = { "기본 등록", "시험 전용", "미등록" };
+
+        private void DrawRegistration(MageTowerSkillSO skill)
+        {
+            if (!_registry) _registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(MageExport.RegistryPath);
+            if (!_registry)
+            {
+                EditorGUILayout.HelpBox("마탑 등록 목록이 없습니다. " + MageExport.RegistryPath, MessageType.Error);
+                return;
+            }
+            var current = _registry.skills.Contains(skill) ? MageExport.Registration.Default :
+                AssetDatabase.GetLabels(skill).Contains(MageTowerSkillRegistrySO.TestOnly) ? MageExport.Registration.Test :
+                MageExport.Registration.Unregistered;
+            int next = EditorGUILayout.Popup("마탑 등록 상태", (int)current, RegistrationNames);
+            if (!GUI.enabled)
+                EditorGUILayout.LabelField("편집 모드에서 변경사항을 저장한 뒤 등록 상태를 변경하세요.", EditorStyles.wordWrappedMiniLabel);
+            if (next == (int)current) return;
+            if (_saved != EditorJsonUtility.ToJson(skill))
+            {
+                EditorUtility.DisplayDialog("마탑 등록 중단", "원본이 변경됐습니다. ‘되돌리기’로 최신 원본을 불러오세요.", "확인");
+                return;
+            }
+            if (!EditorUtility.DisplayDialog("마탑 등록 변경",
+                $"‘{skill.nameKor}’ 스킬의 등록 상태를 바꿀까요?\n{RegistrationNames[(int)current]} → {RegistrationNames[next]}\n스킬 번호 {skill.SkillId} · 계정 저장 번호 {skill.id}\n원본과 기존 성장 기록은 유지됩니다.", "변경", "취소")) return;
+            try
+            {
+                MageExport.SetRegistration(_registry, skill, (MageExport.Registration)next);
+                _references = null;
+                ShowNotification(new GUIContent("마탑 등록 상태 변경 완료"));
+            }
+            catch (Exception ex) { EditorUtility.DisplayDialog("마탑 등록 중단", FriendlyMessage(ex.Message), "확인"); }
+            GUIUtility.ExitGUI();
+        }
 
         private void DrawAssignment()
         {
-            if (_original is MageTowerSkillSO && AssetDatabase.GetLabels(_original).Contains("SkillTestOnly"))
+            if (_original is MageTowerSkillSO mage)
             {
-                EditorGUILayout.HelpBox("에디터에서만 테스트하는 스킬입니다. 배포용 마탑 목록에는 등록할 수 없습니다.", MessageType.Info);
+                DrawRegistration(mage);
                 return;
             }
-            string title = _original is MageTowerSkillSO ? "마탑 스킬 목록에 등록" :
-                _original is PlayerSkillSO ? "왕국군 직업에 배정" : "몬스터 기본 공격으로 배정";
+            string title = _original is PlayerSkillSO ? "왕국군 직업에 배정" : "몬스터 기본 공격으로 배정";
             _assign = EditorGUILayout.Foldout(_assign, title, true);
             if (!GUI.enabled) EditorGUILayout.LabelField(EditorApplication.isPlayingOrWillChangePlaymode
                 ? "플레이를 종료한 뒤 저장된 원본을 사용하세요."
                 : "변경사항을 먼저 저장하거나 되돌리세요.", EditorStyles.wordWrappedMiniLabel);
             if (!_assign) return;
             string button = "저장한 스킬을 기본 공격으로 지정";
-            if (_original is MageTowerSkillSO)
+            if (_original is PlayerSkillSO)
             {
-                _registry ??= AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
-                _registry = Asset("등록할 목록", _registry);
-                if (_registry == null) return;
-                button = "저장한 스킬을 목록에 추가";
+                _basic = _original.Use == SkillUse.Active && EditorGUILayout.Toggle("기본 공격으로 사용", _basic);
+                _job = Asset("사용할 직업", _job);
+                if (_job == null) return;
+                if (!_basic) button = "저장한 스킬을 직업에 추가";
+                if (!_basic && _original.Use == SkillUse.Active && !_job.skills.Contains(_original) &&
+                    _job.skills.Count(s => s != null && s.Use == SkillUse.Active) >= 2)
+                    EditorGUILayout.HelpBox("전투 화면에는 처음 두 개의 액티브 스킬만 표시됩니다. 추가한 스킬도 전투에서 사용합니다.", MessageType.Warning);
             }
             else
             {
-                if (_original is PlayerSkillSO)
-                {
-                    _basic = _original.Use == SkillUse.Active && EditorGUILayout.Toggle("기본 공격으로 사용", _basic);
-                    _job = Asset("사용할 직업", _job);
-                    if (_job == null) return;
-                    if (!_basic) button = "저장한 스킬을 직업에 추가";
-                    if (!_basic && _original.Use == SkillUse.Active && !_job.skills.Contains(_original) &&
-                        _job.skills.Count(s => s != null && s.Use == SkillUse.Active) >= 2)
-                        EditorGUILayout.HelpBox("전투 화면에는 처음 두 개의 액티브 스킬만 표시됩니다. 추가한 스킬도 전투에서 사용합니다.", MessageType.Warning);
-                }
-                else
-                {
-                    _monster = Asset("몬스터 프리팹", _monster);
-                    if (_monster == null) return;
-                }
+                _monster = Asset("몬스터 프리팹", _monster);
+                if (_monster == null) return;
             }
             if (!GUILayout.Button(button)) return;
             string error = Assign();
             if (error == string.Empty) return;
             if (error != null) EditorUtility.DisplayDialog(title, FriendlyMessage(error), "확인");
-            else { _references = null; ShowNotification(new GUIContent(_original is MageTowerSkillSO ? "마탑 등록 완료" : "스킬 배정 완료")); }
+            else { _references = null; ShowNotification(new GUIContent("스킬 배정 완료")); }
         }
 
         private string Assign()
@@ -74,18 +96,7 @@ namespace KingdomIdle.EditorTools
             if (error != null) return error;
             if (_saved != EditorJsonUtility.ToJson(_original)) return "원본이 변경됐습니다. ‘되돌리기’로 최신 원본을 불러오세요.";
             if (Assets<SkillSO>().Any(s => s != _original && s.SkillId == _original.SkillId)) return $"다른 스킬도 {_original.SkillId}번을 사용합니다. 스킬 번호를 확인하세요.";
-            if (_original is MageTowerSkillSO mage)
-            {
-                string path = AssetDatabase.GetAssetPath(_registry);
-                if (!(path.StartsWith("Assets/MageTower/") || path.StartsWith(Root + "/"))) return "마탑 등록 목록을 선택하세요.";
-                if (_registry.skills.Any(s => s == null || s.SkillId == mage.SkillId)) return $"선택한 목록에 빈 항목이 있거나 스킬 번호 {mage.SkillId}번이 이미 등록돼 있습니다.";
-                if (!EditorUtility.DisplayDialog("마탑 스킬 등록", $"다음 목록에 ‘{mage.nameKor}’ 스킬을 추가할까요?\n스킬 번호 {mage.SkillId} · 계정 저장 번호 {mage.id}\n{path}", "등록", "취소")) return string.Empty;
-                Undo.RecordObject(_registry, "마탑 스킬 등록");
-                _registry.skills.Add(mage);
-                EditorUtility.SetDirty(_registry);
-                AssetDatabase.SaveAssetIfDirty(_registry);
-            }
-            else if (_original is PlayerSkillSO player)
+            if (_original is PlayerSkillSO player)
             {
                 string path = AssetDatabase.GetAssetPath(_job);
                 if (!path.StartsWith("Assets/_Project/") || !JobData.IsAvailable(_job.jobName)) return "사용 가능한 프로젝트 직업을 선택하세요.";
@@ -187,6 +198,8 @@ namespace KingdomIdle.EditorTools
 
         internal static bool CanTrash(Object asset, string path) =>
             (asset is SkillSO || asset is StatusEffectSO) && asset != null && AssetDatabase.IsMainAsset(asset) &&
+            (asset is not MageTowerSkillSO || !AssetDatabase.GetLabels(asset).Any(l => l == MageTowerSkillRegistrySO.TestOnly ||
+                l == MageTowerSkillRegistrySO.RemovedRemote || l == MageTowerSkillRegistrySO.RemovedTest)) &&
             AssetDatabase.GetAssetPath(asset) == path && path.EndsWith(".asset", StringComparison.Ordinal) &&
             AssetDatabase.LoadAllAssetsAtPath(path).Length == 1 &&
             Folders.Any(folder => System.IO.Path.GetDirectoryName(path)?.Replace('\\', '/') == Root + "/" + folder);

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using KingdomIdle.MageTower;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using KingdomIdle.EditorTools;
 using Scripts.Core;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
@@ -22,25 +22,12 @@ namespace Scripts.Core.Parser
     public sealed class StageContentBuildScript : BuildScriptPackedMode
     {
         public override string Name => "Project-K Packed Build";
-        private static bool _requiredUpdate;
 
         public static void SyncSkillAddresses()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("플레이를 종료하세요.");
             var settings = AddressableAssetSettingsDefaultObject.Settings;
             StageContentBuildValidation.Validate(settings, true);
-        }
-
-        [MenuItem("KingdomIdle/Content/필수 갱신 빌드")]
-        public static void BuildRequiredUpdate()
-        {
-            _requiredUpdate = true;
-            try
-            {
-                AddressableAssetSettings.BuildPlayerContent(out var result);
-                if (!string.IsNullOrEmpty(result.Error)) throw new BuildFailedException(result.Error);
-            }
-            finally { _requiredUpdate = false; }
         }
 
         protected override TResult BuildDataImplementation<TResult>(AddressablesDataBuilderInput builderInput)
@@ -53,12 +40,10 @@ namespace Scripts.Core.Parser
             string path = Path.Combine(directory, ContentVersion.FileName);
             var list = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(SharedSkillUpdate.RegistryPath);
             var ids = list.skills.Select(s => s.id).ToArray();
-            var previous = File.Exists(path) ? JObject.Parse(File.ReadAllText(path)) : null;
-            // 지급 목록이 바뀌면 기존 세션이 새 번호를 받을 수 없도록 필수 갱신으로 전환한다.
-            bool compatible = previous?["mageIds"] is JArray prior && new HashSet<int>(prior.Values<int>()).SetEquals(ids);
-            string version = !_requiredUpdate && compatible ? (string)previous["contentVersion"] : Guid.NewGuid().ToString("N");
-            if (!Guid.TryParseExact(version, "N", out var id) || id == Guid.Empty)
-                throw new BuildFailedException("기존 콘텐츠 버전 파일을 확인하세요.");
+            var roster = MageExport.Validate(SharedSkillUpdate.TestBuild);
+            if (!ids.SequenceEqual(roster.skills.Select(s => s.id)))
+                throw new BuildFailedException("채널 등록 순서와 빌드 목록이 다릅니다.");
+            string version = Guid.NewGuid().ToString("N");
 
             var result = base.BuildDataImplementation<TResult>(builderInput);
             if (!string.IsNullOrEmpty(result.Error)) return result;
@@ -71,6 +56,7 @@ namespace Scripts.Core.Parser
             string json = JsonConvert.SerializeObject(new
             {
                 contentVersion = version, catalogFile = Path.GetFileName(catalogFile), catalogHash = hash, mageIds = ids,
+                roster.unregisteredMageIds,
                 catalogSha256 = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant()
             }, Formatting.Indented);
             ContentVersion.Read(json, hash, ids);
