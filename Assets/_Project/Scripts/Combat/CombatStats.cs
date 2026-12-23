@@ -61,7 +61,8 @@ namespace KingdomIdle.Combat
     {
         Flat,            // 배율을 곱하기 전 고정값 가산
         PercentAdd,      // 현재 배율에 합산
-        PercentMultiply  // 독립 배율 곱 적용
+        PercentMultiply, // 독립 배율 곱 적용
+        AttackSpeedPercentAdd // 공속 증감률. 공격 간격을 속도 배율로 나눈다.
         //계산식 = (플레이어 고정 스탯 + Flat ) * (피해량 증가 등 곱 배수 + PercentAdd) * 치명타피해 * PercentMultiply_1 * PercentMultiply_2.....
     }
 
@@ -72,14 +73,16 @@ namespace KingdomIdle.Combat
         public readonly StatOperation Operation;
         public readonly decimal Value;
         public readonly bool Permanent;
-        internal readonly bool Profile, Final;
+        internal readonly bool Profile, Final, SingleAction;
 
         internal static void Validate(CombatStat stat, StatOperation operation)
         {
             if (stat < CombatStat.Attack || stat > CombatStat.AttackInterval)
                 throw new ArgumentOutOfRangeException(nameof(stat));
-            if (operation < StatOperation.Flat || operation > StatOperation.PercentMultiply)
+            if (operation < StatOperation.Flat || operation > StatOperation.AttackSpeedPercentAdd)
                 throw new ArgumentOutOfRangeException(nameof(operation));
+            if (operation == StatOperation.AttackSpeedPercentAdd && stat != CombatStat.AttackInterval)
+                throw new ArgumentException("공속 배율은 공격 간격에만 적용합니다.", nameof(operation));
             if ((stat == CombatStat.CriticalChance || stat == CombatStat.CriticalDamage) && operation != StatOperation.Flat)
                 throw new ArgumentException("치명타 수치는 %p 단위로만 변경합니다.", nameof(operation));
         }
@@ -92,12 +95,12 @@ namespace KingdomIdle.Combat
 
         internal StatModifier(StatusEffectInstance item, in StatusEffectAction action)
             : this(item.InstanceId, action.Target, action.Operation, action.Value,
-                item.Permanent, item.ProfileSelected, item.Selected)
+                item.Permanent, item.ProfileSelected, item.Selected, item.Definition.Actions.Count == 1)
         {
         }
 
         private StatModifier(long instanceId, CombatStat stat, StatOperation operation, decimal value,
-            bool permanent, bool profile, bool final)
+            bool permanent, bool profile, bool final, bool singleAction = true)
         {
             InstanceId = instanceId;
             Stat = stat;
@@ -106,6 +109,7 @@ namespace KingdomIdle.Combat
             Permanent = permanent;
             Profile = profile;
             Final = final;
+            SingleAction = singleAction;
         }
     }
 
@@ -149,30 +153,44 @@ namespace KingdomIdle.Combat
         {
             public Terms Attack, MaxHP, Defense, Speed, Interval;
             public decimal Chance, Damage;
+            private decimal _attackReduction, _speedReduction, _speedBonus;
 
             public void Add(in StatModifier modifier)
             {
                 switch (modifier.Stat)
                 {
-                    case CombatStat.Attack: Attack.Add(modifier); break;
+                    case CombatStat.Attack:
+                        // 복합 효과의 비용은 일반 감소 상한에 포함하지 않는다.
+                        if (modifier.SingleAction && modifier.Operation == StatOperation.PercentAdd && modifier.Value < 0)
+                            _attackReduction = Math.Max(-.5m, _attackReduction + modifier.Value);
+                        else Attack.Add(modifier);
+                        break;
                     case CombatStat.MaxHP: MaxHP.Add(modifier); break;
                     case CombatStat.Defense: Defense.Add(modifier); break;
                     case CombatStat.CriticalChance: Chance += modifier.Value; break;
                     case CombatStat.CriticalDamage: Damage += modifier.Value; break;
                     case CombatStat.MoveSpeed: Speed.Add(modifier); break;
-                    case CombatStat.AttackInterval: Interval.Add(modifier); break;
+                    case CombatStat.AttackInterval:
+                        if (modifier.Operation != StatOperation.AttackSpeedPercentAdd) Interval.Add(modifier);
+                        else if (modifier.Value < 0) _speedReduction = Math.Max(-.2m, _speedReduction + modifier.Value);
+                        else _speedBonus += modifier.Value;
+                        break;
                     default: throw new ArgumentOutOfRangeException(nameof(modifier));
                 }
             }
 
             public CombatStatValues Evaluate(in CombatStatInput input)
             {
-                long attack = Attack.Grow((decimal)input.Attack + input.EquipmentAttack,
+                var attackTerms = Attack;
+                attackTerms.Rate += _attackReduction;
+                long attack = attackTerms.Grow((decimal)input.Attack + input.EquipmentAttack,
                     input.AttackLevel, input);
                 long hp = MaxHP.Grow((decimal)input.MaxHP + input.EquipmentHealth,
                     input.HealthLevel, input);
                 float interval = Interval.Apply(input.AttackInterval);
-                return new CombatStatValues(attack, hp, BalanceMath.Round(Defense.Apply((decimal)input.Defense)),
+                interval /= (float)(1m + _speedReduction + _speedBonus);
+                long defense = BalanceMath.Round(Math.Max(0m, Defense.Apply((decimal)input.Defense)));
+                return new CombatStatValues(attack, hp, defense,
                     input.IsMonster ? 0m : input.CriticalChance + Chance, input.CriticalDamage + Damage,
                     Speed.Apply(input.MoveSpeed), input.IsMonster ? Math.Max(.7f, interval) : interval);
             }
@@ -181,14 +199,6 @@ namespace KingdomIdle.Combat
         private Totals _permanent;
 
         public CombatStatValues Preview(in CombatStatInput candidate) => _permanent.Evaluate(candidate);
-
-        public CombatStatValues Preview(in CombatStatInput candidate, decimal attackAura, decimal healthAura)
-        {
-            var preview = _permanent;
-            preview.Attack.Aura = attackAura;
-            preview.MaxHP.Aura = healthAura;
-            return preview.Evaluate(candidate);
-        }
 
         public decimal PermanentFlat(CombatStat stat) => stat switch
         {

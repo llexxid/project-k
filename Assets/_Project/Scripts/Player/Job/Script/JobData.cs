@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using KingdomIdle.Combat;
 using UnityEngine;
 
 /// <summary>
@@ -42,6 +43,8 @@ public class JobData : ScriptableObject
     public float criticalDamage = 150f;
 
     [Header("기본공격")]
+    public PlayerSkillSO basicSkill;
+    public PlayerSkillSO[] skills = Array.Empty<PlayerSkillSO>();
     public BasicAttackConfig basicAttack = new BasicAttackConfig();
 
     [Header("스페셜 스킬")]

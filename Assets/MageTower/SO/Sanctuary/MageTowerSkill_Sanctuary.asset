@@ -13,18 +13,27 @@ MonoBehaviour:
   m_Name: MageTowerSkill_Sanctuary
   m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.MageTower.MageTowerSkillSO
   id: 7
-  nameEng: Sanctuary
   nameKor: "\uD68C\uBCF5\uC758 \uC131\uC5ED"
+  description: "\uC131\uC5ED\uC744 \uD3BC\uCCD0 \uBC94\uC704 \uC548\uC5D0\uC11C \uCCB4\uB825
+    \uBE44\uC728\uC774 \uAC00\uC7A5 \uB0AE\uC740 \uC655\uAD6D\uAD70\uC744 \uBC18\uBCF5\uD574\uC11C
+    \uD68C\uBCF5\uD569\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: 06455b9e7ab7d0143a9f7dbed3ed6253, type: 3}
-  bloomIcon: {fileID: 21300000, guid: fc3eb21fb28a4204c80c3ed05f759fd0, type: 3}
+  condition: 0
+  range: 0
   baseCooldown: 18
+  actions: []
+  lastActionKey: 0
+  lastEffectKey: 0
+  bloomActions: []
+  growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
+  awakeningHitPeriod: 4
+  awakeningHitIncrease: 1
+  nameEng: Sanctuary
+  bloomIcon: {fileID: 21300000, guid: fc3eb21fb28a4204c80c3ed05f759fd0, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
   prefab: {fileID: 2129064026488565015, guid: 014fd4dfb2ac9394084090a076076a07, type: 3}
   spellKind: 7
-  description: "\uC131\uC5ED\uC744 \uD3BC\uCCD0 \uBC94\uC704 \uC548\uC5D0\uC11C \uCCB4\uB825
-    \uBE44\uC728\uC774 \uAC00\uC7A5 \uB0AE\uC740 \uC655\uAD6D\uAD70\uC744 \uBC18\uBCF5\uD574\uC11C
-    \uD68C\uBCF5\uD569\uB2C8\uB2E4."
   basePower: 45
   criticalChance: 0
   bloomCriticalChance: 0

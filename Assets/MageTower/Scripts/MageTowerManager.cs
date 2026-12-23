@@ -210,7 +210,7 @@ namespace KingdomIdle.MageTower
         }
 
         private long Power(MageTowerSkillSO skill, int awakening, long partyAttack) =>
-            BalanceMath.MageDamage((long)skill.BaseDamage, GetEnhanceLevel(skill.id), awakening, partyAttack);
+            MageSkillRules.Power(skill, GetEnhanceLevel(skill.id), awakening, partyAttack);
 
         public long PermanentPartyAttack => SumPartyAttack(false);
 
@@ -235,7 +235,7 @@ namespace KingdomIdle.MageTower
             var so = GetSkillById(skillId);
             if (so == null) return 0;
             int aLv = GetAwakeningLevel(skillId);
-            return (float)BalanceMath.MageInterval((decimal)so.baseCooldown, aLv) * (IsBloomEnabled(skillId) ? so.bloomCooldownMultiplier : 1f);
+            return MageSkillRules.Cooldown(so, aLv, IsBloomEnabled(skillId));
         }
 
         // ===== 장착 =====

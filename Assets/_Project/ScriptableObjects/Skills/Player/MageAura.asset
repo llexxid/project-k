@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9555dfc5635e5544b1bb5b692063694, type: 3}
+  m_Name: MageAura
+  m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.Combat.PlayerSkillSO
+  id: 1011
+  nameKor: "\uB9C8\uB825\uC758 \uC624\uB77C"
+  description: "\uC655\uAD6D\uAD70 \uC804\uCCB4 \uACF5\uACA9\uB825 +5% \xB7 \uCCB4\uB825
+    +5%"
+  icon: {fileID: 21300000, guid: 3ee68530729d41c2aa55e5712deeebda, type: 3}
+  condition: 0
+  range: 0
+  baseCooldown: 0
+  actions:
+  - actionKey: 1
+    timing: 0
+    delay: 0
+    count: 1
+    interval: 0
+    addAwakeningHits: 0
+    target: 4
+    retarget: 0
+    delivery: 0
+    radius: 0
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 0
+    prefab: {fileID: 0}
+    effects:
+    - effectKey: 1
+      kind: 2
+      value: 100
+      status: {fileID: 11400000, guid: 3e4094539610cf24b8825501868403e7, type: 2}
+      duration: 0
+      priority: 0
+      slowVisual: 0
+      actions:
+      - kind: 0
+        stat: 0
+        operation: 1
+        restrictions: 0
+        value: 5
+        interval: 0
+      - kind: 0
+        stat: 1
+        operation: 1
+        restrictions: 0
+        value: 5
+        interval: 0
+  lastActionKey: 1
+  lastEffectKey: 1
+  use: 2
+  animationState: 
+  animationDuration: 0

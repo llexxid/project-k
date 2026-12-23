@@ -39,7 +39,7 @@ public partial class Player
     {
         if (!isActiveAndEnabled || Combatant.Health.IsDead) return;
         var effects = Combatant.Effects;
-        if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Shield)) != 0)
+        if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Shield | CombatState.Poison)) != 0)
             CombatStatusVisuals.Ensure(this);
 
         bool attack = (effects.Restrictions & ControlRestriction.Attack) != 0;

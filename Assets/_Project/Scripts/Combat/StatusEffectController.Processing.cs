@@ -30,24 +30,33 @@ namespace KingdomIdle.Combat
         private static bool SameEffect(StatusEffectInstance item, StatusEffectDefinition definition) =>
             item.SourceKind == definition.SourceKind && item.SkillId == definition.SkillId && item.EffectKey == definition.EffectKey;
 
-        private static bool Matches(StatusEffectInstance item, StackScope scope, StatusEffectDefinition definition, long sourceId) =>
-            item.Scope == scope && (scope == StackScope.ByStatusType
+        private bool Matches(StatusEffectInstance item, StackScope scope, StatusEffectDefinition definition, long sourceId) =>
+            !string.IsNullOrEmpty(definition.StatusGuid) || !string.IsNullOrEmpty(item.Definition.StatusGuid)
+                ? (item.Definition.StatusGuid ?? CommonRule(item.Status).StatusGuid) ==
+                    (definition.StatusGuid ?? CommonRule(definition.Status).StatusGuid)
+                : item.Scope == scope && (scope == StackScope.ByStatusType
                 ? item.Status == definition.Status
                 : SameEffect(item, definition) && (scope != StackScope.PerSource || item.SourceId == sourceId));
 
-        private static bool SameStrength(StatusEffectInstance item, decimal strength) =>
-            item.Strength == strength || item.Status == StatusType.Slow &&
-            Math.Abs(item.Strength - strength) < .000001m * Math.Max(item.Strength, strength);
+        private static bool SameValues(StatusEffectInstance item, StatusEffectDefinition definition, in EffectContext context)
+        {
+            if (item.Strength != context.Strength || item.SourceGeneration != context.SourceGeneration ||
+                item.Definition.Lifetime != definition.Lifetime) return false;
+            // 반복 장판의 같은 감속은 만료 시각만 늘린다. 복합 상태와 주기 피해는 최신 행동을 반영한다.
+            return item.Definition == definition ||
+                definition.Status == StatusType.Slow && item.Definition.Actions.Count == 1 && definition.Actions.Count == 1;
+        }
 
-        private StatusEffectInstance Match(StatusEffectDefinition definition, StatusEffectRule rule, long sourceId)
+        private StatusEffectInstance Match(StatusEffectDefinition definition, StatusEffectRule rule, in EffectContext source)
         {
             for (int i = 0; i < _items.Count; i++)
             {
                 var item = _items[i];
-                if (item.Removed || !Matches(item, rule.Scope, definition, sourceId)) continue;
+                if (item.Removed || !Matches(item, rule.Scope, definition, source.SourceId)) continue;
                 // 같은 상태끼리 경쟁해도 갱신·교체는 해당 스킬의 같은 효과에만 적용한다.
-                if (rule.Policy == StackPolicy.Strongest &&
-                    (item.Policy != StackPolicy.Strongest || !SameEffect(item, definition))) continue;
+                if ((rule.Policy == StackPolicy.Strongest || rule.Policy == StackPolicy.Additive) &&
+                    (item.Policy != rule.Policy || item.SourceId != source.SourceId || !SameEffect(item, definition) ||
+                     definition.SourceKind == EffectSource.MonsterSkill && item.SourceGeneration != source.SourceGeneration)) continue;
                 return item;
             }
             return null;
@@ -56,23 +65,33 @@ namespace KingdomIdle.Combat
         private long Register(StatusEffectDefinition definition, in EffectContext context, StatusEffectRule rule,
             StatusEffectInstance replaced = null)
         {
-            var item = new StatusEffectInstance(definition, checked(++_serial), context, _owner.Life, rule, NowUs);
+            long id = replaced?.InstanceId ?? checked(++_serial);
+            var item = new StatusEffectInstance(definition, id, context, _owner.Life, rule, NowUs);
             if (!_owner.Changing) BeginChange();
             if (replaced != null)
             {
-                replaced.Removed = true;
+                item.ReplacedIndex = replaced.ReplacedIndex >= 0 ? replaced.ReplacedIndex : _items.IndexOf(replaced);
+                item.Active = replaced.Active;
+                item.ProfileActive = replaced.ProfileActive;
+                if (definition.Lifetime == EffectLifetime.Timed && replaced.Definition.Lifetime == EffectLifetime.Timed)
+                    item.ExpiresUs = Math.Max(item.ExpiresUs, replaced.ExpiresUs);
                 if (item.Next != null && replaced.Next != null)
                 {
-                    int count = Math.Min(item.Next.Length, replaced.Next.Length);
-                    for (int i = 0; i < count; i++)
+                    // 행동 배열 순서가 바뀌어도 피해와 회복 각각의 n번째 예약을 승계한다.
+                    int damage = 0, heal = 0;
+                    for (int i = 0; i < item.Next.Length; i++)
                     {
-                        if (item.Next[i] == 0 || definition.Actions[i].Kind != replaced.Definition.Actions[i].Kind) continue;
-                        item.Next[i] = replaced.Next[i];
-                        // 묶음 안에서 여러 번 교체돼도 확정 전에는 원래 예약을 수정하지 않는다.
+                        if (item.Next[i] == 0) continue;
+                        var kind = definition.Actions[i].Kind;
+                        ref int previous = ref (kind == EffectActionKind.Damage ? ref damage : ref heal);
+                        while (previous < replaced.Next.Length && replaced.Definition.Actions[previous].Kind != kind) previous++;
+                        if (previous == replaced.Next.Length) continue;
+                        item.Next[i] = replaced.Next[previous++];
                         if (item.Next[i] == NowUs)
                             item.PendingDueIndex = replaced.PendingDueIndex >= 0 ? replaced.PendingDueIndex : _due.IndexOf(replaced);
                     }
                 }
+                replaced.Removed = true;
             }
             _items.Add(item);
             // 예정 시각 도달 후에는 버퍼를 확장하지 않는다. 행동 수는 보유한 변경 항 수의 상한이다.
@@ -81,7 +100,7 @@ namespace KingdomIdle.Combat
                 _modifiers.Capacity = Math.Max(_modifiers.Capacity * 2, _actionCount + definition.Actions.Count);
             _actionCount += definition.Actions.Count;
             Flush(item.Permanent, replaced?.Permanent == true);
-            return item.InstanceId;
+            return replaced == null ? item.InstanceId : 0;
         }
 
         private bool Selected(StatusEffectInstance item, bool profile, long atUs)
@@ -169,7 +188,8 @@ namespace KingdomIdle.Combat
                 item.Selected = Selected(item, false, NowUs);
                 item.ProfileSelected = permanent ? item.Permanent && Selected(item, true, NowUs) : item.ProfileActive;
                 if ((i >= _changeStart || item.Removed) && AffectsStats(item)) checkExpirations = true;
-                bool selectionChanged = item.Selected != item.Active || item.ProfileSelected != item.ProfileActive;
+                bool selectionChanged = item.Selected != item.Active || item.ProfileSelected != item.ProfileActive ||
+                    item.ReplacedIndex >= 0 && (item.Selected || item.ProfileSelected);
                 if (selectionChanged) visible = true;
                 var actions = item.Definition.Actions;
                 bool includeSuppressed = collectSuppressed && !item.Removed;
@@ -209,6 +229,15 @@ namespace KingdomIdle.Combat
             else if (shield > 0) _owner.Health.GrantShield(shield);
             State = state;
             Restrictions = restrictions;
+            // 롤백 가능 구간이 끝난 뒤 교체본을 원래 위치에 놓아 동시 틱의 등록 순서도 유지한다.
+            for (int i = _changeStart; i < _items.Count; i++)
+            {
+                var item = _items[i];
+                if (item.Removed || item.ReplacedIndex < 0) continue;
+                _items[i] = _items[item.ReplacedIndex];
+                _items[item.ReplacedIndex] = item;
+                item.ReplacedIndex = -1;
+            }
             for (int i = _items.Count - 1; i >= 0; i--)
             {
                 var item = _items[i];
@@ -294,6 +323,8 @@ namespace KingdomIdle.Combat
                             var action = item.Definition.Actions[j];
                             if (action.Kind == EffectActionKind.Damage) _owner.ApplyHit(action.Attack, out _);
                             else _owner.Heal((long)action.Value);
+                            // 콜백에서 미실행 행동이 앞쪽으로 이동할 수 있다. 소비한 예약은 이미 Advance됐다.
+                            if (_due[i] != item) j = -1;
                         }
                     }
                     if (life != _owner.Life) return;

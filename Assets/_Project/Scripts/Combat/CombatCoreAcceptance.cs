@@ -597,13 +597,16 @@ namespace KingdomIdle.Combat
                 effects = Actor().Effects;
                 var first = Rule(scope);
                 effects.Apply(first, context);
-                bool separate = scope == StackScope.PerSource;
-                Check((effects.Apply(first, new EffectContext(2, strength: 1)) > 0) == separate &&
-                    effects.ActiveEffects.Count == (separate ? 2 : 1), "T1 source id");
+                Check(effects.Apply(first, new EffectContext(2, strength: 1)) > 0 &&
+                    effects.ActiveEffects.Count == 2, "T1 distinct casters even within a shared competition scope");
                 Check(effects.Apply(Rule(scope, source: EffectSource.MonsterSkill), context) > 0 &&
                     effects.Apply(Rule(scope, key: 5), context) > 0, "T1 skill origin and key");
                 foreach (var item in effects.ActiveEffects)
-                    Check(item.Active == (scope != StackScope.ByStatusType || item == effects.ActiveEffects[0]), "T1 competition scope");
+                {
+                    bool wins = item == effects.ActiveEffects[0] || scope == StackScope.PerSource ||
+                        scope == StackScope.BySkillEffect && (item.SourceKind != EffectSource.JobSkill || item.EffectKey != 4);
+                    Check(item.Active == wins, "T1 competition scope");
+                }
             }
             foreach (bool reverse in new[] { false, true })
             {
@@ -621,23 +624,23 @@ namespace KingdomIdle.Combat
         {
             foreach (int seconds in new[] { 5, 2, 1 })
             {
-                var actor = Actor();
+                var actor = Actor(200);
                 var effects = actor.Effects;
                 long id = effects.Apply(Candidate(1, 3 * Second, Damage(10)), new EffectContext(1, 7, 1, 2));
                 actor.Tick(Second);
                 int notices = 0;
                 effects.Changed += () => notices++;
                 actor.StatsChanged += () => notices++;
-                long result = effects.Apply(Candidate(1, seconds * Second, Damage(20)), new EffectContext(2, 8, 1, 3));
+                long result = effects.Apply(Candidate(1, seconds * Second, Damage(20)), new EffectContext(1, 7, 1, 2));
                 var item = effects.Find(StatusType.Poison);
                 long end = seconds == 5 ? 6 * Second : 3 * Second;
                 Check(id > 0 && result == 0 && effects.ActiveEffects.Count == 1 && item.InstanceId == id &&
                     item.SourceId == 1 && item.SourceGeneration == 7 && item.Style == 2 && item.ExpiresUs == end &&
-                    notices == 0, "T2a same strength preserves instance");
+                    notices == 1, "T2a same strength updates actions without changing identity");
                 actor.Tick(3 * Second);
-                Check(actor.Health.CurrentHP == 70 && item.Active == (seconds == 5), "T2a original damage");
+                Check(actor.Health.CurrentHP == 150 && item.Active == (seconds == 5), "T2a latest damage");
                 actor.Tick(end);
-                Check(actor.Health.CurrentHP == 100 - 10 * (end / Second) && !item.Active, "T2a final tick");
+                Check(actor.Health.CurrentHP == 190 - 20 * (end / Second - 1) && !item.Active, "T2a final tick");
             }
 
             foreach (var (duration, remove, reapply) in new[] {
@@ -699,13 +702,13 @@ namespace KingdomIdle.Combat
                 long first = effects.Apply(SlowEffect(1, 5 * Second, .3m), new EffectContext(1, strength: .3m));
                 actor.Tick(Second);
                 var slow = SlowEffect(skill, 2 * Second, .5m);
-                var context = new EffectContext(2, strength: .5m);
+                var context = new EffectContext(1, strength: .5m);
                 long next = effects.Apply(slow, context);
-                Check(first > 0 && next > first && effects.Apply(slow, context) == 0 &&
-                    effects.ActiveEffects.Count == skill && effects.Find(StatusType.Slow).InstanceId == next &&
+                Check(first > 0 && (skill == 1 ? next == 0 : next > first) && effects.Apply(slow, context) == 0 &&
+                    effects.ActiveEffects.Count == skill && effects.Find(StatusType.Slow).InstanceId == (skill == 1 ? first : next) &&
                     actor.Stats.Final.MoveSpeed == 1f, "T3 replacement identity");
                 actor.Tick(3 * Second);
-                Check(actor.Stats.Final.MoveSpeed == (skill == 1 ? 2f : 1.4f), "T3 only other skills resume");
+                Check(actor.Stats.Final.MoveSpeed == (skill == 1 ? 1f : 1.4f), "T3 latest value keeps later expiry and only other skills resume");
                 actor.Tick(5 * Second);
                 Check(effects.ActiveEffects.Count == 0, "T3 final expiry");
             }
@@ -742,7 +745,7 @@ namespace KingdomIdle.Combat
             {
                 effects.Apply(Candidate(1, 3 * Second, Damage(20),
                     StatusEffectAction.Stat(CombatStat.MaxHP, StatOperation.Flat, long.MaxValue)),
-                    new EffectContext(2, strength: 2));
+                    new EffectContext(1, strength: 2));
             }
             catch (OverflowException) { failed = true; }
             var current = effects.Find(StatusType.Poison);
@@ -896,16 +899,16 @@ namespace KingdomIdle.Combat
             long a = effects.Apply(Candidate(1, 5 * Second, Damage(1)), new EffectContext(1, strength: 1));
             long b = effects.Apply(Candidate(2, 5 * Second, Damage(10)), new EffectContext(2, strength: 3));
             actor.Tick(800000);
-            long replacement = effects.Apply(Candidate(1, 2 * Second, Damage(2)), new EffectContext(3, strength: 3));
-            Check(replacement > b && !effects.Remove(a) && effects.ActiveEffects.Count == 2 &&
+            long replacement = effects.Apply(Candidate(1, 2 * Second, Damage(2)), new EffectContext(1, strength: 3));
+            Check(replacement == 0 && effects.ActiveEffects[0].InstanceId == a && effects.ActiveEffects.Count == 2 &&
                 effects.Find(StatusType.Poison).InstanceId == b, "T3 replaced tie retains active winner");
             actor.Tick(Second);
             Check(actor.Health.CurrentHP == 90 && effects.Remove(b) &&
-                effects.Find(StatusType.Poison).InstanceId == replacement, "T3 resume replacement after removal");
+                effects.Find(StatusType.Poison).InstanceId == a, "T3 resume replacement after removal");
             actor.Tick(2 * Second);
             Check(actor.Health.CurrentHP == 88, "T3 suppressed replacement original cadence");
-            actor.Tick(3 * Second);
-            Check(actor.Health.CurrentHP == 88 && effects.ActiveEffects.Count == 0, "T3 old candidate never resumes");
+            actor.Tick(5 * Second);
+            Check(actor.Health.CurrentHP == 82 && effects.ActiveEffects.Count == 0, "T3 latest value until original expiry");
         }
 
         private static void CheckDueReplacement()
@@ -942,6 +945,94 @@ namespace KingdomIdle.Combat
             Check(unit.Health.CurrentHP == 79, "T5a only pending action replaced");
             unit.Tick(2 * Second);
             Check(unit.Health.CurrentHP == 57, "T5a both new actions");
+        }
+
+        private static void CheckCandidateUpdates()
+        {
+            var pooled = Actor();
+            var first = StatusEffectDefinition.Slow(EffectSource.MonsterSkill, 2001, 1, 3 * Second, .3m);
+            var next = StatusEffectDefinition.Slow(EffectSource.MonsterSkill, 2001, 1, Second, .6m);
+            pooled.Effects.Apply(first, new EffectContext(12, 1, .3m));
+            pooled.Effects.Apply(next, new EffectContext(12, 2, .6m));
+            pooled.Tick(Second);
+            Check(pooled.Effects.Find(StatusType.Slow)?.SourceGeneration == 1, "T9 pool reuse starts a different caster");
+
+            foreach (bool same in new[] { true, false })
+            {
+                var actor = Actor();
+                var effects = actor.Effects;
+                long id = effects.Apply(SlowEffect(1, 10 * Second, .3m), new EffectContext(1, strength: .3m));
+                actor.Tick(2 * Second);
+                long result = effects.Apply(SlowEffect(1, Second, .8m), new EffectContext(same ? 1 : 2, strength: .8m));
+                Check((same ? result == 0 : result > id) && actor.Stats.Final.MoveSpeed == .4f, "T9 caster candidate");
+                actor.Tick(3 * Second);
+                Check(actor.Stats.Final.MoveSpeed == (same ? .4f : 1.4f) && effects.Find(StatusType.Slow).InstanceId == id,
+                    "T9 latest value or resumed candidate");
+                actor.Tick(10 * Second);
+                Check(actor.Stats.Final.MoveSpeed == 2 && effects.ActiveEffects.Count == 0, "T9 original expiry");
+            }
+
+            var unit = Actor();
+            StatusEffectDefinition Reduction(string guid, int key, long duration, params StatusEffectAction[] actions) =>
+                new(EffectSource.JobSkill, 1, key, StatusType.None, EffectDisposition.Debuff, EffectLifetime.Timed,
+                    duration, StackScope.ByStatusType, StackPolicy.Additive, guid, actions);
+            StatusEffectAction Attack(decimal rate) =>
+                StatusEffectAction.Stat(CombatStat.Attack, StatOperation.PercentAdd, rate);
+            var source = new EffectContext(1);
+            long original = unit.Effects.Apply(Reduction("a", 1, 3 * Second, Attack(-.1m)), source);
+            unit.Tick(Second);
+            Check(unit.Effects.Apply(Reduction("a", 1, Second, Attack(-.2m)), source) == 0 &&
+                unit.Effects.Apply(Reduction("a", 1, Second, Attack(-.1m)), new EffectContext(2)) > original &&
+                unit.Effects.Apply(Reduction("a", 2, Second, Attack(-.1m)), source) > original &&
+                unit.Effects.Apply(Reduction("b", 1, Second, Attack(-.1m)), source) > original &&
+                unit.Stats.Final.Attack == 50 && unit.Stats.Profile.Attack == 100, "T9 additive keys and GUID");
+            unit.Tick(2 * Second);
+            Check(unit.Stats.Final.Attack == 80 && unit.Effects.Remove(original) && unit.Stats.Final.Attack == 100,
+                "T9 additive latest value and stable removal");
+            foreach (var invalid in new[] { new[] { Attack(.1m) }, new[] { Damage(1) }, new[] { Attack(-.1m), Damage(1) } })
+            {
+                bool rejected = false;
+                try { unit.Effects.Apply(Reduction("a", 1, Second, invalid), source); }
+                catch (ArgumentException) { rejected = true; }
+                Check(rejected && unit.Effects.ActiveEffects.Count == 0, "T9 additive single reduction only");
+            }
+
+            StatusEffectDefinition Compound(string guid, int key, decimal factor) =>
+                new(EffectSource.JobSkill, 2, key, StatusType.Slow, EffectDisposition.Debuff, EffectLifetime.Timed,
+                    2 * Second, StackScope.ByStatusType, StackPolicy.Strongest, guid,
+                    StatusEffectAction.Stat(CombatStat.MoveSpeed, StatOperation.PercentMultiply, factor),
+                    StatusEffectAction.Restrict(ControlRestriction.Attack));
+            unit.Effects.Apply(Compound("s", 1, .5m), new EffectContext(1, strength: 1));
+            unit.Effects.Apply(Compound("s", 2, .9m), new EffectContext(1, strength: 2));
+            unit.Effects.Apply(Compound("t", 2, .5m), new EffectContext(1, strength: 1));
+            Check(unit.Stats.Final.MoveSpeed == .9f && unit.Effects.Restrictions == ControlRestriction.Attack &&
+                !unit.Effects.ActiveEffects[0].Active && unit.Effects.ActiveEffects[1].Active &&
+                unit.Effects.ActiveEffects[2].Active, "T9 priority within GUID and separate groups");
+            unit.Effects.Apply(Compound("s", 2, .8m), new EffectContext(1, strength: 1));
+            Check(unit.Effects.ActiveEffects[1].Active && unit.Stats.Final.MoveSpeed == .8f,
+                "T9 incumbent wins after dropping to a tie");
+
+            var target = Actor();
+            var effectsOnTarget = target.Effects;
+            effectsOnTarget.Apply(Candidate(1, 2 * Second, Damage(10), StatusEffectAction.Heal(Second, 1)), source);
+            target.Tick(800000);
+            effectsOnTarget.Apply(Candidate(1, Second, StatusEffectAction.Heal(Second, 2), Damage(20)), source);
+            target.Tick(Second);
+            Check(target.Health.CurrentHP == 80, "T9 reordered periods still due at one second");
+            target.Tick(2 * Second);
+            Check(target.Health.CurrentHP == 62 && effectsOnTarget.ActiveEffects.Count == 0, "T9 one final tick per action");
+
+            var nested = Actor();
+            nested.Effects.Apply(Candidate(1, 2 * Second, Damage(10), StatusEffectAction.Heal(Second, 1)), source);
+            nested.Damaged += (hit, _) =>
+            {
+                if (hit.Damage == 10)
+                    nested.Effects.Apply(Candidate(1, Second, StatusEffectAction.Heal(Second, 5), Damage(20)), source);
+            };
+            nested.Tick(Second);
+            Check(nested.Health.CurrentHP == 95, "T9 moved pending heal consumed once");
+            nested.Tick(2 * Second);
+            Check(nested.Health.CurrentHP == 80, "T9 consumed damage not replayed");
         }
 
         private static void CheckProfileCompetition()
@@ -1119,6 +1210,8 @@ namespace KingdomIdle.Combat
             CheckCandidateRollback();
             CheckSuppressedOverflow();
             CheckDueReplacement();
+            CheckCandidateUpdates();
+            CombatStatAcceptance.Run();
             CheckProfileCompetition();
             CheckMaximumChanges();
             CheckTime();
@@ -1129,7 +1222,7 @@ namespace KingdomIdle.Combat
             CheckHits();
             CheckHealth();
             CheckHealthEvents();
-            return "S1/S2 D1-D3 D5 arithmetic H1-H2 E1-E6 T1-T8 core passed";
+            return "S1/S2 D1-D3 D5 arithmetic H1-H2 E1-E6 T1-T9 core passed";
         }
     }
 }

@@ -143,7 +143,7 @@ namespace KingdomIdle.Balance
             Check(BalanceMath.WeaponAttack(15,1)==16 && BalanceMath.WeaponAttack(80,15)==200,"Weapon linear 10% base growth floor");
             Check(Enumerable.Range(0,100).Sum(i=>BalanceMath.MageCost(i).Value)==12427,"Mage E100 costs 12427 knowledge");
             Check(BalanceMath.MageDamage(120,10,4)==213,"Mage exponential enhance and additive awakening");
-            Check(BalanceMath.MageInterval(10,10)==8 && BalanceMath.MageHits(3,8,false)==5 && BalanceMath.MageHits(10,8,true)==14,"Mage awakening cooldown and hit thresholds");
+            Check(BalanceMath.MageInterval(10,10)==8 && BalanceMath.MageHits(3,8,4,1)==5 && BalanceMath.MageHits(10,8,4,2)==14,"Mage awakening cooldown and hit thresholds");
             Check(Enumerable.Range(1,199).Sum(i=>BalanceMath.NextExp(i).Value)==6129211,"Account level 200 total EXP");
             int level=1;long exp=0;BalanceMath.GainExperience(ref level,ref exp,204);Check(level==3 && exp==0,"EXP equality and multiple levels");
             BalanceMath.GainExperience(ref level,ref exp,6129211);Check(level==200 && exp==0,"Account cap discards excess EXP");

@@ -55,7 +55,8 @@ namespace KingdomIdle.Combat
         Strongest = 4,        // 가장 강한 후보 하나만 활성화
         AddStack = 5,         // 미지원, 중첩 수 증가
         Replace = 6,          // 미지원, 최근 효과로 교체
-        ReplaceIfStronger = 7 // 미지원, 더 강한 효과로만 교체
+        ReplaceIfStronger = 7, // 미지원, 더 강한 효과로만 교체
+        Additive = 8          // 독립 후보별 단일 감소치를 합산
     }
 
     // StatusType의 순서와 각 비트 위치를 일치시킨다.
@@ -100,11 +101,13 @@ namespace KingdomIdle.Combat
     {
         public StackScope Scope;
         public StackPolicy Policy;
+        internal readonly string StatusGuid;
 
-        public StatusEffectRule(StackScope scope, StackPolicy policy)
+        public StatusEffectRule(StackScope scope, StackPolicy policy, string statusGuid = null)
         {
             Scope = scope;
             Policy = policy;
+            StatusGuid = statusGuid;
         }
 
         internal StatusEffectRule Resolve(StackScope scope, StackPolicy policy)
@@ -114,7 +117,7 @@ namespace KingdomIdle.Combat
             if (scope == StackScope.None) scope = StackScope.Group;
             if (policy == StackPolicy.None) policy = StackPolicy.Independent;
             if (scope < StackScope.BySkillEffect || scope > StackScope.Group ||
-                policy < StackPolicy.Ignore || policy > StackPolicy.Strongest ||
+                policy < StackPolicy.Ignore || (policy > StackPolicy.Strongest && policy != StackPolicy.Additive) ||
                 (scope == StackScope.Group && policy != StackPolicy.Independent))
                 throw new ArgumentException($"지원하지 않는 효과 중복 규칙 {scope}/{policy}");
             return new StatusEffectRule(scope, policy);
@@ -175,6 +178,7 @@ namespace KingdomIdle.Combat
         public readonly StatusType Status;
         public readonly EffectDisposition Disposition;
         public readonly EffectLifetime Lifetime;
+        public string StatusGuid { get; }
         public long DurationUs { get; private set; }
         public readonly StackScope Scope;
         public readonly StackPolicy Policy;
@@ -184,6 +188,11 @@ namespace KingdomIdle.Combat
 
         private const ControlRestriction StunMask = ControlRestriction.Move | ControlRestriction.Attack | ControlRestriction.Skill;
         internal const decimal MaxSlow = .8m;
+
+        internal bool SingleReduction => Actions.Count == 1 && Actions[0].Kind == EffectActionKind.Stat &&
+            Actions[0].Value < 0 &&
+            (Actions[0].Target == CombatStat.Attack && Actions[0].Operation == StatOperation.PercentAdd ||
+             Actions[0].Target == CombatStat.AttackInterval && Actions[0].Operation == StatOperation.AttackSpeedPercentAdd);
 
         internal bool MatchesSlowStrength(decimal strength) => Actions[_slowAction].Value == 1m - strength;
 
@@ -210,7 +219,13 @@ namespace KingdomIdle.Combat
         public StatusEffectDefinition(EffectSource sourceKind, int skillId, int effectKey, StatusType status,
             EffectDisposition disposition, EffectLifetime lifetime, long durationUs, StackScope scope, StackPolicy policy,
             params StatusEffectAction[] actions)
+            : this(sourceKind, skillId, effectKey, status, disposition, lifetime, durationUs, scope, policy, null, actions) { }
+
+        public StatusEffectDefinition(EffectSource sourceKind, int skillId, int effectKey, StatusType status,
+            EffectDisposition disposition, EffectLifetime lifetime, long durationUs, StackScope scope, StackPolicy policy,
+            string statusGuid, params StatusEffectAction[] actions)
         {
+            StatusGuid = statusGuid;
             if (sourceKind < EffectSource.JobSkill || sourceKind > EffectSource.MonsterSkill)
                 throw new ArgumentOutOfRangeException(nameof(sourceKind));
             if (status < StatusType.None || status > StatusType.Poison)
@@ -279,7 +294,7 @@ namespace KingdomIdle.Combat
 
         internal readonly long[] Next;
         internal bool Removed, Selected, ProfileSelected;
-        internal int PendingDueIndex = -1;
+        internal int PendingDueIndex = -1, ReplacedIndex = -1;
         internal int Life;
 
         internal StatusEffectInstance(StatusEffectDefinition definition, long id, in EffectContext context,

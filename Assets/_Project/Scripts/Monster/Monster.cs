@@ -225,7 +225,7 @@ namespace Scripts.Monster
 			Combatant.Initialize(input, extraHP);
 			if (generation != AllocGen) return;
 			CombatReady = true;
-			_firstAttackUs = _lastAttackUs = 0;
+			_nextAttackUs = 0;
 			if (isActiveAndEnabled) EnterCombat();
 		}
 

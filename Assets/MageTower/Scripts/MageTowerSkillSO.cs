@@ -1,18 +1,21 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Serialization;
+using KingdomIdle.Combat;
+using KingdomIdle.Balance;
 
 namespace KingdomIdle.MageTower
 {
     public enum MageSpellKind { Lightning = 0, IceSpike = 1, FireTornado = 2, ArcaneVolley = 3, VenomMist = 4, StoneSeal = 5, Sanctuary = 7, Meteor = 8, VoidRift = 9 }
-    [CreateAssetMenu(menuName = "KingdomIdle/MageTower/Skill", fileName = "MageTowerSkill_New")]
-    public class MageTowerSkillSO : ScriptableObject
+    public class MageTowerSkillSO : SkillSO
     {
-        public int id;
+        public const int IdOffset = 3000;
+        public override int SkillId => IdOffset + id;
+        public SkillAction[] bloomActions = System.Array.Empty<SkillAction>();
+        public MageTowerGrowthSO growth;
+        public MageGrowthRates GrowthRates => growth != null ? growth.rates : MageGrowthRates.Default;
+        [Min(1)] public int awakeningHitPeriod = 4;
+        [Min(0)] public int awakeningHitIncrease = 1;
         public string nameEng;
-        [FormerlySerializedAs("skillName")]
-        public string nameKor;
-        public Sprite icon;
         public Sprite bloomIcon;
         public Sprite DisplayIcon(bool bloom) => bloom && bloomIcon != null ? bloomIcon : icon;
         public string DisplayName(bool bloom) => bloom && bloomName != "미정" ? bloomName : nameKor;
@@ -24,14 +27,12 @@ namespace KingdomIdle.MageTower
             ? bloom ? bloomRadius : radius + MageSkillRules.LightningScatterRadius
             : spellKind == MageSpellKind.ArcaneVolley && bloom ? bloomRadius
             : spellKind == MageSpellKind.VoidRift ? PullRadius : radius;
-        public float baseCooldown;
         public int maxEnhanceLevel = 100;
         public int maxAwakeningLevel = 10;
         public GameObject prefab;
 
         [Header("Catalog")]
         public MageSpellKind spellKind;
-        [TextArea(2, 5)] public string description;
         [Min(0)] public float basePower;
         [Tooltip("일반 공격 스킬 치명타 확률 (%)")] public float criticalChance = 10f;
         [Tooltip("개화 시 전체 치명타 확률 (%)")] public float bloomCriticalChance = 20f;

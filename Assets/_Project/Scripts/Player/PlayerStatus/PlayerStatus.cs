@@ -5,6 +5,7 @@ using KingdomIdle.Combat;
 public class PlayerStatus
 {
     private readonly Combatant _combatant;
+    internal JobData AppliedJob { get; private set; }
     public string JobName { get; private set; } = "Spearman";
     public event Action<string> OnJobChanged;
 
@@ -34,6 +35,7 @@ public class PlayerStatus
     {
         var input = _combatant.Stats.Input;
         SetJobInput(ref input, data);
+        AppliedJob = data;
         JobName = data.jobName;
         PartyPassiveEffectController.ApplyInput(_combatant, input);
         if (OnJobChanged != null)

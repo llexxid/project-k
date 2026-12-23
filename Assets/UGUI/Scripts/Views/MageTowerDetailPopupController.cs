@@ -162,7 +162,7 @@ namespace KingdomIdle.UGUI
                 string critical = so.IsHealing ? "" :
                     $"\n치명타 확률 {so.CriticalChanceFor(bloomEnabled):0.##}% · 치명타 피해 {so.criticalDamage:0.##}%";
                 _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, effDmg, bloomEnabled) +
-                    $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영" + critical;
+                    $"\n왕국군 공격력 {MageSkillRules.AttackCoefficient(so, eLv, aLv):P1} 반영" + critical;
             }
             if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, mgr.IsBloomEnabled(_skillId));
         }

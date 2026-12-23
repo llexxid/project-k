@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 
 namespace KingdomIdle.MageTower
 {
@@ -34,8 +35,23 @@ namespace KingdomIdle.MageTower
             return skills[ticket];
         }
 
+        public static long Power(MageTowerSkillSO skill, int enhance, int awakening, long partyAttack) =>
+            BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack, skill.GrowthRates);
+
+        public static decimal AttackCoefficient(MageTowerSkillSO skill, int enhance, int awakening) =>
+            BalanceMath.MageAttackCoefficient((long)skill.BaseDamage, enhance, awakening, skill.GrowthRates);
+
+        public static float Cooldown(MageTowerSkillSO skill, int awakening, bool bloom) =>
+            (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening, skill.GrowthRates)
+            * (bloom ? skill.bloomCooldownMultiplier : 1f);
+
+        public static int HitCount(MageTowerSkillSO skill, SkillAction action, int awakening) =>
+            action.addAwakeningHits ? BalanceMath.MageHits(action.count, awakening, skill.awakeningHitPeriod, skill.awakeningHitIncrease) : action.count;
+
+        // 6단계 이관 전에는 기존 화염 회오리의 4각성당 2회를 유지한다.
         public static int HitCount(MageTowerSkillSO skill, int awakening) =>
-            BalanceMath.MageHits(skill.baseHits, awakening, skill.spellKind == MageSpellKind.FireTornado);
+            BalanceMath.MageHits(skill.baseHits, awakening, skill.awakeningHitPeriod,
+                skill.growth == null && skill.spellKind == MageSpellKind.FireTornado ? 2 : skill.awakeningHitIncrease);
 
         // Combat power remains a single-target damage estimate; healing/control utility is separate.
         public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom)

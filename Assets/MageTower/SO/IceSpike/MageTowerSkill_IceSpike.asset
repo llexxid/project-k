@@ -13,17 +13,26 @@ MonoBehaviour:
   m_Name: MageTowerSkill_IceSpike
   m_EditorClassIdentifier: 
   id: 1
-  nameEng: IceSpike
   nameKor: "\uC5BC\uC74C \uC1A1\uACF3"
+  description: "\uC5BC\uC74C \uC1A1\uACF3\uC744 \uCC28\uB840\uB85C \uC19F\uC544\uC62C\uB824
+    \uC801\uC744 \uACE0\uB974\uAC8C \uACF5\uACA9\uD569\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: 7638a92b5d3d4514c850c75f770d3693, type: 3}
-  bloomIcon: {fileID: 21300000, guid: b28db1639eccfae44aaaa3724e23db19, type: 3}
+  condition: 0
+  range: 0
   baseCooldown: 12
+  actions: []
+  lastActionKey: 0
+  lastEffectKey: 0
+  bloomActions: []
+  growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
+  awakeningHitPeriod: 4
+  awakeningHitIncrease: 1
+  nameEng: IceSpike
+  bloomIcon: {fileID: 21300000, guid: b28db1639eccfae44aaaa3724e23db19, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
   prefab: {fileID: 6325370339088449532, guid: 32634adc7ba7c3e47aba271f1e96b196, type: 3}
   spellKind: 1
-  description: "\uC5BC\uC74C \uC1A1\uACF3\uC744 \uCC28\uB840\uB85C \uC19F\uC544\uC62C\uB824
-    \uC801\uC744 \uACE0\uB974\uAC8C \uACF5\uACA9\uD569\uB2C8\uB2E4."
   basePower: 100
   criticalChance: 10
   bloomCriticalChance: 20

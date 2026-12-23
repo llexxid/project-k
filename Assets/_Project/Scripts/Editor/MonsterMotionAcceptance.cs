@@ -286,11 +286,12 @@ namespace KingdomIdle.EditorTools
                 report.Check(monster.TryTaunt(target) && monster.CanReachTarget() && !ready(placed + 249000) &&
                     ready(placed + 250000), name + " taunt and speed retain first deadline");
                 long began = CombatMotion.NowUs;
+                long next = began + CombatMotion.DurationUs(input.AttackInterval);
                 report.Check(monster.TryBeginAttack(), name + " resumed first attack");
                 input.AttackInterval = interval;
                 monster.Combatant.SetInput(input);
-                long next = began + CombatMotion.DurationUs(interval);
-                report.Check(!ready(next - 1000) && ready(next), name + " subsequent attack uses live interval");
+                report.Check(monster.Combatant.Stats.Final.AttackInterval == interval &&
+                    !ready(next - 1) && ready(next), name + " speed change preserves the scheduled attack");
                 pool.Release(monster);
                 report.Check(Life(monster) == before + 1 && !monster.gameObject.activeSelf && !ready(next) &&
                     !Get<bool>(monster, "_pendingImpact"), name + " release leaves no windup");

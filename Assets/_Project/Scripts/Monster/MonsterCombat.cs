@@ -7,6 +7,9 @@ namespace Scripts.Monster
 {
     public partial class Monster
     {
+        [SerializeField] private MonsterSkillSO _basicSkill;
+        [SerializeField] private MonsterSkillSO[] _skills = System.Array.Empty<MonsterSkillSO>();
+
         [Header("Combat motion")]
         [SerializeField, Range(.05f, .95f)] private float _impactNormalized = .5f;
         [SerializeField] private GameObject _projectilePrefab;
@@ -23,8 +26,8 @@ namespace Scripts.Monster
         private int _attackTargetGeneration;
         private AttackSnapshot _attack;
         private CombatSet _attackSet;
-        private float _impactAt, _attackEnds;
-        private long _firstAttackUs, _lastAttackUs;
+        private float _impactAt, _attackEnds, _attackInterval;
+        private long _nextAttackUs;
         private bool _pendingImpact;
         private MonsterMoveState _moveState;
         private MonsterAttackState _attackState;
@@ -58,9 +61,9 @@ namespace Scripts.Monster
         private void EnterCombat()
         {
             // 같은 할당을 일시적으로 비활성화해도 첫 공격 대기를 다시 시작하지 않는다.
-            if (_firstAttackUs == 0 && _lastAttackUs == 0)
+            if (_nextAttackUs == 0)
             {
-                _firstAttackUs = CombatMotion.NowUs + 250000;
+                _nextAttackUs = CombatMotion.NowUs + 250000;
                 _stateManchine.BeginMachine(_moveState ??= new MonsterMoveState(this));
                 _monAI.RecoveryBT();
             }
@@ -153,7 +156,7 @@ namespace Scripts.Monster
                 (_pendingImpact || IsAttackLocked || IsRetreating || _monAction == eMonsterAction.Attack ||
                  (_monAction == eMonsterAction.Walk && (restrictions & ControlRestriction.Move) != 0)))
                 StopAction();
-            if ((effects.State & (CombatState.Stun | CombatState.Slow)) != 0)
+            if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Poison)) != 0)
                 CombatStatusVisuals.Ensure(this);
         }
 
@@ -241,12 +244,8 @@ namespace Scripts.Monster
             CombatMotion.MoveTowards(this, destination, Combatant.Stats.Final.MoveSpeed * Time.deltaTime, BodyRadius);
         }
 
-        private bool AttackReady(long nowUs)
-        {
-            if (!CombatReady || !isActiveAndEnabled) return false;
-            return _firstAttackUs != 0 ? nowUs >= _firstAttackUs :
-                nowUs - _lastAttackUs >= CombatMotion.DurationUs(Combatant.Stats.Final.AttackInterval);
-        }
+        private bool AttackReady(long nowUs) =>
+            CombatReady && isActiveAndEnabled && _nextAttackUs != 0 && nowUs >= _nextAttackUs;
 
         public bool TryBeginAttack()
         {
@@ -275,8 +274,9 @@ namespace Scripts.Monster
             ChangeState(_attackState ??= new MonsterAttackState(this));
             _am.speed = Mathf.Max(.05f, clipLength / duration);
             _am.Play("Attack", 0, 0);
-            _firstAttackUs = 0;
-            _lastAttackUs = nowUs;
+            // 시전 중 속도 변화는 다음 공격을 시작할 때 반영한다.
+            _attackInterval = interval;
+            _nextAttackUs = checked(nowUs + CombatMotion.DurationUs(interval));
             return true;
         }
 
@@ -319,7 +319,7 @@ namespace Scripts.Monster
             if (!set.IsCurrent || !AdvanceTarget(target, _attackTargetGeneration) || !set.IsCurrent ||
                 life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead || _monAI.IsAbort ||
                 !ReferenceEquals(_attackTarget, target)) return;
-            float interval = Combatant.Stats.Final.AttackInterval;
+            float interval = _attackInterval;
             if (_totemPrefab != null)
             {
                 ShamanTotemStrike.Launch(_totemPrefab, this, _attackTarget, _attack, set);
