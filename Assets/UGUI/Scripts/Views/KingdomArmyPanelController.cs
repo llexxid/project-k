@@ -443,10 +443,11 @@ namespace KingdomIdle.UGUI
             if (sheet.skillsRoot != null)
             {
                 ClearChildren(sheet.skillsRoot);
-                var infos = SkillSystem.GetJobSkillInfo(ps.JobName);
+                var skillJob = ps.AppliedJob ?? _mgr.JobDB?.GetJob(ps.JobName);
+                var infos = SkillSystem.GetJobSkillInfo(skillJob);
                 if (infos != null)
                     foreach (var si in infos)
-                        InstantiateSkillRow(sheet.skillsRoot, si.DisplayName(_mgr.JobDB?.GetJob(ps.JobName)), si.Description, si.IsPassive);
+                        InstantiateSkillRow(sheet.skillsRoot, si.DisplayName(skillJob), si.Description, si.IsPassive);
             }
 
             // 장착 장비 라벨
@@ -984,7 +985,8 @@ namespace KingdomIdle.UGUI
             }
 
             string jobName = player.playerStatus?.JobName ?? "";
-            var skillInfos = SkillSystem.GetJobSkillInfo(jobName);
+            var skillJob = player.playerStatus?.AppliedJob ?? _mgr.JobDB?.GetJob(jobName);
+            var skillInfos = SkillSystem.GetJobSkillInfo(skillJob);
 
             if (skillInfos == null || skillInfos.Length == 0)
             {
@@ -995,7 +997,7 @@ namespace KingdomIdle.UGUI
             if (skill.placeholder != null) skill.placeholder.gameObject.SetActive(false);
             ClearChildren(skill.skillList);
             foreach (var si in skillInfos)
-                InstantiateSkillRow(skill.skillList, si.DisplayName(_mgr.JobDB?.GetJob(jobName)), si.Description, si.IsPassive);
+                InstantiateSkillRow(skill.skillList, si.DisplayName(skillJob), si.Description, si.IsPassive);
         }
 
         private static void ShowSkillPlaceholder(KASkillView skill, string msg)
@@ -1169,7 +1171,7 @@ namespace KingdomIdle.UGUI
             BuildStatCompareTable(detail.compareTable, player, job);
 
             // ── 직업 스킬 ──
-            var jobSkills = SkillSystem.GetJobSkillInfo(job.jobName);
+            var jobSkills = SkillSystem.GetJobSkillInfo(job);
             if (jobSkills != null && jobSkills.Length > 0)
             {
                 if (detail.skillGroup != null) detail.skillGroup.gameObject.SetActive(true);
@@ -1278,7 +1280,7 @@ namespace KingdomIdle.UGUI
         {
             if(table==null || player==null) return;
             int row = 0;
-            var current = player.Combatant.Stats.Permanent;
+            var current = player.Combatant.Stats.Profile;
             var preview = PartyPassiveEffectController.Preview(player, job);
             SetCompareRow(table,row++,"스탯","현재","적용 후","변화",UguiTheme.TextSecondary,UguiTheme.TextSecondary,isHead:true);
             SetStatCompareRow(table,row++,"HP",current.MaxHP,preview.MaxHP,true);

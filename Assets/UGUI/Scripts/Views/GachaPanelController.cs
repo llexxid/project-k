@@ -341,11 +341,33 @@ namespace KingdomIdle.UGUI
             return true;
         }
 
+        // 마탑 스킬은 등록 순서대로 동일 확률이다. 기존 비전지식 항목의 상대 가중치는 유지한다.
+        public static List<GachaRewardEntry> PreviewRewards(GachaTableSO table, IReadOnlyList<MageTowerSkillSO> skills)
+        {
+            var entries = new List<GachaRewardEntry>();
+            if (table.rewards == null) return entries;
+            if (!IsSkillTable(table)) { entries.AddRange(table.rewards); return entries; }
+            if (!MageSkillRules.ValidateRoster(skills)) return entries;
+            float knowledge = 0;
+            foreach (var entry in table.rewards)
+            {
+                if (entry == null || entry.rewardType != eGachaRewardType.Currency ||
+                    entry.currency != eCurrency.ArcaneKnowledge || entry.weight <= 0) continue;
+                entries.Add(entry);
+                knowledge += entry.weight;
+            }
+            if (knowledge <= 0) return entries;
+            foreach (var skill in skills)
+                entries.Add(new GachaRewardEntry { nameKor = skill.nameKor, icon = skill.icon,
+                    rewardType = eGachaRewardType.Skill, skillId = skill.id, amount = 1, weight = knowledge / skills.Count });
+            return entries;
+        }
+
         // 세 개의 고정 셀을 재사용한다. 전체 목록의 확률·정렬·보상 지급에는 관여하지 않는다.
         internal static void UpdateFeaturedRewards(GachaTabContentView c, GachaTableSO table)
         {
             if (c.featuredIcons == null || c.featuredNames == null || c.featuredFrames == null) return;
-            var candidates = table.rewards != null ? new List<GachaRewardEntry>(table.rewards) : new List<GachaRewardEntry>();
+            var candidates = PreviewRewards(table, MageSkillRules.RegisteredSkills);
             candidates.Sort(CompareForPreview);
             bool skill = IsSkillTable(table);
             int slot = 0, shownRarities = 0;
@@ -386,7 +408,8 @@ namespace KingdomIdle.UGUI
 
         private static void BuildRewardPreview(GachaTabContentView c, GachaTableSO table)
         {
-            bool hasRewards = table.rewards != null && table.rewards.Count > 0;
+            var sorted = PreviewRewards(table, MageSkillRules.RegisteredSkills);
+            bool hasRewards = sorted.Count > 0;
             if (c.rewardGrid != null)
             {
                 c.rewardGrid.gameObject.SetActive(hasRewards);
@@ -398,15 +421,14 @@ namespace KingdomIdle.UGUI
             bool isEquipGacha = !isSkillGacha && table.costCurrency == eCurrency.AncientCoin;
 
             float totalWeight = 0f;
-            for (int i = 0; i < table.rewards.Count; i++)
+            for (int i = 0; i < sorted.Count; i++)
             {
-                var r = table.rewards[i];
+                var r = sorted[i];
                 if (r == null) continue;
                 if (!IsRewardValidForGacha(r, isSkillGacha, isEquipGacha)) continue;
                 totalWeight += Mathf.Max(0f, r.weight);
             }
 
-            var sorted = new List<GachaRewardEntry>(table.rewards);
             sorted.Sort(CompareForPreview);
 
             var cardPrefab = UIManager.Instance != null && UIManager.Instance.Catalog != null

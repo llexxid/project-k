@@ -434,11 +434,21 @@ namespace KingdomIdle.Balance
             state.Equipment.Add(new EquipmentSave { Id = "epic", Code = 3, Player = 1 });
             var rarityGoal = new QuestDefinition { ObjectiveType = eQuestObjectiveType.EquipmentEquip,
                 ProgressMode = eQuestProgressMode.CurrentState, TargetId = 2 };
-            check(QuestProgressEvaluator.Evaluate(rarityGoal, state, catalog, code => code) == 1,
+            check(QuestProgressEvaluator.Evaluate(rarityGoal, state, catalog, code => code, MageSkillRules.IsAvailable) == 1,
                 "장비 레어도 목표는 해당 등급 이상을 외부 메타데이터로 판정한다");
             string initial = JsonConvert.SerializeObject(state);
-            QuestProgressEvaluator.Evaluate(catalog.Get(10011), state, catalog, _ => 1);
+            QuestProgressEvaluator.Evaluate(catalog.Get(10011), state, catalog, _ => 1, MageSkillRules.IsAvailable);
             check(JsonConvert.SerializeObject(state) == initial, "순수 목표 조회는 전달한 상태를 변경하지 않는다");
+
+            var mage = new ProgressionState { MageSlots = new[] { 0, -1, 10, -1, -1 } };
+            mage.MageSkills[0] = new MageSave();
+            mage.MageSkills[10] = new MageSave { Enhance = 5, Awaken = 10, BloomEnabled = true };
+            long SkillProgress(eQuestObjectiveType type) => QuestProgressEvaluator.Evaluate(
+                new QuestDefinition { ObjectiveType = type, ProgressMode = eQuestProgressMode.CurrentState },
+                mage, catalog, null, id => id == 0);
+            check(SkillProgress(eQuestObjectiveType.SkillObtain) == 2 && SkillProgress(eQuestObjectiveType.SkillEnhance) == 5 &&
+                SkillProgress(eQuestObjectiveType.SkillAwaken) == 10 && SkillProgress(eQuestObjectiveType.SkillEquip) == 1 &&
+                mage.MageSlots[2] == 10, "미등록 스킬의 획득·성장은 인정하고 장착은 유효한 스킬만 센다");
 
             // 기존 보유 장비 이관은 수량을 모두 보존하되 새 획득·일일·주간 이벤트로 세지 않는다.
             var restored = new ProgressionState { QuestDay = "2026-09-20", QuestWeek = "2026-09-14" };

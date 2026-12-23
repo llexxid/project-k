@@ -13,50 +13,73 @@ MonoBehaviour:
   m_Name: MageTowerSkill_FireTornado
   m_EditorClassIdentifier: 
   id: 2
-  nameEng: FireTornado
   nameKor: "\uD654\uC5FC \uD68C\uC624\uB9AC"
+  description: "\uBD88\uAF43 \uD68C\uC624\uB9AC\uAC00 \uC801\uC744 \uCAD3\uC73C\uBA70
+    \uC8FC\uBCC0\uC5D0 {interval:1}\uCD08\uB9C8\uB2E4 {value:1:1}% \uD53C\uD574\uB97C
+    \uCD1D {count:1}\uBC88 \uC90D\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: 5df88d9cf0cf8bb439c1ea64c648f319, type: 3}
-  bloomIcon: {fileID: 21300000, guid: 0d70ae9ceba61cc4f93704ede5e41763, type: 3}
+  condition: 1
+  range: 0
   baseCooldown: 15
+  actions:
+  - actionKey: 1
+    timing: 4
+    delay: 0.12
+    count: 10
+    interval: 0.5
+    addAwakeningHits: 1
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 3
+    radius: 0.85
+    duration: 0
+    speed: 2.8
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 3
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 9196456136966072243, guid: 83b2d26478cb4ca44b715b0b72c700cb,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 1
+      kind: 0
+      value: 100
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  lastActionKey: 1
+  lastEffectKey: 1
+  bloomActions: []
+  growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
+  awakeningHitPeriod: 4
+  awakeningHitIncrease: 2
+  nameEng: FireTornado
+  bloomIcon: {fileID: 21300000, guid: 0d70ae9ceba61cc4f93704ede5e41763, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
-  prefab: {fileID: 9196456136966072243, guid: 83b2d26478cb4ca44b715b0b72c700cb, type: 3}
-  spellKind: 2
-  description: "\uBD88\uAF43 \uD68C\uC624\uB9AC\uAC00 \uC801\uC744 \uCAD3\uC73C\uBA70
-    \uC8FC\uBCC0\uC5D0 \uC9C0\uC18D \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4."
   basePower: 40
   criticalChance: 10
   bloomCriticalChance: 20
   criticalDamage: 150
-  baseHits: 10
-  radius: 0.85
-  duration: 5
-  tickInterval: 0.5
-  controlDuration: 0
-  slowFraction: 0
-  secondaryPowerRatio: 0
-  maxTargets: 3
-  castingPrefab: {fileID: 0}
-  secondaryPrefab: {fileID: 0}
   bloomName: "\uBBF8\uC815"
-  bloomDescription: "\uD53C\uD574\uB7C9 +15%. \uC804\uC6A9 \uD6A8\uACFC\uB294 \uC900\uBE44
+  bloomDescription: "\uBD88\uAF43 \uD68C\uC624\uB9AC\uAC00 \uC801\uC744 \uCAD3\uC73C\uBA70
+    \uC8FC\uBCC0\uC5D0 {interval:1}\uCD08\uB9C8\uB2E4 {value:1:1}% \uD53C\uD574\uB97C
+    \uCD1D {count:1}\uBC88 \uC90D\uB2C8\uB2E4. \uC804\uC6A9 \uD6A8\uACFC\uB294 \uC900\uBE44
     \uC911\uC785\uB2C8\uB2E4."
   bloomCooldownMultiplier: 1
-  bloomPowerMultiplier: 1.15
-  bloomAreaPowerMultiplier: 0.5
-  bloomControlDuration: 0
-  bloomMaxTargets: 10
-  bloomRadius: 2.1
-  scatterRadius: 3
-  bloomDuration: 3.5
-  bloomGroundRadius: 1.25
-  bloomTickInterval: 0.5
-  bloomSlowFraction: 0.6
-  bloomPrefab: {fileID: 0}
-  bloomCastingPrefab: {fileID: 0}
-  bloomSecondaryPrefab: {fileID: 0}
   sfxName: Fire_Tornado_SFX
   sfxLoopName: Fire_Tornado2_SFX
-  effects:
-  - {fileID: 11400000, guid: f20f50c0b60690b43a3952e7c888cba1, type: 2}
-  - {fileID: 11400000, guid: 9044ea46771536247bde2fb01a030266, type: 2}

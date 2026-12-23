@@ -62,9 +62,16 @@ namespace KingdomIdle.UGUI.Editor
         static void ExportCatalog()
         {
             const string folder=".utmp/catalog-integration/mage-validation";Directory.CreateDirectory(folder);
-            var skills=AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset").skills.OrderBy(s=>s.id).ToArray();
+            var skills=MageSkillAssetPreparation.ReadRegistry().skills.OrderBy(s=>s.id).ToArray();
             File.WriteAllText(folder+"/catalog.json","["+string.Join(",",skills.Select(s=>JsonUtility.ToJson(s,true)))+"]");
-            File.WriteAllLines(folder+"/assets.tsv",skills.Select(s=>string.Join("\t",new[]{s.id.ToString(),AssetDatabase.GetAssetPath(s),AssetDatabase.GetAssetPath(s.icon),AssetDatabase.GetAssetPath(s.prefab),AssetDatabase.GetAssetPath(s.bloomPrefab),AssetDatabase.GetAssetPath(s.bloomCastingPrefab),AssetDatabase.GetAssetPath(s.bloomIcon),AssetDatabase.GetAssetPath(s.castingPrefab),AssetDatabase.GetAssetPath(s.secondaryPrefab)})));
+            static string Paths(IEnumerable<GameObject> references) => string.Join("|",
+                references.Where(p => p != null).Select(p => AssetDatabase.GetAssetPath(p)).Distinct());
+            File.WriteAllLines(folder+"/assets.tsv", skills.Select(s => string.Join("\t", new[] {
+                s.id.ToString(), AssetDatabase.GetAssetPath(s), AssetDatabase.GetAssetPath(s.icon),
+                Paths(s.actions.Select(a => a.prefab)), Paths(s.bloomActions.Select(a => a.prefab)),
+                Paths(s.bloomActions.Select(a => a.castPrefab)), AssetDatabase.GetAssetPath(s.bloomIcon),
+                Paths(s.actions.Select(a => a.castPrefab)), Paths(s.actions.Select(a => a.impactPrefab))
+            })));
         }
 
         private const string UiFontPath = "Assets/UGUI/Art/Font/Galmuri11 SDF.asset";
@@ -172,11 +179,10 @@ namespace KingdomIdle.UGUI.Editor
         }
         public static void Validate()
         {
-            var registry=AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
-            if(!MageSkillRules.ValidateRoster(registry.skills))throw new InvalidOperationException("Invalid mage roster");
+            var registry=MageSkillAssetPreparation.ReadRegistry();
             int components=0;
             foreach(var skill in registry.skills)
-                if(skill.icon==null || skill.bloomIcon==null || skill.icon==skill.bloomIcon || skill.prefab==null)
+                if(skill.icon==null || skill.bloomIcon==null || skill.icon==skill.bloomIcon || !skill.actions.Any(a => a.prefab != null))
                     throw new InvalidOperationException("Missing skill presentation: "+skill.id);
             var prefabs=AssetDatabase.FindAssets("t:Prefab",new[]{"Assets/_Project/Prefabs/VFX/MageTower"});
             foreach(var guid in prefabs)

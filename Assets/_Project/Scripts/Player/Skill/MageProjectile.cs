@@ -19,6 +19,16 @@ public class MageProjectile : MonoBehaviour
     private float _expireTime;
     private bool _alive;
     private string _battle;
+    private static string CurrentBattleId
+    {
+        get
+        {
+#if UNITY_EDITOR
+            if (SkillSandbox.Active) return null;
+#endif
+            return LocalProgression.State.ActiveBattleId;
+        }
+    }
     private float _dissipateLength;
 
     private float _returnTime = -1f;
@@ -28,7 +38,12 @@ public class MageProjectile : MonoBehaviour
 
     private System.Action<MageProjectile> _onReturn;
 
-    private readonly MonsterTarget[] _impactTargets = new MonsterTarget[3];
+    private MonsterTarget[] _impactTargets = new MonsterTarget[3];
+    private SkillAction _action;
+    private Player _caster;
+    private int _life, _skillId, _source;
+    private long _maxHP;
+    private Monster _original;
 
     private Monster _target;
     private Vector2 _lastKnownTargetPosition;
@@ -51,18 +66,25 @@ public class MageProjectile : MonoBehaviour
         float speed,
         in AttackSnapshot attack, in CombatSet set,
         float aoeRadius,
-        float lifetime)
+        float lifetime, SkillAction action, int skillId, Player caster, long maxHP)
     {
         _alive = true;
         _returnTime = -1f;
 
         _speed = speed;
+        _action = action;
+        _caster = caster;
+        _life = caster != null ? caster.LifeGeneration : 0;
+        _source = caster != null ? caster.PlayerIndex : 0;
+        _maxHP = maxHP;
+        _skillId = skillId;
+        _original = target;
         _attack = attack;
         _set = set;
         _aoeRadius = aoeRadius;
         _expireTime = Time.time + lifetime;
 
-        _battle = LocalProgression.State.ActiveBattleId;
+        _battle = CurrentBattleId;
         _target = target;
         _targetAllocGeneration = target.AllocGen;
         _lastKnownTargetPosition = Aim(target);
@@ -93,7 +115,7 @@ public class MageProjectile : MonoBehaviour
             return;
         }
         if (!_alive) return;
-        if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle) { DoReturnToPool(); return; }
+        if (!_set.IsCurrent || CurrentBattleId != _battle) { DoReturnToPool(); return; }
         if (CanTrackCurrentTarget())
         {
             _lastKnownTargetPosition =
@@ -163,18 +185,19 @@ public class MageProjectile : MonoBehaviour
 
         using var pool = ListPool<MonsterTarget>.Get(out var candidates);
         CombatMotion.CollectTargets(candidates, _set);
-        if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle) { DoReturnToPool(); return; }
+        if (!_set.IsCurrent || CurrentBattleId != _battle) { DoReturnToPool(); return; }
 
-        // 비행과 같은 조준점을 사용하고, 범위 안에 살아 있는 대상 세 명을 먼저 확정한다.
+        int limit = _action.maxTargets > 0 ? Mathf.Min(_action.maxTargets, candidates.Count) : candidates.Count;
+        if (_impactTargets.Length < limit) System.Array.Resize(ref _impactTargets, limit);
         int hits = 0;
         Monster primary = CanTrackCurrentTarget() ? _target : null;
-        if (primary != null && Vector2.Distance(transform.position, Aim(primary)) <= _aoeRadius)
+        if (limit > 0 && primary != null && Vector2.Distance(transform.position, Aim(primary)) <= _aoeRadius)
             _impactTargets[hits++] = new MonsterTarget(primary);
         foreach (var candidate in candidates)
         {
-            if (hits == _impactTargets.Length) break;
+            if (hits == limit || _aoeRadius <= 0) break;
             var monster = candidate.Monster;
-            if (!candidate.Alive || monster == primary ||
+            if (!candidate.Alive || monster == _original ||
                 Vector2.Distance(transform.position, Aim(monster)) > _aoeRadius) continue;
             _impactTargets[hits++] = candidate;
         }
@@ -182,9 +205,9 @@ public class MageProjectile : MonoBehaviour
         {
             var candidate = _impactTargets[i];
             _impactTargets[i] = default;
-            if (!_set.IsCurrent || LocalProgression.State.ActiveBattleId != _battle || !candidate.Alive) continue;
+            if (!_set.IsCurrent || CurrentBattleId != _battle || !candidate.Alive) continue;
             CombatDiagnostics.Record("player-projectile-hit", this, candidate.Monster);
-            candidate.Monster.TakeHit(_attack, out _);
+            PlayerSkillCast.ApplyEnemy(_action, candidate, _attack, _set, _caster, _source, _life, _skillId, _maxHP);
         }
 
         // 소멸 애니메이션 재생 → 끝나면 풀 반환
@@ -219,6 +242,9 @@ public class MageProjectile : MonoBehaviour
         ClearTargetReference();
         _set = default;
         _battle = null;
+        _original = null;
+        _caster = null;
+        _action = null;
         _onReturn?.Invoke(this);
     }
     private static Vector2 Aim(Monster target) => target == null ? Vector2.zero : (Vector2)target.targetPos + Vector2.up * .35f;

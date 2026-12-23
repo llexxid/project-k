@@ -26,7 +26,7 @@ public partial class Player
         if (!Combatant.Health.IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
         {
             Vector2 feet = VfxFootPosition;
-            Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(transform, CombatMotion.PlayerRadius, 1.2f)) - feet;
+            Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(this, feet, CombatMotion.PlayerRadius, 1.2f)) - feet;
             transform.position += new Vector3(delta.x, delta.y, 0);
         }
         CombatVfxOrder.ApplyBody(_bodyRenderer, VfxFootPosition.y, true);
@@ -35,19 +35,11 @@ public partial class Player
     public bool IsInMeleeReach(Vector3 target, float range, float lane = CombatMotion.MeleeLane) =>
         CombatMotion.InFront(VfxFootPosition, target, Mathf.Sign(transform.localScale.x), range, lane);
 
-    public void GrantShield(long amount, float duration)
-    {
-        int life = LifeGeneration;
-        Combatant.Tick(CombatMotion.NowUs);
-        if (this == null || !isActiveAndEnabled || Combatant.Health.IsDead || life != LifeGeneration) return;
-        Combatant.Effects.GrantShield(amount, CombatMotion.DurationUs(duration), PlayerIndex);
-    }
-
     private void OnEffectsChanged()
     {
         if (!isActiveAndEnabled || Combatant.Health.IsDead) return;
         var effects = Combatant.Effects;
-        if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Shield)) != 0)
+        if ((effects.State & (CombatState.Stun | CombatState.Slow | CombatState.Shield | CombatState.Poison)) != 0)
             CombatStatusVisuals.Ensure(this);
 
         bool attack = (effects.Restrictions & ControlRestriction.Attack) != 0;
@@ -57,7 +49,7 @@ public partial class Player
             if (!_pendingBasic && !_pendingAnimRecovery && !IsInAttackAnimation && !skillSystem.HasActiveSpecial) return;
             CancelCast();
         }
-        else if (attack && _pendingBasic)
+        else if (attack && _pendingBasic && _pendingMotion?.Basic != false)
         {
             CancelBasic();
             _attackAnimEndTime = 0;
@@ -65,6 +57,7 @@ public partial class Player
         else if (skill && (_pendingAnimRecovery || skillSystem.HasActiveSpecial))
         {
             skillSystem.CancelCast();
+            if (_pendingMotion?.Basic == false) CancelBasic();
             _pendingAnimRecovery = false;
             if (_pendingBasic) return;
             _attackAnimEndTime = 0;
@@ -78,11 +71,12 @@ public partial class Player
 
     private void CancelBasic()
     {
+        _pendingMotion = null;
+        skillSystem?.CancelBasic();
         _pendingBasic = false;
         _pendingSet = default;
         _pendingClip = null;
         _pendingImpactAt = 0;
-        _pendingSkillTargets.Clear();
         _hasPendingVFX = false; _pendingVFXPositions.Clear(); _pendingVFXTargets.Clear();
     }
 

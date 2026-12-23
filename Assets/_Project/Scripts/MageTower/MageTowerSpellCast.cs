@@ -19,35 +19,59 @@ namespace KingdomIdle.MageTower
         private readonly string _battle;
         private readonly CombatSet _set;
         private readonly AttackSnapshot _attack;
-        private readonly decimal _areaMultiplier, _secondaryMultiplier;
-        private readonly int _awakening;
         private readonly bool _bloom;
         private readonly Vector3 _initial;
+        private readonly MonsterTarget _target;
         private readonly List<MonsterTarget> _targets = new(32);
-        private readonly List<MonsterTarget> _lineTargets = new(16);
         private readonly List<(PooledSpellVfx effect, int generation)> _visuals = new(24);
-        private readonly List<Vector3> _boltContacts = new(5);
-        private struct FallingStar
-        {
-            public Vector3 Start, End;
-            public PooledSpellVfx Visual;
-            public float Age;
-        }
-        private readonly List<FallingStar> _stars = new(4);
+        private readonly List<Flight> _flights = new(4);
+        private readonly List<Step> _steps = new();
+        private readonly List<Vector3> _contacts = new();
         private bool _disposed;
+        private float _finish;
+        private float _cloudLift;
 
-        public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening, bool bloom, CombatSet set, Monster target, Vector3? position = null)
+        private sealed class Step
         {
-            _owner = owner; _skill = skill; _set = set; _awakening = awakening; _bloom = bloom;
-            _attack = new AttackSnapshot(power, bloom ? (decimal)skill.bloomPowerMultiplier : 1m,
+            public SkillAction Action;
+            public int Count, Sent;
+            public float Origin, End;
+            public bool Started, Finished;
+            public Vector3 Center;
+            public MonsterTarget Target;
+            public PooledSpellVfx Visual;
+            public int Generation;
+            public (StatusEffectDefinition definition, EffectContext context)[] Status;
+        }
+
+        private struct Flight
+        {
+            public Step Step;
+            public MonsterTarget Target;
+            public Vector3 Start, End;
+            public long LaunchedUs;
+            public bool Landed, PlaySound;
+            public PooledSpellVfx Visual;
+            public int Generation;
+        }
+
+        public MageTowerSpellCast(MageTowerManager owner, MageTowerSkillSO skill, long power, int awakening,
+            bool bloom, CombatSet set, Monster target, Vector3? position = null)
+        {
+            _owner = owner;
+#if UNITY_EDITOR
+            _preview = owner == null;
+#endif
+            _skill = skill;
+            _set = set;
+            _bloom = bloom;
+            _attack = new AttackSnapshot(power, skill.Coefficient(bloom),
                 (decimal)skill.CriticalChanceFor(bloom), (decimal)skill.criticalDamage);
-            _areaMultiplier = (decimal)skill.bloomAreaPowerMultiplier;
-            _secondaryMultiplier = _attack.Coefficient * (decimal)skill.secondaryPowerRatio;
-            _battle = LocalProgression.State.ActiveBattleId; _initial = position ?? target.FootPosition;
-            // Broad effects may centre just inside the arena edge; their visible boundary
-            // and actual hit centre stay together. Small targeted strikes remain exact.
-            if (!position.HasValue && (skill.spellKind == MageSpellKind.Meteor || skill.spellKind == MageSpellKind.VoidRift || skill.spellKind == MageSpellKind.VenomMist ||
-                ((skill.spellKind == MageSpellKind.Lightning || skill.spellKind == MageSpellKind.ArcaneVolley) && bloom)))
+            _battle = owner == null ? null : LocalProgression.State.ActiveBattleId;
+            _target = new MonsterTarget(target);
+            _initial = position ?? target.FootPosition;
+            if (!position.HasValue && skill.TargetRadius(bloom) >= 1.4f &&
+                skill.ActionsFor(bloom)[0].scatterRadius == 0)
             {
                 var camera=MageTowerTargeting.ResolveCamera();
                 if(camera!=null)
@@ -58,13 +82,48 @@ namespace KingdomIdle.MageTower
                     _initial.x=left<=right?Mathf.Clamp(_initial.x,left,right):camera.transform.position.x;
                 }
             }
+            Collect(_initial, 20, _targets);
+            int initialCount = _targets.Count;
+            var schedule = new SkillExecution.Schedule(skill, bloom, awakening, initialCount);
+            foreach (var action in skill.ActionsFor(bloom))
+            {
+                if (!SkillExecution.Matches(action, initialCount)) continue;
+                int count = SkillExecution.Count(action, skill, awakening);
+                float origin = schedule.Origin(action);
+                var step = new Step
+                {
+                    Action = action, Count = count, Center = _initial, Origin = origin, Target = _target,
+                    End = action.duration > 0 ? origin + action.duration :
+                        action.continuous ? schedule.End : origin + SkillExecution.TimeAt(action, count)
+                };
+                for (int i = 0; i < action.effects.Length; i++)
+                {
+                    var effect = action.effects[i];
+                    if (effect.kind != SkillEffectKind.Status) continue;
+                    var status = effect.status.Capture(EffectSource.MageTower, skill.SkillId, effect, _attack, 0, out decimal strength);
+                    step.Status ??= new (StatusEffectDefinition, EffectContext)[action.effects.Length];
+                    step.Status[i] = (status, new EffectContext(0, strength: strength, style: (int)effect.slowVisual));
+                }
+                _steps.Add(step);
+                _finish = Mathf.Max(_finish, step.End);
+            }
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
             MageSkillDiagnostics.Record(skill.id, "begin", target != null ? target.name : "ground", 0, bloom, _initial);
 #endif
         }
 
-        private bool Valid => !_disposed && _owner != null && _set.IsCurrent && StageManager.Instance?.CurrentRunState == eStageRunState.Running &&
-            LocalProgression.State.ActiveBattleId == _battle;
+        private bool Valid => !_disposed && _set.IsCurrent &&
+            (_preview || _owner != null && StageManager.Instance?.CurrentRunState == eStageRunState.Running &&
+             LocalProgression.State.ActiveBattleId == _battle);
+
+        private readonly bool _preview;
+#if UNITY_EDITOR
+        public static IEnumerator Preview(MageTowerSkillSO skill, long power, int awakening, bool bloom, Monster target, Vector3 position)
+        {
+            using var cast = new MageTowerSpellCast(null, skill, power, awakening, bloom, CombatSet.Capture(), target, position);
+            yield return cast.Run();
+        }
+#endif
 
         private static void Collect(Vector3 center, float radius, List<MonsterTarget> targets, bool ground = false, float groundAspect = .65f)
         {
@@ -94,22 +153,20 @@ namespace KingdomIdle.MageTower
             using var lease = UnityEngine.Pool.ListPool<MonsterTarget>.Get(out var candidates);
             Collect(center, radius, candidates);
             float distance = float.MaxValue; int cluster = -1;
-            bool area = skill != null && (skill.spellKind == MageSpellKind.Meteor || skill.spellKind == MageSpellKind.VoidRift ||
-                skill.spellKind == MageSpellKind.VenomMist || skill.spellKind == MageSpellKind.StoneSeal || skill.spellKind == MageSpellKind.Lightning ||
-                (skill.spellKind == MageSpellKind.ArcaneVolley && bloom));
+            bool area = skill != null && skill.ActionsFor(bloom).Length > 0 &&
+                skill.ActionsFor(bloom)[0].target == SkillTarget.Enemies && skill.ActionsFor(bloom)[0].speed == 0;
+            float targetRadius = area ? skill.TargetRadius(bloom) : 0f;
+            float targetRadiusSquared = targetRadius * targetRadius;
             foreach (var candidate in candidates)
             {
                 float next = (candidate.Monster.FootPosition - center).sqrMagnitude;
                 int neighbours = 0;
                 if (area) foreach(var other in candidates)
-                    if ((candidate.Monster.FootPosition-other.Monster.FootPosition).sqrMagnitude <= skill.TargetRadius(bloom)*skill.TargetRadius(bloom)) neighbours++;
+                    if ((candidate.Monster.FootPosition-other.Monster.FootPosition).sqrMagnitude <= targetRadiusSquared) neighbours++;
                 if (neighbours > cluster || (neighbours == cluster && next < distance)) { target = candidate.Monster; distance = next; cluster = neighbours; }
             }
             return target != null;
         }
-
-        public static bool NeedsHealing()
-            => TryFindHealingPoint(out _);
 
         public static bool TryFindHealingPoint(out Vector3 point)
         {
@@ -152,47 +209,6 @@ namespace KingdomIdle.MageTower
             return survived && Valid && target.Alive;
         }
 
-        private void Area(Vector3 center, float radius, decimal multiplier, float stun = 0, float slow = 0, bool ground = false)
-        {
-            if (!Valid) return;
-            Collect(center, radius, _targets, ground);
-            int count = Math.Min(_bloom && (_skill.spellKind == MageSpellKind.Lightning || _skill.spellKind == MageSpellKind.ArcaneVolley) ? _skill.bloomMaxTargets : _skill.maxTargets, _targets.Count);
-            for (int i = 0; i < count && Valid; i++)
-            {
-                var target = _targets[i];
-                if (!Hit(target, multiplier)) continue;
-                var monster = target.Monster;
-                if (stun > 0) MonsterCCState.Apply(monster, CrowdControlKind.Stun, stun, 0, skillId: _skill.id);
-                else if (slow > 0) MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, slow, slowStyle: SlowVisualKind.Venom, skillId: _skill.id);
-            }
-        }
-
-        private IEnumerator Delay(float seconds)
-        {
-            float elapsed = 0;
-            while (Valid && elapsed < seconds) { yield return null; elapsed += Time.deltaTime; }
-        }
-
-        public IEnumerator Run()
-        {
-            if (!Valid) yield break;
-            if (_skill.spellKind != MageSpellKind.Lightning && _skill.spellKind != MageSpellKind.IceSpike &&
-                _skill.spellKind != MageSpellKind.StoneSeal && _skill.spellKind != MageSpellKind.Meteor &&
-                !(_skill.spellKind == MageSpellKind.ArcaneVolley && _bloom)) Sound(.42f);
-            switch (_skill.spellKind)
-            {
-                case MageSpellKind.Lightning: yield return Lightning(); break;
-                case MageSpellKind.IceSpike: yield return Ice(); break;
-                case MageSpellKind.ArcaneVolley: yield return _bloom ? Meteor() : Volley(); break;
-                case MageSpellKind.StoneSeal: yield return Stone(); break;
-                case MageSpellKind.Sanctuary: yield return Sanctuary(); break;
-                case MageSpellKind.VoidRift: yield return Void(); break;
-                default: yield return Persistent(); break;
-            }
-            // Keep the final impact alive while it dissipates; battle cancellation still releases immediately.
-            yield return Delay(.25f);
-        }
-
         private void Sound(float gain, float pitch = 1f, string overrideName = null)
         {
             if (!Valid || !Enum.TryParse(overrideName ?? _skill.sfxName, out eSFXType sound)) return;
@@ -203,8 +219,6 @@ namespace KingdomIdle.MageTower
             });
         }
 
-
-        private int Hits => MageSkillRules.HitCount(_skill, _awakening);
 
         private void ImpactShake(float pixels, float duration)
         {
@@ -224,333 +238,324 @@ namespace KingdomIdle.MageTower
 #endif
         }
 
-        private Vector3 LightningContact(int index)
+        private Vector3 SpreadPoint(float radius)
         {
             Vector3 contact = _initial;
-            if (index > 0)
+            if (_contacts.Count > 0)
             {
                 float best = -1;
                 for (int attempt = 0; attempt < 16; attempt++)
                 {
-                    var candidate = _initial + (Vector3)(UnityEngine.Random.insideUnitCircle * MageSkillRules.LightningScatterRadius);
+                    var candidate = _initial + (Vector3)(UnityEngine.Random.insideUnitCircle * radius);
                     float nearest = float.MaxValue;
-                    foreach (var previous in _boltContacts) nearest = Mathf.Min(nearest, (candidate - previous).sqrMagnitude);
+                    foreach (var previous in _contacts) nearest = Mathf.Min(nearest, (candidate - previous).sqrMagnitude);
                     if (nearest > best) { best = nearest; contact = candidate; }
                     if (nearest >= .45f * .45f) break;
                 }
             }
-            _boltContacts.Add(contact);
+            _contacts.Add(contact);
             return contact;
         }
 
-        private IEnumerator Lightning()
+        public IEnumerator Run()
         {
-            if (_bloom)
+            if (!Valid) yield break;
+            long startUs = CombatMotion.NowUs;
+            if (_steps.Count > 0 && _steps[0].Action.contactDelay <= 0) Sound(.42f);
+            while (Valid)
             {
-                // Telegraph stays on the battlefield; the HUD never receives a full-screen flash.
-                // Fit the cloud/column into the battle view without moving the damage centre
-                // away from the selected enemies on short displays or near the upper edge.
-                float cloudLift = 3.35f;
+                long elapsedUs = CombatMotion.NowUs - startUs;
+                float elapsed = elapsedUs / 1_000_000f;
+                // 이미 날아간 투사체의 착점과 세대는 다음 발의 대상 선정과 무관하다.
+                for (int i = 0; i < _flights.Count && Valid;)
+                {
+                    if (Advance(i, elapsedUs)) _flights.RemoveAt(i);
+                    else i++;
+                }
+                bool waiting = false;
+                foreach (var step in _steps)
+                {
+                    if (!Valid) yield break;
+                    var a = step.Action;
+                    if (elapsedUs < CombatMotion.DurationUs(step.Origin)) { waiting = true; continue; }
+                    if (!step.Started) Begin(step);
+                    if (a.delivery == Delivery.Area && a.speed > 0 && TryFindTarget(out var next))
+                    {
+                        step.Center = Vector3.MoveTowards(step.Center, next.FootPosition, a.speed * Time.deltaTime);
+                        if (step.Visual != null && step.Visual.SpawnGen == step.Generation)
+                            step.Visual.transform.position = step.Center;
+                    }
+                    long due = CombatMotion.DurationUs(step.Origin + SkillExecution.TimeAt(a, step.Sent));
+                    long remainingUs = CombatMotion.DurationUs(step.End) - elapsedUs;
+                    if ((a.continuous || a.duration > 0) && remainingUs <= 0)
+                    {
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+                        if (!step.Finished && a.timing == ActionTiming.Impact && a.prefab != null)
+                        {
+                            step.Finished = true;
+                            MageSkillDiagnostics.Record(_skill.id, "meteor-ground-end", "ground", 0, _bloom, step.Center);
+                        }
+#endif
+                        continue;
+                    }
+                    if (a.continuous)
+                    {
+                        if (a.effects.Length > 0 && Reached(elapsedUs, due)) Area(step, step.Center);
+                        continue;
+                    }
+                    if (step.Sent == step.Count) continue;
+                    if (Reached(elapsedUs, due)) Launch(step, elapsedUs);
+                    waiting |= step.Sent < step.Count;
+                }
+                if (!waiting && _flights.Count == 0 && elapsed >= _finish + .25f) yield break;
+                yield return null;
+            }
+        }
+
+        private void Begin(Step step)
+        {
+            step.Started = true;
+            var a = step.Action;
+            if (a.delivery == Delivery.Area && a.prefab != null)
+            {
+                float life = a.duration > 0 ? a.duration : step.End - step.Origin + a.delay;
+                step.Visual = Visual(a.prefab, step.Center + Vector3.up * a.visualOffsetY, life);
+                if (step.Visual != null) step.Generation = step.Visual.SpawnGen;
+                _finish = Mathf.Max(_finish, step.Origin + life);
+            }
+            if (a.castPrefab == null) return;
+            Vector3 offset = default;
+            if (a.shakePixels > 0)
+            {
                 var camera = MageTowerTargeting.ResolveCamera();
+                _cloudLift = 3.35f;
                 if (camera != null)
                 {
                     float top = camera.ViewportToWorldPoint(new Vector3(.5f, .77f, Mathf.Abs(camera.transform.position.z))).y;
-                    cloudLift = Mathf.Clamp(top - _initial.y - .72f, .8f, 3.35f);
+                    _cloudLift = Mathf.Clamp(top - _initial.y - .72f, .8f, 3.35f);
                 }
-                Visual(_skill.bloomCastingPrefab, _initial + Vector3.up * cloudLift, 2.3f);
-                yield return Delay(1.84f); if (!Valid) yield break;
-                var thunder = Visual(_skill.bloomPrefab, _initial, .75f);
-                if (thunder != null && thunder.transform.childCount > 0)
-                {
-                    // Layer0 is the authored bolt; Layer1 is the ground impact and keeps
-                    // its full width. Read prefab values on every cast to avoid pool drift.
-                    var column = thunder.transform.GetChild(0);
-                    var authored = _skill.bloomPrefab.transform.GetChild(0);
-                    float ratio = cloudLift / 3.35f;
-                    var scale = authored.localScale; scale.y *= ratio; column.localScale = scale;
-                    var offset = authored.localPosition; offset.y *= ratio; column.localPosition = offset;
-                }
-                yield return Delay(.16f); if (!Valid) yield break;
-                Sound(.85f,.8f);
-                ImpactShake(8, .24f);
-                Area(_initial, _skill.bloomRadius, _attack.Coefficient);
-                yield return Delay(.75f);
+                offset = Vector3.up * _cloudLift;
             }
-            else
-                for (int i = 0; i < Hits && Valid; i++)
-                {
-                    // Original ThunderEffects clip: OnHit at frame 2 / 12 fps starts
-                    // the next bolt immediately, scattered around the first contact.
-                    // Awakening extends this same chain; bloom keeps its own choreography.
-                    Vector3 contact = LightningContact(i);
-                    Visual(_skill.prefab, contact, 5f / 12f);
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-                    MageSkillDiagnostics.Record(_skill.id, "bolt", i.ToString(), i + 1, false, contact);
-#endif
-                    yield return Delay(2f / 12f); if (!Valid) yield break;
-                    Sound(i == 0 ? .55f : .38f);
-                    ImpactShake(2.5f, .10f);
-                    Area(contact, _skill.radius, 1m);
-                }
+            Visual(a.castPrefab, step.Center + offset, a.delay + (offset.y > 0 ? .46f : .1f));
         }
 
-        private IEnumerator Ice()
+        private Vector3 RandomPoint(SkillAction a)
         {
-            Collect(_initial, 20, _targets);
-            if (_bloom && _targets.Count == 1)
+            for (int i = 0; i < 64; i++)
             {
-                var target = _targets[0];
-                Visual(_skill.bloomCastingPrefab, _initial, .45f);
-                yield return Delay(.35f); if (!Valid || !target.Alive) yield break;
-                var position = target.Monster.FootPosition;
-                Visual(_skill.bloomPrefab, position, .9f);
-                yield return Delay(.17f); if(!Valid || !target.Alive) yield break;
-                Sound(.7f,.85f);
-                Hit(target, _attack.Coefficient);
-                yield return Delay(.9f); yield break;
+                Vector2 offset = UnityEngine.Random.insideUnitCircle * a.scatterRadius;
+                var point = _initial + new Vector3(offset.x, offset.y * a.groundAspect, 0);
+                if (MageTowerManager.IsValidAimPoint(point)) return point;
             }
-            int volleys = _bloom ? 2 : 1, count = _bloom ? _skill.baseHits * 2 : Hits;
-            for (int volley = 0; volley < volleys && Valid; volley++)
-            {
-                _lineTargets.Clear();
-                for (int i = 0; i < count && Valid; i++)
-                {
-                    Collect(_initial, 20, _targets); if (_targets.Count == 0) yield break;
-                    var target = _targets[i % _targets.Count]; var position = target.Monster.FootPosition;
-                    float spread = _bloom ? ((i / _targets.Count) % 3 - 1) * .14f : 0;
-                    if (!GamePresentationSettings.LowSpec || i < 4) Visual(_skill.prefab, position + new Vector3(spread,0,0), .6f);
-                    if (_bloom) _lineTargets.Add(target);
-                    else
-                    {
-                        yield return Delay(.17f);
-                        if (i==0) Sound(.5f);
-                        Hit(target, 1m);
-                        yield return Delay(.01f);
-                    }
-                }
-                if (_bloom)
-                {
-                    yield return Delay(.17f); Sound(.6f,volley==0?1f:1.08f);
-                    foreach (var pending in _lineTargets) Hit(pending, _areaMultiplier);
-                }
-                yield return Delay(_bloom ? .38f : .4f);
-            }
+            return _initial;
         }
 
-        private IEnumerator Volley()
+        private void Launch(Step step, long elapsedUs)
         {
-            const float flight = .48f;
-            int launched = 0;
-            float nextLaunch = 0, clock = 0;
-            while (Valid && (launched < Hits || _stars.Count > 0))
+            var a = step.Action;
+            int index = step.Sent++;
+            if (a.target is SkillTarget.Ally or SkillTarget.Allies)
             {
-                if (launched < Hits && clock >= nextLaunch)
-                {
-                    // Uniform area sampling; the landing point never follows an enemy.
-                    // Rejection at the battlefield edge avoids piling impacts on a clamp line.
-                    Vector3 end = _initial;
-                    for (int attempt = 0; attempt < 64; attempt++)
-                    {
-                        var offset = UnityEngine.Random.insideUnitCircle * _skill.scatterRadius;
-                        var candidate = _initial + new Vector3(offset.x, offset.y * .65f, 0);
-                        if (MageTowerManager.IsValidAimPoint(candidate)) { end = candidate; break; }
-                    }
-                    Vector3 start = end + new Vector3(1.05f + (launched % 3 - 1) * .18f, 3.2f, 0);
-                    _stars.Add(new FallingStar { Start = start, End = end,
-                        Visual = Visual(_skill.prefab, start, flight + .2f) });
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-                    MageSkillDiagnostics.Record(_skill.id, "star-launch", "ground", launched, false, end);
-#endif
-                    launched++; nextLaunch += Mathf.Max(.12f, _skill.tickInterval);
-                }
-                for (int i = _stars.Count - 1; i >= 0; i--)
-                {
-                    var star = _stars[i]; star.Age += Time.deltaTime;
-                    if (star.Visual != null)
-                    {
-                        star.Visual.transform.position = Vector3.Lerp(star.Start, star.End, Mathf.Clamp01(star.Age / flight));
-                        var heading = star.End - star.Start;
-                        star.Visual.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(heading.y, heading.x) * Mathf.Rad2Deg + 135);
-                    }
-                    if (star.Age < flight) { _stars[i] = star; continue; }
-                    Visual(_skill.secondaryPrefab, star.End, .42f);
-                    Area(star.End, _skill.radius, 1m, ground: true);
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-                    MageSkillDiagnostics.Record(_skill.id, "star-impact", "ground", 0, false, star.End);
-#endif
-                    star.Visual?.Release(); _stars.RemoveAt(i);
-                }
-                yield return null; clock += Time.deltaTime;
+                if (a.delivery == Delivery.Fall) Fly(step, default, step.Center, elapsedUs, index);
+                else Heal(step, step.Center);
+                return;
             }
-            yield return Delay(.42f);
+            if (a.target == SkillTarget.Enemy)
+            {
+                bool select = a.retarget == Retarget.EachTime || a.retarget == Retarget.OnDeath && !step.Target.Alive;
+                if (select)
+                {
+                    Collect(_initial, 20, _targets);
+                    if (_targets.Count == 0) return;
+                }
+                for (int i = 0; i < a.salvoSize && Valid; i++)
+                {
+                    if (select) step.Target = _targets[(a.salvoSize > 1 ? i : index) % _targets.Count];
+                    if (step.Target.Alive) Fly(step, step.Target, step.Target.Monster.FootPosition, elapsedUs, i);
+                }
+                return;
+            }
+            var center = a.target == SkillTarget.RandomPoint ? RandomPoint(a) :
+                a.scatterRadius > 0 ? SpreadPoint(a.scatterRadius) : step.Center;
+            if (a.delivery == Delivery.Area)
+                Area(step, center, a.duration > 0 ? CombatMotion.DurationUs(step.End) - elapsedUs : 0);
+            else Fly(step, default, center, elapsedUs, index);
         }
 
-        private IEnumerator Persistent()
+        private void Fly(Step step, MonsterTarget target, Vector3 end, long elapsedUs, int index)
         {
-            bool moving = _skill.spellKind == MageSpellKind.FireTornado;
-            Vector3 center = _initial;
-            var visual = Visual(_skill.prefab, center, Hits * _skill.tickInterval + .2f);
-            yield return Delay(.12f);
-            float tick = 0; int emitted = 0;
-            while (Valid && emitted < Hits)
+            var a = step.Action;
+            var start = end + Vector3.up * a.visualOffsetY;
+            bool random = a.target == SkillTarget.RandomPoint;
+            if (a.delivery == Delivery.Fall)
+                start = end + new Vector3(random ? 1.05f + (index % 3 - 1) * .18f : end.x > 0 ? -1.6f : 1.6f, 3.2f);
+            else if (a.delivery == Delivery.Projectile) start = _initial;
+            else if (a.salvoSize > 1) start.x += ((index / Math.Max(1, _targets.Count)) % 3 - 1) * .14f;
+            float lifetime = a.visualLifetime > 0 ? a.visualLifetime : a.flightTime + .2f;
+            var visual = a.salvoSize > 1 && GamePresentationSettings.LowSpec && index >= 4 ? null : Visual(a.prefab, start, lifetime);
+            if (visual != null && a.delivery == Delivery.Fall)
             {
-                if (moving && TryFindTarget(out var target)) center = Vector3.MoveTowards(center, target.FootPosition, 2.8f * Time.deltaTime);
-                if (!Valid) yield break;
-                if (visual != null) visual.transform.position = center;
-                if (tick <= 0)
-                {
-                    Area(center, _skill.radius, _attack.Coefficient, slow: moving ? 0 : _skill.slowFraction);
-                    emitted++; tick += _skill.tickInterval;
-                }
-                yield return null; tick -= Time.deltaTime;
+                Vector3 travel = start - end;
+                if (travel.x < 0) visual.transform.localScale = Vector3.Scale(visual.transform.localScale, new Vector3(-1,1,1));
+                visual.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(travel.y, travel.x) * Mathf.Rad2Deg - (travel.x < 0 ? 135 : 45));
             }
-            // Preserve the final pulse interval before the field fades.
-            yield return Delay(Mathf.Max(0, tick));
-        }
-
-        private IEnumerator Stone()
-        {
-            Visual(_skill.castingPrefab, _initial, .5f); yield return Delay(.4f);
-            for (int i = 0; i < Hits && Valid; i++)
+            if (visual != null && _cloudLift > 0 && a.castPrefab != null && visual.transform.childCount > 0)
             {
-                Visual(_skill.prefab, _initial, .65f);
-                yield return Delay(.17f); if (!Valid) yield break;
-                Sound(.45f,.82f);
-                Area(_initial, _skill.radius, _attack.Coefficient, stun: _skill.controlDuration);
-                yield return Delay(.28f);
-            }
-        }
-
-        private IEnumerator Meteor()
-        {
-            // Approach from the centre side so edge targets still show the full falling rock.
-            const float flight = 1.5f;
-            var travel = new Vector3(_initial.x > 0 ? -1.6f : 1.6f,3.2f,0);
-            var falling = Visual(_skill.bloomPrefab, _initial + travel, flight + .2f);
-            if (falling != null && travel.x < 0)
-                falling.transform.localScale = Vector3.Scale(falling.transform.localScale, new Vector3(-1, 1, 1));
-            if (falling != null)
-                falling.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(travel.y, travel.x) * Mathf.Rad2Deg - (travel.x < 0 ? 135 : 45));
-            float elapsed = 0;
-            while (Valid && elapsed < flight)
-            {
-                // Enter with momentum and gain weight toward contact, without hovering
-                // through the first half or rushing the entire flight in under a second.
-                float t = Mathf.Clamp01(elapsed / flight);
-                if (falling != null) falling.transform.position = _initial + travel * (1 - (.38f * t + .62f * t * t));
-                yield return null; elapsed += Time.deltaTime;
-            }
-            if (!Valid) yield break;
-            if (falling != null) falling.Release();
-            Visual(_skill.bloomSecondaryPrefab, _initial, _skill.bloomDuration);
-            float groundEnd = Time.time + _skill.bloomDuration;
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-            MageSkillDiagnostics.Record(_skill.id, "meteor-contact", "ground", 0, true, _initial);
-#endif
-            yield return Delay(.09f); if (!Valid) yield break;
-            // Preserve the former meteor's heavy impact sound after its catalog merge.
-            Sound(.75f,.78f,"Fire_Tornado_SFX"); ImpactShake(9, .28f);
-            Area(_initial, _skill.bloomRadius, _attack.Coefficient, ground: true);
-            float nextTick = Time.time;
-            while (Valid && Time.time < groundEnd)
-            {
-                bool damageTick = Time.time >= nextTick;
-                MeteorGround(damageTick, groundEnd - Time.time);
-                if (damageTick) nextTick += _skill.bloomTickInterval;
-                yield return null;
+                var column = visual.transform.GetChild(0);
+                var authored = a.prefab.transform.GetChild(0);
+                float ratio = _cloudLift / 3.35f;
+                var scale = authored.localScale; scale.y *= ratio; column.localScale = scale;
+                var offset = authored.localPosition; offset.y *= ratio; column.localPosition = offset;
             }
 #if UNITY_EDITOR || LOBBY_DEVICE_QA
-            MageSkillDiagnostics.Record(_skill.id, "meteor-ground-end", "ground", 0, true, _initial);
+            if (random) MageSkillDiagnostics.Record(_skill.id, "star-launch", "ground", index, _bloom, end);
+            else if (a.scatterRadius > 0) MageSkillDiagnostics.Record(_skill.id, "bolt", index.ToString(), index + 1, _bloom, end);
 #endif
+            _finish = Mathf.Max(_finish, elapsedUs / 1_000_000f + lifetime);
+            var flight = new Flight { Step=step, Target=target, Start=start, End=end, LaunchedUs=elapsedUs,
+                Visual=visual, Generation=visual != null ? visual.SpawnGen : 0, PlaySound=a.salvoSize == 1 || index == 0 };
+            if (a.flightTime > 0 || a.contactDelay > 0) _flights.Add(flight);
+            else Impact(flight);
         }
 
-        // 장판 피해의 대상 상한은 지속 감속에 적용하지 않는다.
-        private void MeteorGround(bool damageTick, float remaining)
+        // 두 프레임의 시각을 각각 µs로 반올림한 뒤 뺀 값은 간격을 직접 반올림한 값과 1µs 차이 날 수 있다.
+        private static bool Reached(long elapsedUs, long dueUs) => elapsedUs + 1 >= dueUs;
+
+        private bool Advance(int index, long elapsedUs)
         {
-            if (!Valid) return;
-            Collect(_initial, _skill.bloomGroundRadius, _targets, ground: true, groundAspect: .42f);
-            for (int i = 0; i < _targets.Count && Valid; i++)
+            var flight = _flights[index];
+            var a = flight.Step.Action;
+            long age = elapsedUs - flight.LaunchedUs;
+            bool random = a.target == SkillTarget.RandomPoint;
+            if (!Reached(age, CombatMotion.DurationUs(a.flightTime)))
             {
-                var target = _targets[i];
-                if (!target.Alive) continue;
-                if (damageTick && i < _skill.bloomMaxTargets && !Hit(target, _areaMultiplier)) continue;
-                MonsterCCState.Apply(target.Monster, CrowdControlKind.Slow, Mathf.Min(.12f, remaining),
-                    _skill.bloomSlowFraction, slowStyle: SlowVisualKind.Molten, skillId: _skill.id);
+                float t = age / (a.flightTime * 1_000_000f);
+                if (a.delivery == Delivery.Fall && !random) t = .38f * t + .62f * t * t;
+                if (flight.Visual != null && flight.Visual.SpawnGen == flight.Generation)
+                    flight.Visual.transform.position = Vector3.Lerp(flight.Start, flight.End, t);
+                return false;
+            }
+            if (a.flightTime > 0 && !flight.Landed)
+            {
+                flight.Landed = true;
+                _flights[index] = flight;
+                if (flight.Visual != null) flight.Visual.Release(flight.Generation);
+                if (a.target is not (SkillTarget.Ally or SkillTarget.Allies)) Visual(a.impactPrefab, flight.End, .42f);
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+                if (a.delivery == Delivery.Fall)
+                    MageSkillDiagnostics.Record(_skill.id, random ? "star-impact" : "meteor-contact", "ground", 0, _bloom, flight.End);
+#endif
+            }
+            if (!Reached(age, CombatMotion.DurationUs(a.flightTime + a.contactDelay))) return false;
+            Impact(flight);
+            return true;
+        }
+
+        private void Impact(in Flight flight)
+        {
+            var a = flight.Step.Action;
+            if (a.shakePixels > 0)
+            {
+                bool falling = a.delivery == Delivery.Fall;
+                ImpactShake(a.shakePixels, falling ? .28f : a.shakePixels > 3 ? .24f : .1f);
+                if (falling) Sound(.75f, .78f, "Fire_Tornado_SFX");
+                else if (a.castPrefab != null) Sound(.85f, .8f);
+                else Sound(flight.Step.Sent == 1 ? .55f : .38f);
+            }
+            else if (a.contactDelay > 0 && flight.PlaySound)
+            {
+                if (a.salvoSize > 1) Sound(.6f, flight.Step.Sent == 1 ? 1 : 1.08f);
+                else if (a.castPrefab != null) Sound(a.target == SkillTarget.Enemy ? .7f : .45f, .84f);
+                else if (flight.Step.Sent == 1) Sound(.5f);
+            }
+            if (a.target == SkillTarget.Enemy) Apply(flight.Step, flight.Target, flight.End, 0);
+            else if (a.target is SkillTarget.Ally or SkillTarget.Allies) Heal(flight.Step, flight.End);
+            else Area(flight.Step, flight.End);
+        }
+
+        private void Area(Step step, Vector3 center, long remainingUs = 0)
+        {
+            var a = step.Action;
+            Collect(center, a.radius, _targets, a.groundAspect > 0 && a.groundAspect != 1, a.groundAspect);
+            int count = a.maxTargets > 0 ? Math.Min(a.maxTargets, _targets.Count) : _targets.Count;
+            for (int i = 0; i < count && Valid; i++)
+                Apply(step, _targets[i], center, remainingUs);
+        }
+
+        private void Apply(Step step, in MonsterTarget target, Vector3 center, long remainingUs)
+        {
+            var effects = step.Action.effects;
+            for (int i = 0; i < effects.Length && Valid && target.Alive; i++)
+            {
+                var effect = effects[i];
+                var monster = target.Monster;
+                switch (effect.kind)
+                {
+                    case SkillEffectKind.Damage:
+                        if (!Hit(target, SkillExecution.Scale(_attack, effect.value).Coefficient)) return;
+                        break;
+                    case SkillEffectKind.Status:
+                        var (definition, context) = step.Status[i];
+                        if (definition == null) break;
+                        if (effect.endWithArea && remainingUs > 0) definition = definition.LimitDuration(remainingUs);
+                        monster.Combatant.Effects.Apply(definition, context);
+                        break;
+                    case SkillEffectKind.Pull:
+                        Vector3 delta = center - monster.FootPosition;
+                        if (delta.sqrMagnitude > .04f) monster.ApplyKnockback(delta, Mathf.Min(effect.value, delta.magnitude * 3));
+                        break;
+                    case SkillEffectKind.Push:
+                        monster.ApplyKnockback(monster.FootPosition - center, effect.value);
+                        break;
+                    default:
+                        SkillExecution.Apply(effect, monster.Combatant, _attack, EffectSource.MageTower, 0, 0, _skill.SkillId, 0);
+                        break;
+                }
             }
         }
 
-        private IEnumerator Sanctuary()
+        private void Heal(Step step, Vector3 center)
         {
-            Visual(_skill.prefab, _initial, Hits * _skill.tickInterval + .64f);
-            yield return Delay(.32f);
-            for (int i = 0; i < Hits && Valid; i++)
-            {
-                HealPulse();
-                yield return Delay(_skill.tickInterval);
-            }
-            yield return Delay(.32f);
-        }
-
-        private void HealPulse()
-        {
-            if (!Valid || !MageTowerManager.AdvanceParty(_set) || !Valid) return;
-            var players = UserManager.Instance?.GetPlayers();
+            if (!Valid || !_preview && !MageTowerManager.AdvanceParty(_set) || !Valid) return;
+            var players = _preview ? CombatMotion.Players : UserManager.Instance?.GetPlayers();
             if (players == null) return;
-            Player lowest = null; double ratio = 1;
+            Player lowest = null;
+            double ratio = 1;
+            var a = step.Action;
             foreach (var player in players)
             {
-                if (player == null || player.playerStatus == null || player.Combatant.Health.IsDead ||
-                    (player.VfxFootPosition - _initial).sqrMagnitude > _skill.radius * _skill.radius) continue;
-                double candidate = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
-                if (candidate < ratio) { lowest = player; ratio = candidate; }
+                if (player == null || player.Combatant.Health.IsDead ||
+                    (player.VfxFootPosition - center).sqrMagnitude > a.radius * a.radius) continue;
+                if (a.target == SkillTarget.Allies) { ApplyAlly(player, a); continue; }
+                double current = (double)player.Combatant.Health.CurrentHP / player.Combatant.Stats.Final.MaxHP;
+                if (current < ratio) { lowest = player; ratio = current; }
             }
-            if (lowest == null) return;
-            int life = lowest.LifeGeneration;
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-            long hpBefore = lowest.Combatant.Health.CurrentHP;
-#endif
-            lowest.Heal(BalanceMath.Damage(_attack.Power, _attack.Coefficient));
-            if (!Valid || lowest == null || lowest.LifeGeneration != life || lowest.Combatant.Health.IsDead) return;
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
-            MageSkillDiagnostics.Record(_skill.id, "heal", lowest.name, lowest.Combatant.Health.CurrentHP - hpBefore, _bloom);
-#endif
-            Vector3 foot = lowest.VfxFootPosition;
-            Visual(_skill.secondaryPrefab, foot, .5f, follow: lowest.transform, followOffset: foot - lowest.transform.position);
+            if (lowest != null) ApplyAlly(lowest, a);
         }
 
-        private IEnumerator Void()
+        private void ApplyAlly(Player player, SkillAction action)
         {
-            Vector3 center = _initial;
-            Visual(_skill.prefab, center + Vector3.up*.5f, Hits * _skill.tickInterval + .6f);
-            yield return Delay(.15f);
-            float tickTimer = 0; int ticks = 0;
-            while (Valid && ticks < Hits)
+            int life = player.LifeGeneration;
+            foreach (var effect in action.effects)
             {
-                int hitCount = 0;
-                Collect(center, _skill.PullRadius, _targets);
-                foreach (var target in _targets)
+                if (!Valid || player == null || player.LifeGeneration != life || player.Combatant.Health.IsDead) return;
+                if (effect.kind != SkillEffectKind.Heal)
                 {
-                    if (!Valid) yield break;
-                    if (!target.Alive) continue;
-                    var monster = target.Monster;
-                    Vector3 delta = center - monster.FootPosition;
-                    // Suction reaches 50% beyond the visible rim; damage retains its authored radius.
-                    if (delta.sqrMagnitude > _skill.PullRadius*_skill.PullRadius) continue;
-                    if (delta.sqrMagnitude > .04f) monster.ApplyKnockback(delta, Mathf.Min(1.6f, delta.magnitude * 3));
-                    if (tickTimer <= 0 && delta.sqrMagnitude <= _skill.radius * _skill.radius && hitCount++ < _skill.maxTargets)
-                    {
-                        if (!Hit(target, _attack.Coefficient)) continue;
-                        MonsterCCState.Apply(monster, CrowdControlKind.Slow, _skill.controlDuration, _skill.slowFraction, slowStyle: SlowVisualKind.Void, skillId: _skill.id);
-                    }
+                    SkillExecution.Apply(effect, player.Combatant, _attack, EffectSource.MageTower, 0, 0,
+                        _skill.SkillId, player.Combatant.Stats.Final.MaxHP);
+                    continue;
                 }
-                if (tickTimer <= 0) { ticks++; tickTimer += _skill.tickInterval; }
-                yield return null; tickTimer -= Time.deltaTime;
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+                long hpBefore = player.Combatant.Health.CurrentHP;
+#endif
+                player.Heal(BalanceMath.Damage(_attack.Power, SkillExecution.Scale(_attack, effect.value).Coefficient));
+                if (!Valid || player == null || player.LifeGeneration != life || player.Combatant.Health.IsDead) return;
+#if UNITY_EDITOR || LOBBY_DEVICE_QA
+                MageSkillDiagnostics.Record(_skill.id, "heal", player.name, player.Combatant.Health.CurrentHP - hpBefore, _bloom);
+#endif
+                Vector3 foot = player.VfxFootPosition;
+                Visual(action.impactPrefab, foot, .5f, follow: player.transform, followOffset: foot - player.transform.position);
             }
-            if (!Valid) yield break;
-            yield return Delay(Mathf.Max(0,tickTimer));
-            Visual(_skill.secondaryPrefab, center + Vector3.up*.5f, .6f);
-            Area(center, _skill.radius, _secondaryMultiplier);
-            yield return Delay(.6f);
         }
 
         public void Dispose()

@@ -12,12 +12,17 @@ using UnityEngine;
 /// </summary>
 public class ChangeJob : MonoBehaviour
 {
-    [SerializeField] private JobDatabase jobDatabase;
+    private JobDatabase jobDatabase;
     private Player _player;
     private SpriteRenderer _spriteRenderer;
     public event Action<string, int, int> OnJobChanged;
     public event Action<int> OnJobUnlocked;
-    private void Awake() { _player = GetComponent<Player>(); _spriteRenderer = GetComponent<SpriteRenderer>(); }
+    private void Awake()
+    {
+        jobDatabase = RemoteSkillContent.Jobs;
+        _player = GetComponent<Player>();
+        _spriteRenderer = GetComponent<SpriteRenderer>();
+    }
     /// <summary>안내용 가드: 보스 웨이브·던전에서는 전직 버튼을 막는다. 최종 판정은 서버다(던전 진행 중 1025, 메인 사냥 중은 허용).</summary>
     public static bool CanQueueChange => StageManager.Instance == null || StageManager.Instance.CurrentDefinition == null ||
         (StageManager.Instance.CurrentDefinition.Type == eStageType.Main && !StageManager.Instance.IsBossWave);

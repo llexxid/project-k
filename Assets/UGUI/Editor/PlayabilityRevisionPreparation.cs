@@ -79,17 +79,7 @@ namespace KingdomIdle.UGUI.Editor
                 if (goal != null) goal.anchoredPosition = new Vector2(24,-174);
             });
             CreateManualHud();
-            MageSkillAssetPreparation.RefreshSanctuary();
-            var registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
-            foreach (var skill in registry.skills)
-            {
-                if (skill.id == 4) { skill.nameKor = "맹독 늪"; skill.description = "맹독 늪을 펼쳐 범위 안의 적에게 지속 피해를 주고 이동 속도를 25% 낮춥니다."; }
-                if (skill.id == 7) skill.description = "성역을 펼쳐 범위 안에서 체력 비율이 가장 낮은 왕국군을 반복해서 회복합니다.";
-                EditorUtility.SetDirty(skill);
-            }
-            var table = AssetDatabase.LoadAssetAtPath<KingdomIdle.Gacha.GachaTableSO>("Assets/Gacha/SO/GachaTable_MageTowerSkill.asset");
-            foreach (var entry in table.rewards) if (entry.rewardType == KingdomIdle.Gacha.eGachaRewardType.Skill && entry.skillId == 4) entry.nameKor = "맹독 늪";
-            EditorUtility.SetDirty(table);
+            MageSkillAssetPreparation.Build();
             PlayerSettings.bundleVersion = "0.11.0";
             MagePolishPreparation.BakeAuthoredGlyphs();
             KingdomIdle.EditorTools.Optimization.OptAtlases.CreateInBuildAtlases();

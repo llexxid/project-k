@@ -465,6 +465,7 @@ namespace KingdomIdle.UGUI
 
         private void Update()
         {
+            if (NetworkManager.ContentStopped) return;
             EnsureStageManagerBinding();
             TickRewardRequests();
             RefreshLoading();
@@ -944,6 +945,7 @@ namespace KingdomIdle.UGUI
         /// <summary>Android 뒤로가기와 공통 뒤로가기 요청을 처리한다. 보이는 안내는 건너뛰고, 가려진 안내 대신 현재 모달을 먼저 닫는다.</summary>
         public void RequestBack()
         {
+            if (NetworkManager.ContentStopped) return;
             if (GameplayInputBlocked)
             {
                 if (_resultScope != null && _rewardRequests.Count == 0) ModalBackHandler.TryClose(_rewardResult);

@@ -75,7 +75,8 @@ namespace KingdomIdle.Combat
                         Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " committed attack retains target " + facing);
                     }
                 }
-                player.skillSystem.Setup(jobs.First(x => x.basicAttack.type != BasicAttackType.Projectile));
+                player.skillSystem.Setup(jobs.First(x => JobData.IsAvailable(x.jobName) && x.basicSkill != null &&
+                    !x.basicSkill.actions.Any(a => a.delivery == Delivery.Projectile)));
                 var cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0));
                 blocker.enabled = false; CombatMotion.Monsters.Add(blocker); cached.Detect();
                 Check(ReferenceEquals(player.CurrentTarget, target), "Disabled candidate is rejected");
@@ -111,33 +112,36 @@ namespace KingdomIdle.Combat
             var monster = CombatMotion.Monsters.Where(m => m != null && !m.Combatant.Health.IsDead)
                 .OrderByDescending(m => m.Combatant.Stats.Final.MaxHP).First();
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
-            MonsterCCState.Apply(monster, CrowdControlKind.Slow, 1.2f, .25f);
-            MonsterCCState.Apply(monster, CrowdControlKind.Stun, .35f, 0);
-            MonsterCCState.Apply(monster, CrowdControlKind.Slow, .7f, .1f);
-            var cc = monster.GetComponent<MonsterCCState>();
+            monster.AdvanceCombat();
             var effects = monster.Combatant.Effects;
-            Check(cc != null && (effects.State & CombatState.Stun) != 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
-                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Stun and strongest slow coexist");
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 1200000, .25m), new EffectContext(0, strength: .25m));
+            effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 350000), new EffectContext(0));
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 9, 1, 700000, .1m), new EffectContext(0, strength: .1m));
+            Check((effects.State & CombatState.Stun) != 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .75f), "Stun and strongest slow coexist");
             Check(monster.MonAction == Scripts.Core.eMonsterAction.Idle, "Stun cancels the visible attack pose");
             yield return new WaitForSeconds(.45f);
             Check((effects.State & CombatState.Stun) == 0 && effects.Find(StatusType.Slow)?.Strength == .25m &&
-                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .75f), "Original poison survives stun expiry");
+                  Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .75f), "Original poison survives stun expiry");
             yield return new WaitForSeconds(.85f);
-            Check(!cc.enabled && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed, "Control expires without a permanent movement penalty");
-            MonsterCCState.Apply(monster, CrowdControlKind.Slow, .25f, .4f);
-            MonsterCCState.Apply(monster, CrowdControlKind.Slow, .8f, .2f);
-            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
+            Check((effects.State & (CombatState.Slow | CombatState.Stun)) == 0 && monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Profile.MoveSpeed, "Control expires without a permanent movement penalty");
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 9, 1, 250000, .4m), new EffectContext(0, strength: .4m));
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 800000, .2m), new EffectContext(0, strength: .2m));
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .6f), "Weaker slow cannot overwrite stronger slow");
             yield return new WaitForSeconds(.35f);
-            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
+            Check(Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * .8f), "Longer weaker slow resumes after stronger expiry");
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
-            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Permanent.MoveSpeed && !cc.enabled, "Pool release clears every control clock");
-            var prefab = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).prefab;
+            Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Profile.MoveSpeed &&
+                (effects.State & (CombatState.Slow | CombatState.Stun)) == 0, "Pool release clears every control clock");
+            var lightning = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0);
+            var prefab = lightning.ActionsFor(false)[0].prefab;
             var first = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f); int generation = first.SpawnGen;
             first.Release(); var second = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f);
             first.Release(generation);
             Check(second.gameObject.activeSelf && second.SpawnGen != generation, "Old cast cannot release a reused visual");
             second.Release();
-            Check(KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).bloomRadius == 2.1f, "Thunder radius is a catalog value independent of display width");
+            Check(lightning.ActionsFor(true)[0].radius == 2.1f, "Thunder radius is a catalog value independent of display width");
             completed(new { passed = failed.Count == 0, count = checks.Count, checks, failed });
         }
         // Only called by the isolated QA player. Restart the stage after this destructive fixture.
@@ -149,29 +153,86 @@ namespace KingdomIdle.Combat
             var monster=CombatMotion.Monsters.First(m=>m!=null && !m.Combatant.Health.IsDead);
             var knight=players[0];var other=players[1];var mage=players[2];
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            Check(monster.TryTaunt(knight) && monster.TauntOwner==knight,"First living taunt owner acquired");
-            Check(!monster.TryTaunt(other) && monster.TauntOwner==knight,"Second taunt cannot overwrite owner");
-            monster.SetTarget(other);
+            var effects = monster.Combatant.Effects;
+            var damaged = typeof(Combatant).GetField(nameof(Combatant.Damaged), BindingFlags.Instance | BindingFlags.NonPublic);
+            int Subscriptions(Player owner) => ((Delegate)damaged.GetValue(owner.Combatant))?.GetInvocationList()
+                .Count(callback => ReferenceEquals(callback.Target, monster)) ?? 0;
+
+            // 같은 슬롯·생명 세대로 교체해도 이전 기사의 도발은 새 객체에 귀속되지 않는다.
+            Check(monster.TryTaunt(knight, CombatCoreAcceptance.Taunt), "Taunt before slot replacement");
+            int index = CombatMotion.Players.IndexOf(knight);
+            int originalSlot = other.PlayerIndex, originalLife = other.LifeGeneration;
+            var slot = typeof(Player).GetProperty(nameof(Player.PlayerIndex));
+            var generation = typeof(Player).GetProperty(nameof(Player.LifeGeneration));
+            CombatMotion.Players.RemoveAt(index);
+            try
+            {
+                slot.SetValue(other, knight.PlayerIndex);
+                generation.SetValue(other, knight.LifeGeneration);
+                Check(!monster.HasTaunt && monster.AdvanceCombat() && effects.Find(StatusType.Taunt) == null &&
+                    Subscriptions(knight) == 0 && !monster.TryTaunt(knight, CombatCoreAcceptance.Taunt), "T9 same-slot replacement cannot inherit taunt");
+            }
+            finally
+            {
+                slot.SetValue(other, originalSlot);
+                generation.SetValue(other, originalLife);
+                CombatMotion.Players.Insert(index, knight);
+            }
+            monster.AcquireTarget(other);
+            Check(monster.TryTaunt(knight, CombatCoreAcceptance.Taunt) && monster.TauntOwner==knight && ReferenceEquals(monster.Target,knight),
+                "First living taunt owner replaces the previous target immediately");
+            Check(effects.Remove(effects.Find(StatusType.Taunt).InstanceId) && Subscriptions(knight) == 0,
+                "T9 removal unsubscribes the owner");
+            long firstId = 0, nestedId = 0;
+            void Reapply()
+            {
+                var active = effects.Find(StatusType.Taunt);
+                if (firstId != 0 || active == null) return;
+                firstId = active.InstanceId;
+                if (effects.Remove(firstId) && monster.TryTaunt(knight, CombatCoreAcceptance.Taunt))
+                    nestedId = effects.Find(StatusType.Taunt).InstanceId;
+            }
+            effects.Changed += Reapply;
+            try
+            {
+                Check(!monster.TryTaunt(knight, CombatCoreAcceptance.Taunt) && nestedId > firstId && effects.Find(StatusType.Taunt)?.InstanceId == nestedId &&
+                    Subscriptions(knight) == 1 && monster.TauntOwner == knight && ReferenceEquals(monster.Target, knight),
+                    "T9 nested taunt keeps the new ID, target and one subscription");
+            }
+            finally { effects.Changed -= Reapply; }
+            Check(!monster.TryTaunt(other, CombatCoreAcceptance.Taunt) && monster.TauntOwner==knight,"Second taunt cannot overwrite owner");
+            monster.Attack(other);
             Check(ReferenceEquals(monster.Target,knight),"Ordinary retarget cannot override taunt");
             knight.TakeDamage(new ActiveSkill.DamageProxy(ulong.MaxValue,other));
-            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt,"Owner death releases taunt");
+            Check(knight.Combatant.Health.IsDead && !monster.HasTaunt && !ReferenceEquals(monster.Target,knight) &&
+                effects.Find(StatusType.Taunt)==null && Subscriptions(knight)==0,"Owner death immediately releases taunt and target");
+            monster.AcquireTarget();
+            Check(monster.Target is Player next && !next.Combatant.Health.IsDead,"Normal targeting resumes after taunt");
             knight.Revive();
             Check(!monster.HasTaunt,"Revived instance cannot reclaim old taunt");
-            Check(monster.TryTaunt(other),"New taunt accepted after former owner died");
+            Check(monster.TryTaunt(other, CombatCoreAcceptance.Taunt),"New taunt accepted after former owner died");
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            Check(!monster.HasTaunt,"Pool disable clears taunt ownership");
-            knight.GrantShield(100,5);
+            Check(!monster.HasTaunt && monster.Target==null && effects.Find(StatusType.Taunt)==null && Subscriptions(other)==0,
+                "Pool disable clears taunt and target");
+            knight.Combatant.Tick(CombatMotion.NowUs);
+            knight.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(100, 5000000), new EffectContext(knight.PlayerIndex, knight.LifeGeneration));
             float hp=knight.Combatant.Health.Ratio;
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));
             Check(knight.Combatant.Health.ShieldHP==60 && Mathf.Approximately(hp,knight.Combatant.Health.Ratio),"Shield absorbs damage before health");
             mage.transform.position=Vector3.zero;monster.transform.position=new Vector3(.6f,0,0);
-            var pulse = new EnergyPulse(mage,null,1,12,10,0);
-            pulse.Execute();
-            yield return new WaitForSeconds(.21f);
-            pulse.Tick();
-            var cc=monster.GetComponent<MonsterCCState>();
+            var job = KingdomIdle.KingdomArmy.KingdomArmyManager.Instance.JobDB.GetJob("Elite_Mage");
+            var source = job.skills.Single(s => s != null && s.SkillId == 1021);
+            var pulse = new PlayerSkillCast(mage, source, false);
+            Check(pulse.CanExecute(), "EnergyPulse detects a living target in range before casting");
+            try
+            {
+                pulse.Execute();
+                yield return new WaitForSeconds(source.actions[0].delay + .01f);
+                pulse.Tick();
+            }
+            finally { pulse.ReleaseResources(); }
             bool stunned = (monster.Combatant.Effects.State & CombatState.Stun) != 0;
-            Check(monster.IsBalanceBoss ? !stunned : cc!=null && stunned,
+            Check(monster.IsBalanceBoss ? !stunned : stunned,
                 monster.IsBalanceBoss ? "Boss immune to EnergyPulse stun" : "Ordinary enemy stunned by EnergyPulse");
             var start = monster.transform.position;
             yield return new WaitForSeconds(.3f);

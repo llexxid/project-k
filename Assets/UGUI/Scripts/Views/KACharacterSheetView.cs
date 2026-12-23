@@ -79,13 +79,13 @@ namespace KingdomIdle.UGUI
                 popupLayout.preferredHeight = -1f;
             }
 
-            var permanent = actor.Stats.Permanent;
+            var profile = actor.Stats.Profile;
             var final = actor.Stats.Final;
-            _rows[0].BuildStatEquation(actor, permanent.Attack, final.Attack, player.playerStatus.AtkBreakdown());
-            _rows[1].BuildStatEquation(actor, permanent.MaxHP, final.MaxHP, player.playerStatus.MaxHPBreakdown());
-            _rows[2].BuildStatEquation(actor, permanent.Defense, final.Defense);
-            _rows[3].BuildStatEquation(actor, permanent.CriticalChance, final.CriticalChance);
-            _rows[4].BuildStatEquation(actor, permanent.CriticalDamage, final.CriticalDamage);
+            _rows[0].BuildStatEquation(actor, profile.Attack, final.Attack, player.playerStatus.AtkBreakdown());
+            _rows[1].BuildStatEquation(actor, profile.MaxHP, final.MaxHP, player.playerStatus.MaxHPBreakdown());
+            _rows[2].BuildStatEquation(actor, profile.Defense, final.Defense);
+            _rows[3].BuildStatEquation(actor, profile.CriticalChance, final.CriticalChance);
+            _rows[4].BuildStatEquation(actor, profile.CriticalDamage, final.CriticalDamage);
             if (_openTerm == TermKind.Temporary) _openSources?.ShowSources();
         }
 
@@ -101,7 +101,7 @@ namespace KingdomIdle.UGUI
             private readonly List<TMP_Text> _operators = new();
             private int _valueCount, _operatorCount, _position;
             private Combatant _actor;
-            private (decimal permanent, decimal final, bool temporary, long basis, int gear, decimal passive,
+            private (decimal profile, decimal final, bool temporary, long basis, int gear, decimal passive,
                 decimal aura, decimal account, decimal reincarnation, decimal growth) _shown;
 
             public Equation(KACharacterSheetView sheet, RectTransform terms, GameObject prefab, CombatStat stat, string label)
@@ -120,11 +120,11 @@ namespace KingdomIdle.UGUI
 
             private bool Percent => _stat is CombatStat.CriticalChance or CombatStat.CriticalDamage;
 
-            public void BuildStatEquation(Combatant actor, decimal permanent, decimal final, PlayerStatus.StatBreakdown? detail = null)
+            public void BuildStatEquation(Combatant actor, decimal profile, decimal final, PlayerStatus.StatBreakdown? detail = null)
             {
                 bool temporary = HasContribution(actor);
                 var terms = detail.GetValueOrDefault();
-                var current = (permanent, final, temporary, terms.Base, terms.Equip, terms.Passive,
+                var current = (profile, final, temporary, terms.Base, terms.Equip, terms.Passive,
                     terms.AuraRate, terms.AccountRate, terms.ReincarnationRate, terms.GrowthMultiplier);
                 if (_actor == actor && current == _shown) return;
                 _actor = actor;
@@ -146,12 +146,12 @@ namespace KingdomIdle.UGUI
                         Term((1m + b.AuraRate + b.AccountRate + b.ReincarnationRate).ToString("0.00#"), TermKind.Rates);
                     }
                 }
-                else Term(Format(permanent), TermKind.Base);
+                else Term(Format(profile), TermKind.Base);
 
                 if (temporary)
                 {
-                    Op(final < permanent ? "−" : "+");
-                    var amount = System.Math.Abs(final - permanent);
+                    Op(final < profile ? "−" : "+");
+                    var amount = System.Math.Abs(final - profile);
                     Term(Percent ? $"[{amount:0.####}%p]" : $"[{NumberNotation.Format(amount)}]", TermKind.Temporary);
                 }
                 Op("=");
@@ -235,7 +235,7 @@ namespace KingdomIdle.UGUI
                 for (int i = 0; i < effects.Count; i++)
                 {
                     var effect = effects[i];
-                    if (!effect.Active || effect.Permanent) continue;
+                    if (effect.Active == effect.ProfileActive) continue;
                     var actions = effect.Definition.Actions;
                     for (int j = 0; j < actions.Count; j++)
                         if (actions[j].Kind == EffectActionKind.Stat && actions[j].Target == _stat) return true;
@@ -245,14 +245,14 @@ namespace KingdomIdle.UGUI
 
             public void ShowSources()
             {
-                var sources = new Dictionary<(EffectSource kind, int skill), Contributions>();
+                var sources = new Dictionary<(EffectSource kind, int skill, bool suppressed), Contributions>();
                 foreach (var effect in _actor.Effects.ActiveEffects)
                 {
-                    if (!effect.Active || effect.Permanent) continue;
+                    if (effect.Active == effect.ProfileActive) continue;
                     foreach (var action in effect.Definition.Actions)
                     {
                         if (action.Kind != EffectActionKind.Stat || action.Target != _stat) continue;
-                        var key = (effect.SourceKind, effect.SkillId);
+                        var key = (effect.SourceKind, effect.SkillId, effect.ProfileActive);
                         if (!sources.TryGetValue(key, out var values)) sources[key] = values = new Contributions();
                         values.Add(action);
                     }
@@ -261,21 +261,35 @@ namespace KingdomIdle.UGUI
 
                 var lines = new List<string>(sources.Count);
                 foreach (var entry in sources)
-                    lines.Add($"{SkillName(entry.Key.kind, entry.Key.skill)}    {_label} {entry.Value.Text(Percent)}");
+                {
+                    var (kind, skill, suppressed) = entry.Key;
+                    string suffix = suppressed ? " (억제됨)" : "";
+                    lines.Add($"{SkillName(kind, skill)}    {_label} {entry.Value.Text(Percent)}{suffix}");
+                }
                 _sheet.termPopupLabel.text = string.Join("\n", lines);
             }
 
             private static string SkillName(EffectSource source, int skill)
             {
                 if (source == EffectSource.MageTower)
-                    return MageTowerManager.Instance?.GetSkillById(skill)?.nameKor ?? $"마탑 스킬 {skill}";
-                return (SpecialSkillKind)skill switch
+                    return MageTowerManager.Instance?.GetSkillById(skill >= MageTowerSkillSO.IdOffset ?
+                        skill - MageTowerSkillSO.IdOffset : skill)?.nameKor ?? $"마탑 스킬 {skill}";
+                if (skill is >= 1000 and < 2000)
                 {
-                    SpecialSkillKind.IronWill => "강철의 의지",
-                    SpecialSkillKind.ChargeShot => "집중 사격",
-                    SpecialSkillKind.EnergyPulse => "힘의 파동",
-                    _ => $"직업 스킬 {skill}"
-                };
+                    var jobs = KingdomIdle.KingdomArmy.KingdomArmyManager.Instance?.JobDB?.jobs;
+                    if (jobs != null)
+                        foreach (var job in jobs)
+                        {
+                            if (job == null) continue;
+                            if (job.basicSkill != null && job.basicSkill.SkillId == skill) return job.basicSkill.nameKor;
+                            foreach (var so in job.skills)
+                                if (so != null && so.SkillId == skill) return so.nameKor;
+                        }
+                }
+                if (source == EffectSource.MonsterSkill) return $"몬스터 스킬 {skill}";
+                if (source == EffectSource.PartyAura) return $"파티 오라 {skill}";
+                if (source == EffectSource.Passive) return $"패시브 {skill}";
+                return $"직업 스킬 {skill}";
             }
 
             private sealed class Contributions

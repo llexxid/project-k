@@ -11,12 +11,14 @@ namespace KingdomIdle.Combat
         public event Action HealthChanged;
         public event Action<DamageResult, bool> Damaged;
 
+        private static readonly Random CriticalRandom = new();
         private readonly Func<decimal> _rollCritical;
         internal int Life { get; private set; }
         private int _changeDepth, _changeId;
         private CombatStatInput _original;
         internal bool Changing => _changeDepth > 0;
 
+        // 치명타 판정 검증 시에만 원하는 난수 값을 지정하기 위해 rollCritical을 주입한다.
         public Combatant(Func<decimal> rollCritical = null)
         {
             _rollCritical = rollCritical;
@@ -38,10 +40,7 @@ namespace KingdomIdle.Combat
             if (Health.CurrentHP == 0) return false;
             decimal roll = 0;
             if (!attack.IsMonster && attack.CriticalChance > 0 && attack.CriticalChance < 100)
-            {
-                if (_rollCritical == null) throw new InvalidOperationException("치명타 판정에 필요한 난수 공급자가 없습니다.");
-                roll = _rollCritical();
-            }
+                roll = _rollCritical?.Invoke() ?? CriticalRandom.Next(1_000_000) / 10_000m;
             result = DamageCalculator.Calculate(attack, Stats.Final.Defense, roll);
             return ApplyDamage(result);
         }
@@ -62,11 +61,8 @@ namespace KingdomIdle.Combat
         public void SetInput(in CombatStatInput input)
         {
             if (Changing) { Stats.Stage(input); return; }
-            var previous = Health.Values;
-            if (previous.maximum == 0) { Initialize(input); return; }
-            if (!Stats.SetInput(input)) return;
-            Health.AdjustMaximum(previous.maximum, false);
-            Publish(previous, true, false);
+            if (Stats.Final.MaxHP == 0) { Initialize(input); return; }
+            using (BeginPermanentChange()) Stats.Stage(input);
         }
 
         public readonly struct PermanentChange : IDisposable
@@ -109,13 +105,13 @@ namespace KingdomIdle.Combat
             effects = Effects.HasChanges;
             try
             {
-                if (effects) changed = Effects.Commit(true);
-                else
+                bool inputChanged = Stats.Profile.MaxHP == 0 || !_original.SameInput(Stats.Input);
+                if (effects || inputChanged && Effects.ActiveEffects.Count != 0)
                 {
-                    var input = Stats.Input;
-                    Stats.Stage(_original);
-                    changed = Stats.SetInput(input);
+                    changed = Effects.Commit(true, out bool visible, inputChanged);
+                    effects &= visible;
                 }
+                else if (inputChanged) changed = Stats.Reset(Stats.Input);
             }
             catch
             {
@@ -125,15 +121,14 @@ namespace KingdomIdle.Combat
             }
             if (maximum == 0) Health.Restore();
             else if (changed) Health.AdjustMaximum(maximum, false);
-            effects &= Effects.VisibleChanges;
         }
 
-        public void Revive()
+        public void Revive(long nowUs = 0)
         {
             var previous = Health.Values;
             CommitPending(out bool stats, out bool sources);
             Life++;
-            bool effects = Effects.ClearTemporary(out bool changed, reviving: true);
+            bool effects = Effects.ClearTemporary(out bool changed, nowUs);
             Health.Restore();
             Publish(previous, changed || stats, effects || sources);
         }

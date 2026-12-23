@@ -13,53 +13,167 @@ MonoBehaviour:
   m_Name: MageTowerSkill_VoidRift
   m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.MageTower.MageTowerSkillSO
   id: 9
-  nameEng: VoidRift
   nameKor: "\uACF5\uD5C8 \uADE0\uC5F4"
+  description: "\uBC18\uACBD {radius:2} \uC548\uC758 \uC801\uC744 \uB04C\uC5B4\uB2F9\uAE30\uACE0
+    \uADE0\uC5F4 \uC548\uC5D0 {value:1:1}% \uD53C\uD574\uB97C {count:1}\uBC88 \uC90D\uB2C8\uB2E4.
+    \uB2EB\uD790 \uB54C \uD3ED\uBC1C\uD574 {value:3:4}% \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4.
+    \uBCF4\uC2A4\uB294 \uB04C\uC5B4\uB2F9\uAE30\uC9C0 \uBABB\uD569\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: c5a3d293c8518ce458a89704648c771b, type: 3}
-  bloomIcon: {fileID: 21300000, guid: a743c2d303119784daa1c2bdc6079a76, type: 3}
+  condition: 1
+  range: 0
   baseCooldown: 20
+  actions:
+  - actionKey: 1
+    timing: 4
+    delay: 0.15
+    count: 5
+    interval: 0.6
+    addAwakeningHits: 1
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 3
+    radius: 1.3
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 6
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 5768236816006599004, guid: 84a065f0fea0f684c9c26bae1ad3ca0b,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0.5
+    shakePixels: 0
+    effects:
+    - effectKey: 1
+      kind: 0
+      value: 100
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+    - effectKey: 2
+      kind: 2
+      value: 0
+      status: {fileID: 11400000, guid: 765037399e36fff4e9e9d4f7d31cbb96, type: 2}
+      duration: 0.85
+      priority: 0
+      endWithArea: 0
+      slowVisual: 2
+      actions:
+      - kind: 0
+        stat: 5
+        operation: 2
+        restrictions: 0
+        value: -20
+        interval: 0
+  - actionKey: 2
+    timing: 1
+    delay: 0.15
+    count: 1
+    interval: 0
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 3
+    radius: 1.9499999
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 0
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 1
+    prefab: {fileID: 0}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 3
+      kind: 4
+      value: 1.6
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  - actionKey: 3
+    timing: 5
+    delay: 0
+    count: 1
+    interval: 0
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 0
+    radius: 1.3
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 6
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 7514035301143279329, guid: 83b8efbf8113c4e40a1a54431c3fbe68,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0.6
+    visualOffsetY: 0.5
+    shakePixels: 0
+    effects:
+    - effectKey: 4
+      kind: 0
+      value: 428.5714
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  lastActionKey: 3
+  lastEffectKey: 4
+  bloomActions: []
+  growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
+  awakeningHitPeriod: 4
+  awakeningHitIncrease: 1
+  nameEng: VoidRift
+  bloomIcon: {fileID: 21300000, guid: a743c2d303119784daa1c2bdc6079a76, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
-  prefab: {fileID: 5768236816006599004, guid: 84a065f0fea0f684c9c26bae1ad3ca0b, type: 3}
-  spellKind: 9
-  description: "\uC801\uC774 \uBAA8\uC778 \uACF3\uC758 \uD5C8\uACF5\uC5D0 \uC6D0\uD615
-    \uADE0\uC5F4\uC744 \uC5FD\uB2C8\uB2E4. \uADE0\uC5F4\uBCF4\uB2E4 50% \uB113\uC740
-    \uBC94\uC704\uC758 \uC801\uC744 \uB04C\uC5B4\uB2F9\uAE41\uB2C8\uB2E4. \uADE0\uC5F4
-    \uC548\uC5D0\uC11C \uC9C0\uC18D \uD53C\uD574\uB97C \uC8FC\uACE0, \uB2EB\uD790
-    \uB54C \uD3ED\uBC1C\uD569\uB2C8\uB2E4. \uBCF4\uC2A4\uB294 \uB04C\uC5B4\uB2F9\uAE30\uC9C0
-    \uBABB\uD569\uB2C8\uB2E4."
   basePower: 42
   criticalChance: 10
   bloomCriticalChance: 20
   criticalDamage: 150
-  baseHits: 5
-  radius: 1.3
-  duration: 3
-  tickInterval: 0.6
-  controlDuration: 0.85
-  slowFraction: 0.2
-  secondaryPowerRatio: 4.285714
-  maxTargets: 6
-  castingPrefab: {fileID: 0}
-  secondaryPrefab: {fileID: 7514035301143279329, guid: 83b8efbf8113c4e40a1a54431c3fbe68,
-    type: 3}
   bloomName: "\uBBF8\uC815"
-  bloomDescription: "\uD53C\uD574\uB7C9 +15%. \uC804\uC6A9 \uD6A8\uACFC\uB294 \uC900\uBE44
-    \uC911\uC785\uB2C8\uB2E4."
+  bloomDescription: "\uBC18\uACBD {radius:2} \uC548\uC758 \uC801\uC744 \uB04C\uC5B4\uB2F9\uAE30\uACE0
+    \uADE0\uC5F4 \uC548\uC5D0 {value:1:1}% \uD53C\uD574\uB97C {count:1}\uBC88 \uC90D\uB2C8\uB2E4.
+    \uB2EB\uD790 \uB54C \uD3ED\uBC1C\uD574 {value:3:4}% \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4.
+    \uBCF4\uC2A4\uB294 \uB04C\uC5B4\uB2F9\uAE30\uC9C0 \uBABB\uD569\uB2C8\uB2E4. \uC804\uC6A9
+    \uD6A8\uACFC\uB294 \uC900\uBE44 \uC911\uC785\uB2C8\uB2E4."
   bloomCooldownMultiplier: 1
-  bloomPowerMultiplier: 1.15
-  bloomAreaPowerMultiplier: 0.5
-  bloomControlDuration: 0
-  bloomMaxTargets: 10
-  bloomRadius: 2.1
-  scatterRadius: 3
-  bloomDuration: 3.5
-  bloomGroundRadius: 1.25
-  bloomTickInterval: 0.5
-  bloomSlowFraction: 0.6
-  bloomPrefab: {fileID: 0}
-  bloomCastingPrefab: {fileID: 0}
-  bloomSecondaryPrefab: {fileID: 0}
   sfxName: Charge_Shot_SFX
   sfxLoopName: 
-  effects: []

@@ -16,7 +16,7 @@ namespace KingdomIdle.Balance
 
         /// <summary>완료 보존과 단계 잠금을 적용하기 전의 실제 목표값을 반환한다.</summary>
         public static long Evaluate(QuestDefinition quest, ProgressionState state, QuestCatalog catalog,
-            Func<int, int> equipmentRarity)
+            Func<int, int> equipmentRarity, Func<int, bool> skillAvailable)
         {
             // 잠겨 있어도 카운터는 수집하지만 기간 목표의 달성 권리는 해금 후 생긴다.
             if (quest.IsRepeatable && !state.MainClears.Contains(0x20001000B)) return 0;
@@ -52,7 +52,7 @@ namespace KingdomIdle.Balance
                     return state.Jobs.Values.Count(x => !string.IsNullOrEmpty(x) &&
                         (quest.TargetId == 2 ? x.StartsWith("Elite_", StringComparison.Ordinal) : x != "Spearman"));
                 case eQuestObjectiveType.SkillObtain: return state.MageSkills.Count;
-                case eQuestObjectiveType.SkillEquip: return state.MageSlots.Where(x => x >= 0).Distinct().Count();
+                case eQuestObjectiveType.SkillEquip: return state.MageSlots.Where(skillAvailable).Distinct().Count();
                 case eQuestObjectiveType.SkillEnhance: return best ? state.BestMageTotal : state.MageSkills.Values.Sum(x => x.Enhance);
                 case eQuestObjectiveType.SkillAwaken: return state.MageSkills.Count == 0 ? 0 : state.MageSkills.Values.Max(x => x.Awaken);
                 case eQuestObjectiveType.ReincarnationLevel: return state.ReincarnationLevel;
@@ -63,7 +63,7 @@ namespace KingdomIdle.Balance
                     // 자기 자신과 비활성 정의를 제외하고 달성/수령을 같은 한 건으로 센다.
                     return catalog.Definitions.Count(x => x.Category == quest.Category && x.ObjectiveType != eQuestObjectiveType.QuestAllClear &&
                         (state.Claims.Contains(QuestEconomy.Key(x, state)) || state.PendingQuests.ContainsKey(QuestEconomy.Key(x, state)) ||
-                         Evaluate(x, state, catalog, equipmentRarity) >= x.RequiredCount));
+                         Evaluate(x, state, catalog, equipmentRarity, skillAvailable) >= x.RequiredCount));
                 default: return 0;
             }
         }

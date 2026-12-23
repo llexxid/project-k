@@ -15,14 +15,14 @@ namespace KingdomIdle.Combat
         private Vector3 _start, _destination;
         private float _elapsed, _duration, _arc, _angleOffset, _spinSpeed;
         private bool _flying;
-        private AttackSnapshot _attack;
+        private MonsterAttackCast _attack;
         private CombatSet _set;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset() => Pools.Clear();
 
         internal static void Launch(GameObject prefab, Monster owner, Player target, Vector3 start, float speed,
-            float arc, float angleOffset, in AttackSnapshot attack, CombatSet set)
+            float arc, float angleOffset, in MonsterAttackCast attack, CombatSet set)
         {
             if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
@@ -72,7 +72,7 @@ namespace KingdomIdle.Combat
             if (Vector2.Distance(_target.transform.position + Vector3.up * .35f, _destination) <= .48f)
             {
                 CombatDiagnostics.Record("projectile-hit", this, _target);
-                _target.TakeHit(_attack, out _);
+                _attack.Apply(_owner, _target, _targetGeneration, _set);
             }
             else CombatDiagnostics.Record("projectile-miss",this,_target);
             Release();
@@ -80,7 +80,7 @@ namespace KingdomIdle.Combat
 
         private void Release()
         {
-            _flying = false; _owner = null; _target = null; _set = default;
+            _flying = false; _owner = null; _target = null; _attack = default; _set = default;
             gameObject.SetActive(false);
             if (_prefab != null && Pools.TryGetValue(_prefab, out var pool)) pool.Push(this);
         }

@@ -31,6 +31,7 @@ namespace KingdomIdle.Ads
 
         public static void Show(string adUnitId, Action<RewardedAdResult, string> onFinished)
         {
+            if (Scripts.Core.Manager.NetworkManager.ContentStopped) return;
             if (onFinished == null) throw new ArgumentNullException(nameof(onFinished));
             if (string.IsNullOrWhiteSpace(adUnitId))
             {
@@ -136,11 +137,11 @@ namespace KingdomIdle.Ads
             if (IsCurrent(request)) Finish(RewardedAdResult.Failed, "광고 준비 시간이 초과되었습니다. 다시 시도해 주세요.");
         }
 
-        private bool IsCurrent(int request) => !_destroyed && _busy && _request == request;
+        private bool IsCurrent(int request) => !Scripts.Core.Manager.NetworkManager.ContentStopped && !_destroyed && _busy && _request == request;
 
         private void Finish(RewardedAdResult result, string error)
         {
-            if (!_busy) return;
+            if (!_busy || Scripts.Core.Manager.NetworkManager.ContentStopped) return;
             var completion = _completion;
             _completion = null;
             _busy = _showing = false;

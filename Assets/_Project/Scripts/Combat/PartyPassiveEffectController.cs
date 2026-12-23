@@ -108,52 +108,91 @@ namespace KingdomIdle.Combat
             else _current.Completed += notify;
         }
 
-        private static (int id, decimal attack, decimal health) Aura(string job) => job switch
+        private static JobData[] Jobs(IReadOnlyList<Player> members)
         {
-            "Knight" or "Elite_Knight" => ((int)eJobCode.Knight, 0m, .10m),
-            "Mage" or "Elite_Mage" => ((int)eJobCode.Mage, .05m, .05m),
-            _ => default
-        };
+            var jobs = new JobData[Slots];
+            for (int i = 0; i < Slots && i < members.Count; i++)
+                if (members[i] != null) jobs[i] = members[i].playerStatus.AppliedJob;
+            return jobs;
+        }
+
+        private static bool Managed(StatusEffectInstance item) =>
+            item.SourceKind == EffectSource.PartyAura ||
+            item.SourceKind == EffectSource.Passive && item.EffectKey > 0 && item.SkillId is >= 1000 and < 2000;
+
+        private static bool SameContribution(StatusEffectInstance current, StatusEffectDefinition next, EffectContext source)
+        {
+            var old = current.Definition;
+            if (current.SourceId != source.SourceId || current.Strength != source.Strength ||
+                old.SourceKind != next.SourceKind || old.SkillId != next.SkillId || old.EffectKey != next.EffectKey ||
+                old.StatusGuid != next.StatusGuid || old.Policy != next.Policy || old.Status != next.Status ||
+                old.Actions.Count != next.Actions.Count) return false;
+            for (int i = 0; i < old.Actions.Count; i++)
+                if (!old.Actions[i].Equals(next.Actions[i])) return false;
+            return true;
+        }
 
         public static void Refresh()
         {
             var members = UserManager.Instance?.GetPlayers();
             if (members == null || members.Count == 0) return;
             using var change = BeginChange();
-            foreach (var target in members)
+            var jobs = Jobs(members);
+            for (int i = 0; i < members.Count; i++)
+                if (members[i] != null && !Refresh(members[i].Combatant, jobs, i)) return;
+        }
+
+        internal static bool Refresh(Combatant actor, JobData[] jobs, int target)
+        {
+            var pending = new List<(StatusEffectDefinition effect, EffectContext context)>(Slots);
+            for (int slot = 0; slot < jobs.Length; slot++)
             {
-                if (target == null) continue;
-                var actor = target.Combatant;
-                var effects = actor.Effects;
-                for (int slot = 0; slot < Slots; slot++)
+                var job = jobs[slot];
+                if (job == null) continue;
+                for (int s = 0; s < job.skills.Length; s++)
                 {
-                    var aura = slot < members.Count ? Aura(members[slot]?.playerStatus.JobName) : default;
-                    StatusEffectInstance previous = null;
-                    var active = effects.ActiveEffects;
-                    for (int i = 0; i < active.Count; i++)
+                    var skill = job.skills[s];
+                    if (skill == null || skill.Use == SkillUse.Active || Array.IndexOf(job.skills, skill) != s) continue;
+                    bool party = skill.Use == SkillUse.PartyPassive;
+                    if (!party && slot != target) continue;
+                    var source = party ? EffectSource.PartyAura : EffectSource.Passive;
+                    foreach (var action in skill.actions)
+                    foreach (var effect in action.effects)
                     {
-                        var item = active[i];
-                        if (item.SourceKind == EffectSource.PartyAura && item.SourceId == slot && !item.Removed)
-                        { previous = item; break; }
+                        if (effect.kind != SkillEffectKind.Status || effect.status == null) continue;
+                        var definition = effect.status.Capture(source, skill.SkillId, effect, default, 0, out var strength);
+                        if (definition != null) pending.Add((definition, new EffectContext(slot, strength: strength)));
                     }
-                    if ((previous?.SkillId ?? 0) == aura.id) continue;
-                    if (!Prepare(actor)) return;
-                    if (previous != null) effects.Remove(previous.InstanceId);
-                    if (aura.id != 0) effects.ApplyPassive(EffectSource.PartyAura, aura.id, slot, aura.attack, aura.health);
                 }
             }
+
+            // 공급자와 효과 키가 같은 기여는 유지한다. 사망은 편성 변경이 아니다.
+            var effects = actor.Effects;
+            var active = effects.ActiveEffects;
+            List<long> removed = null;
+            for (int i = active.Count - 1; i >= 0; i--)
+            {
+                var item = active[i];
+                if (item.Removed || !Managed(item)) continue;
+                int match = pending.FindIndex(p => SameContribution(item, p.effect, p.context));
+                if (match >= 0) pending.RemoveAt(match);
+                else (removed ??= new List<long>()).Add(item.InstanceId);
+            }
+            if (removed == null && pending.Count == 0) return true;
+            if (!actor.Changing && !Prepare(actor)) return false;
+            if (removed != null)
+                foreach (var id in removed) effects.Remove(id);
+            foreach (var entry in pending) effects.Apply(entry.effect, entry.context);
+            return true;
         }
 
         public static CombatStatValues Preview(Player player, JobData job)
         {
             var members = UserManager.Instance.GetPlayers();
-            decimal attack = 0m, health = 0m;
+            var jobs = Jobs(members);
+            int target = -1;
             for (int i = 0; i < members.Count && i < Slots; i++)
-            {
-                var aura = Aura(members[i] == player ? job.jobName : members[i]?.playerStatus.JobName);
-                attack += aura.attack;
-                health += aura.health;
-            }
+                if (members[i] == player) { jobs[i] = job; target = i; break; }
             var input = player.Combatant.Stats.Input;
             PlayerStatus.SetJobInput(ref input, job);
             var weapon = player.PlayerEquipmentManager?.GetSlotEquipment(eEquipmentSlot.Weapon);
@@ -162,7 +201,23 @@ namespace KingdomIdle.Combat
                 input.EquipmentAttack -= weapon.GetFinalAtk();
                 input.EquipmentHealth -= weapon.GetFinalMaxHP();
             }
-            return player.Combatant.Stats.Preview(input, attack, health);
+            return Preview(player.Combatant, input, jobs, target);
+        }
+
+        internal static CombatStatValues Preview(Combatant actor, in CombatStatInput input, JobData[] jobs, int target)
+        {
+            // 실제 전투원의 체력·주기·이벤트는 건드리지 않고 상시 효과만 다시 선정한다.
+            var preview = new Combatant();
+            preview.Initialize(input);
+            using (preview.BeginPermanentChange())
+            {
+                foreach (var item in actor.Effects.ActiveEffects)
+                    if (item.Permanent && !item.Removed && !Managed(item))
+                        preview.Effects.Apply(item.Definition,
+                            new EffectContext(item.SourceId, item.SourceGeneration, item.Strength, item.Style));
+                Refresh(preview, jobs, target);
+            }
+            return preview.Stats.Profile;
         }
     }
 }

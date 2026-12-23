@@ -2,6 +2,21 @@ using System;
 
 namespace KingdomIdle.Balance
 {
+    [Serializable]
+    public struct MageGrowthRates
+    {
+        public float enhancePowerPercent, awakeningPowerPercent;
+        public float enhanceAttackPercent, awakeningAttackPercent;
+        public float awakeningCooldownPercent;
+
+        public static readonly MageGrowthRates Default = new()
+        {
+            enhancePowerPercent = 4, awakeningPowerPercent = 5,
+            enhanceAttackPercent = .5f, awakeningAttackPercent = 2.5f,
+            awakeningCooldownPercent = 2
+        };
+    }
+
     /// <summary>Beta 2026-09-13. Pure decimal calculations shared by gameplay, previews and validation.</summary>
     public static class BalanceMath
     {
@@ -12,7 +27,7 @@ namespace KingdomIdle.Balance
         private static readonly long[] RubyCosts = Costs(20m, 1.08m, RubyCap);
         private static readonly long[] ExperienceCosts = Costs(100m, 1.04m, AccountCap - 1);
         private static readonly decimal[] GoldMultipliers = Powers(1.025m, GoldCap);
-        private static readonly decimal[] MageMultipliers = Powers(1.04m, MageCap);
+        private static readonly decimal[] MageMultipliers = Powers(1m + (decimal)MageGrowthRates.Default.enhancePowerPercent / 100m, MageCap);
 
         public static decimal Pow(decimal value, int exponent)
         {
@@ -70,14 +85,31 @@ namespace KingdomIdle.Balance
                 (1m + aura + AccountRate(accountLevel) + ReincarnationRate(reincarnationLevel)) * additive * multiplier));
         public static long Damage(long attack, decimal multiplier) => Math.Max(1, Round(checked(attack * multiplier)));
         public static long WeaponAttack(long basis, int level) => checked(basis + Floor(basis * .10m * level));
-        public static long MageDamage(long basis, int enhance, int awaken)
-            => Round(basis * MageMultipliers[Clamp(enhance, 0, MageCap)] * (1m + .05m * Clamp(awaken, 0, 10)));
-        public static decimal MageAttackCoefficient(long basis, int enhance, int awaken)
-            => basis / 400m * (1m + .005m * Clamp(enhance, 0, MageCap) + .025m * Clamp(awaken, 0, 10));
-        public static long MageDamage(long basis, int enhance, int awaken, long partyAttack)
-            => checked(MageDamage(basis, enhance, awaken) + Round(Math.Max(0, partyAttack) * MageAttackCoefficient(basis, enhance, awaken)));
-        public static decimal MageInterval(decimal basis, int awaken) => Math.Max(1m, basis * (1m - .02m * Clamp(awaken, 0, 10)));
-        public static int MageHits(int basis, int awaken, bool persistent) => basis + (Clamp(awaken, 0, 10) / 4) * (persistent ? 2 : 1);
+        public static long MageDamage(long basis, int enhance, int awaken, long partyAttack = 0, MageGrowthRates? growth = null)
+        {
+            var rates = growth ?? MageGrowthRates.Default;
+            int level = Clamp(enhance, 0, MageCap);
+            decimal multiplier = rates.enhancePowerPercent == MageGrowthRates.Default.enhancePowerPercent
+                ? MageMultipliers[level] : Pow(1m + (decimal)rates.enhancePowerPercent / 100m, level);
+            long power = Round(basis * multiplier * (1m + (decimal)rates.awakeningPowerPercent / 100m * Clamp(awaken, 0, 10)));
+            // 기본 위력과 공격력 기여분은 각각 반올림한다.
+            return checked(power + Round(Math.Max(0, partyAttack) * MageAttackCoefficient(basis, level, awaken, rates)));
+        }
+
+        public static decimal MageAttackCoefficient(long basis, int enhance, int awaken, MageGrowthRates rates) =>
+            basis / 400m * (1m + (decimal)rates.enhanceAttackPercent / 100m * Clamp(enhance, 0, MageCap)
+                + (decimal)rates.awakeningAttackPercent / 100m * Clamp(awaken, 0, 10));
+
+        public static decimal MageInterval(decimal basis, int awaken, MageGrowthRates? growth = null) =>
+            Math.Max(1m, basis * (1m - (decimal)(growth ?? MageGrowthRates.Default).awakeningCooldownPercent / 100m * Clamp(awaken, 0, 10)));
+
+        public static int MageHits(int basis, int awaken, int period, int increase)
+        {
+            if (increase == 0) return basis;
+            if (period <= 0 || increase < 0) throw new ArgumentOutOfRangeException(period <= 0 ? nameof(period) : nameof(increase));
+            return checked(basis + Clamp(awaken, 0, 10) / period * increase);
+        }
+
         public static void GainExperience(ref int level, ref long exp, long amount)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));

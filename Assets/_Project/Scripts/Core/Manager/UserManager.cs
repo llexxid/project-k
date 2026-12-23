@@ -26,9 +26,7 @@ namespace Scripts.Core
 		private long _refreshLocalGeneration = -1;
 		internal User CurrentUser => _user;
 
-		//ForTest
-		[SerializeField]
-		GameObject playerPrefab;
+		private GameObject playerPrefab => RemoteSkillContent.PlayerPrefab;
 		List<CharacterDataQuery> _characterDataFromServer;
 		List<Protocol.Message.Dto.ItemCode> _inventoryDataFromServer;
 		List<JobTreeQuery> _jobTreeDataFromServer;
@@ -491,7 +489,7 @@ namespace Scripts.Core
 
 		private static int ClampLevel(ulong level) => (int)Math.Min(15UL, level);
 
-		/// <summary>서버가 돌려준 마탑 상태를 플레이어 상태에 그대로 쓴다. 보유 스킬·슬롯을 통째로 교체한다(로컬 카탈로그에 없는 id 6·8은 건너뜀).</summary>
+		/// <summary>서버의 보유 스킬과 슬롯을 현재 등록 목록과 무관하게 보존한다.</summary>
 		public static void ApplyMageTower(ProgressionState s, MageTowerStateDTO state)
 		{
 			if (state == null) return;
@@ -501,9 +499,9 @@ namespace Scripts.Core
 				foreach (var skill in state.Skills)
 				{
 					if (skill == null) continue;
-					if (!KingdomIdle.MageTower.MageSkillRules.IsAvailable(skill.SkillId))
+					if (!KingdomIdle.MageTower.MageSkillRules.IsStoredId(skill.SkillId))
 					{
-						Debug.LogWarning($"[PlayerData] 마탑 스킬 {skill.SkillId}은 클라이언트 카탈로그에 없어 건너뛴다.");
+						Debug.LogWarning($"[PlayerData] 마탑 스킬 {skill.SkillId}은 저장 범위를 벗어나 건너뛴다.");
 						continue;
 					}
 					int awaken = Math.Min(10, Math.Max(0, skill.AwakeningLevel));
@@ -943,11 +941,11 @@ namespace Scripts.Core
                     if (_skillTreeDataFromServer != null) foreach(var skill in _skillTreeDataFromServer)
                     {
                         int id = (int)skill.GetSkillId();
-                        if (KingdomIdle.MageTower.MageTowerManager.Instance?.GetSkillById(id) == null) continue;
+                        if (!KingdomIdle.MageTower.MageSkillRules.IsStoredId(id)) continue;
                         state.MageSkills[id] = new MageSave { Enhance = System.Math.Min(100,(int)skill.GetEnchantCount()), Awaken = System.Math.Min(10,(int)skill.GetAwakeningCount()), Fragments = (int)skill.GetSkillAmount(), Spent = 0 };
                     }
                     long[] mageClears={0x200010005,0x200020003,0x200030003};
-                    for(int id=0;id<3;id++) if(state.HighestMainClear >= mageClears[id] && !state.MageSkills.ContainsKey(id))
+                    for(int id=0;id<3;id++) if(state.HighestMainClear >= mageClears[id] && KingdomIdle.MageTower.MageSkillRules.IsAvailable(id) && !state.MageSkills.ContainsKey(id))
                     { state.MageSkills[id]=new MageSave();int slot=System.Array.IndexOf(state.MageSlots,-1);if(slot>=0)state.MageSlots[slot]=id; }
                     state.Modules["mage-imported"] = "1";
                 }

@@ -53,12 +53,18 @@ public class StageSpawnController
             var entry = _queue.Peek();
             _locations.TryGetPos(UnityEngine.Random.Range(0, _locations.GetLocationCount()), out Vector2 position);
             position = CombatViewport.Spawn(position, entry.IsBoss);
-            MonsterSpawner.Instance.SpawnMonster(entry.MonsterType, 1, position, Quaternion.identity, out var monster);
+            var spawner = MonsterSpawner.Instance;
+            var monster = spawner.AllocateMonster(entry.MonsterType, position, Quaternion.identity, out var info);
             if (monster == null) throw new InvalidOperationException("Stage monster resource unavailable: " + entry.MonsterType);
-            if (_spawned == 0 && _session.LastKillSequence == 0 && !BattleEconomy.Begin(_session)) { MonsterSpawner.Instance.ReleaseMonster(monster.Type,monster); throw new InvalidOperationException("Battle could not be committed."); }
-            bool boss = entry.IsBoss;
-            monster.ApplyBalance(entry.Combat.Numbers, boss, entry.IsRanged, d.Type == eStageType.GoldDungeon, entry.Combat.MoveSpeed, entry.Combat.AttackIntervalSec, entry.Combat.Defense);
-            _session.RegisterMonster(monster); if (boss) _boss = monster;
+            if (_spawned == 0 && _session.LastKillSequence == 0 && !BattleEconomy.Begin(_session))
+            {
+                spawner.ReleaseMonster(entry.MonsterType, monster);
+                throw new InvalidOperationException("Battle could not be committed.");
+            }
+            monster.Init(entry, info._dropTableNumber, d.Type == eStageType.GoldDungeon);
+            HpBarManager.Instance?.Bind(monster);
+            _session.RegisterMonster(monster);
+            if (monster.IsBalanceBoss) _boss = monster;
             _queue.Dequeue(); _spawned++; _wait = 0;
             if (d.Encounter.ResetTimerPerEnemy) _session.SetTimeLimit(d.TimeLimitSec);
         }
