@@ -25,7 +25,7 @@ namespace KingdomIdle.EditorTools
             var mage = s as MageTowerSkillSO;
             using (new EditorGUILayout.VerticalScope(SectionStyle))
             {
-                EditorGUILayout.LabelField(mage != null ? "기본 정보 · 두 형태 공통" : "기본 정보", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("일반형", EditorStyles.boldLabel);
                 DrawBasics(s, mage);
             }
             if (!split) DrawDescription();

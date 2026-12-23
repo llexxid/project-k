@@ -67,7 +67,7 @@ namespace KingdomIdle.EditorTools
                         Repaint();
                     }
                 }
-                EditorGUILayout.LabelField("숫자만 바뀝니다. 초, 회, % 등 단위는 직접 적어 주세요.", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("초, 회, % 등 단위는 직접 적어 주세요.", EditorStyles.wordWrappedMiniLabel);
             }
             if (edited != display)
             {
@@ -83,7 +83,7 @@ namespace KingdomIdle.EditorTools
                 return;
             }
             EditorGUILayout.Space(8);
-            EditorGUILayout.LabelField("게임에 보이는 설명", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("인게임 설명 미리보기", EditorStyles.boldLabel);
             if (_bloom && string.IsNullOrWhiteSpace(mage.bloomDescription))
                 EditorGUILayout.LabelField("개화 설명을 비우면 일반형 문구를 사용합니다.", EditorStyles.wordWrappedMiniLabel);
             string preview = SkillDescription.Format(_skill, _bloom, _testEnhance, _testAwakening, party, job);
