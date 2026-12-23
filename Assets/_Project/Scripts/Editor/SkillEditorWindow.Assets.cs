@@ -21,6 +21,11 @@ namespace KingdomIdle.EditorTools
 
         private void DrawAssignment()
         {
+            if (_original is MageTowerSkillSO && AssetDatabase.GetLabels(_original).Contains("SkillTestOnly"))
+            {
+                EditorGUILayout.HelpBox("에디터 전용 시험 스킬입니다. 배포용 마탑 목록에는 추가하지 않습니다.", MessageType.Info);
+                return;
+            }
             _assign = EditorGUILayout.Foldout(_assign, "배정 · 저장한 원본 사용", true);
             if (!_assign) return;
             if (_original is MageTowerSkillSO)

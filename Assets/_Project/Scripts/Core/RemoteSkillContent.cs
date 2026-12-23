@@ -7,6 +7,11 @@ using KingdomIdle.MageTower;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Build.DataBuilders;
+#endif
 
 namespace Scripts.Core
 {
@@ -25,7 +30,7 @@ namespace Scripts.Core
 #if UNITY_EDITOR
         // 타이틀을 거치지 않는 격리 전투도 같은 제작 에셋을 읽는다.
         private static T Local<T>(string path) where T : UnityEngine.Object =>
-            UnityEditor.AssetDatabase.LoadAssetAtPath<T>(path);
+            AssetDatabase.LoadAssetAtPath<T>(path);
         internal static JobDatabase Jobs => _jobs != null ? _jobs :
             Local<JobDatabase>("Assets/_Project/Scripts/Player/Job/SO/JobDatabase.asset");
         internal static GameObject PlayerPrefab => _player != null ? _player :
@@ -37,8 +42,14 @@ namespace Scripts.Core
 
         internal static void PrepareEditor()
         {
+            if (AddressableAssetSettingsDefaultObject.Settings.ActivePlayModeDataBuilder is not BuildScriptFastMode)
+                throw new InvalidOperationException("Addressables에서 Use Asset Database를 선택한 뒤 다시 실행하세요.");
             Reset();
-            Register(Jobs, EditorRegistry, StatusRules, PlayerPrefab);
+            // 시험 스킬은 플레이 세션의 사본에만 추가한다. 서버 추출과 번들 빌드는 원본을 사용한다.
+            _registry = UnityEngine.Object.Instantiate(EditorRegistry);
+            foreach (string guid in AssetDatabase.FindAssets("t:MageTowerSkillSO l:SkillTestOnly", new[] { "Assets/MageTower/Editor" }))
+                _registry.skills.Add(Local<MageTowerSkillSO>(AssetDatabase.GUIDToAssetPath(guid)));
+            Register(Jobs, _registry, StatusRules, PlayerPrefab);
         }
 #else
         internal static JobDatabase Jobs => _jobs;
@@ -127,15 +138,6 @@ namespace Scripts.Core
             if (registry.skills == null) throw new InvalidOperationException(MageKey);
             foreach (var skill in registry.skills) Check(skill);
 
-#if UNITY_EDITOR
-            // Android 번들의 기본 스프라이트 재질은 왕국군과 스킬 연출이 공유한다.
-            // 에디터 GPU에서 지원하지 않는 경우에만 같은 내장 셰이더를 다시 연결한다.
-            if (player.TryGetComponent<SpriteRenderer>(out var renderer) &&
-                renderer.sharedMaterial is { shader: { name: "Sprites/Default", isSupported: false } } material &&
-                string.IsNullOrEmpty(UnityEditor.AssetDatabase.GetAssetPath(material)) &&
-                Shader.Find("Sprites/Default") is { isSupported: true } editorShader)
-                material.shader = editorShader;
-#endif
             MageSkillRules.Bind(registry.skills);
             _jobs = jobs;
             _registry = registry;
@@ -149,6 +151,9 @@ namespace Scripts.Core
         {
             Application.quitting -= Reset;
             _hash = null;
+#if UNITY_EDITOR
+            if (_registry != null && !EditorUtility.IsPersistent(_registry)) UnityEngine.Object.Destroy(_registry);
+#endif
             _registry = null;
             _jobs = null;
             _rules = null;

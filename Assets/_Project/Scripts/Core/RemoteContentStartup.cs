@@ -36,10 +36,6 @@ namespace Scripts.Core
                 {
                     var locator = await Complete(Addressables.InitializeAsync(false), cancellationToken);
                     var info = Addressables.GetLocatorInfo(locator);
-#if UNITY_EDITOR
-                    if (info == null || !info.CanUpdateContent)
-                        Debug.LogWarning("실제 CCD 검증에는 Addressables의 Use Existing Build와 호환 빌드가 필요합니다.");
-#endif
                     if (info == null || !info.CanUpdateContent)
                         throw new RemoteContentStartupException(true);
 

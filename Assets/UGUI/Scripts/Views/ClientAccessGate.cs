@@ -144,15 +144,21 @@ namespace KingdomIdle.UGUI
         {
             _retry.gameObject.SetActive(false);
             _title.text = Localize("리소스 확인", "Checking resources");
-            _message.text = Localize("다운로드할 리소스를 확인하고 있습니다.", "Checking for resource downloads.");
+            _message.text = Localize("게임 리소스를 확인하고 있습니다.", "Checking game resources.");
             try
             {
                 var network = NetworkManager.Instance;
-                if (!await CheckServer(true, "") || !IsCurrent) return false;
-                string version = await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
+                string version = await CheckServer(true, "");
+                if (version == null || !IsCurrent) return false;
+#if UNITY_EDITOR
+                // 로컬 에셋에는 CCD 버전이 없다. 준비 전 서버가 요구한 버전으로 다시 확인한다.
+                RemoteSkillContent.PrepareEditor();
+#else
+                version = await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
                 if (!IsCurrent) return false;
+#endif
                 if (!RemoteSkillContent.Ready) throw new RemoteContentStartupException(true);
-                if (!await CheckServer(false, version) || !IsCurrent) return false;
+                if (await CheckServer(false, version) == null || !IsCurrent) return false;
                 network.ContentVersion = version;
                 return true;
             }
@@ -168,27 +174,32 @@ namespace KingdomIdle.UGUI
                 _panel.gameObject.SetActive(true);
                 _dim.color = UguiTheme.DimHeavy;
                 _title.text = Localize("리소스 준비 실패", "Resources unavailable");
+#if UNITY_EDITOR
+                _message.text = "에디터의 로컬 리소스를 확인해 주세요.\n" + ex.Message;
+#else
                 _message.text = ex is RemoteContentStartupException { CheckingCatalog: true }
                     ? Localize("리소스 업데이트를 확인하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
                         "Could not check for resource updates.\nCheck your internet connection and try again.")
                     : Localize("리소스를 다운로드하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
                         "Could not download resources.\nCheck your internet connection and try again.");
+#endif
                 _retryLabel.text = Localize("다시 시도", "Retry");
                 return false;
             }
         }
 
-        private async Task<bool> CheckServer(bool beforeDownload, string version)
+        private async Task<string> CheckServer(bool beforeDownload, string version)
         {
             var result = await NetworkManager.Instance.CheckContentAccessAsync(beforeDownload, version);
-            if (!IsCurrent) return false;
-            if (result.Allowed && (beforeDownload || result.RequiredContentVersion == version)) return true;
+            if (!IsCurrent) return null;
+            if (result.Allowed && (beforeDownload || result.RequiredContentVersion == version))
+                return result.RequiredContentVersion;
             _panel.gameObject.SetActive(true);
             _progress.gameObject.SetActive(false);
             _title.text = result.ErrorCode == 1100 ? "서버 점검" : "접속 확인";
             _message.text = result.Allowed ? "리소스 버전을 다시 확인해 주세요." : result.DisplayMessage;
             _retryLabel.text = Localize("다시 확인", "Check again");
-            return false;
+            return null;
         }
 
         private async UniTask ConfirmDownload(long total)
