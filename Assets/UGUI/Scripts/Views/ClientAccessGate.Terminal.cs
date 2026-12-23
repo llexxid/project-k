@@ -7,7 +7,7 @@ namespace KingdomIdle.UGUI
 {
     public sealed partial class ClientAccessGate
     {
-        internal static ClientAccessGate ShowTerminal(string message)
+        internal static ClientAccessGate ShowTerminal(ContentAccessResult reason)
         {
             var host = UIManager.Instance;
             // 보상 로딩이 LayerOverlays의 자식 입력을 잠가도 확인 버튼은 별도로 동작한다.
@@ -22,14 +22,20 @@ namespace KingdomIdle.UGUI
             gate._host = host;
             gate._isCurrent = () => NetworkManager.ContentStopped;
             gate.BuildView(host.Catalog);
-            gate._title.text = "서버 점검";
+            gate._title.text = reason.DisplayTitle;
             gate._message.richText = false;
-            gate._message.text = message;
+            gate._message.text = reason.DisplayMessage;
             gate._update.gameObject.SetActive(false);
-            gate._retryLabel.text = "확인";
-            gate._retryLabel.color = UguiTheme.InfoInk;
-            gate._retry.onClick.RemoveAllListeners();
-            gate._retry.onClick.AddListener(() =>
+            gate.SetQuitAction();
+            return gate;
+        }
+
+        private void SetQuitAction()
+        {
+            _retryLabel.text = "종료";
+            _retryLabel.color = UguiTheme.InfoInk;
+            _retry.onClick.RemoveAllListeners();
+            _retry.onClick.AddListener(() =>
             {
 #if UNITY_EDITOR
                 UnityEditor.EditorApplication.isPlaying = false;
@@ -37,7 +43,6 @@ namespace KingdomIdle.UGUI
                 Application.Quit();
 #endif
             });
-            return gate;
         }
     }
 }

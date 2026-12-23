@@ -117,11 +117,6 @@ namespace KingdomIdle.UGUI
                 {
                     case ClientAccessState.Allowed:
                         return true;
-                    case ClientAccessState.Maintenance:
-                        _title.text = "서버 점검 중";
-                        _message.text = string.IsNullOrWhiteSpace(policy.Message)
-                            ? "서버 점검 중입니다.\n잠시 후 다시 시도해 주세요." : policy.Message;
-                        break;
                     case ClientAccessState.UpdateRequired:
                         _title.text = "업데이트 안내";
                         _message.text = $"새 버전으로 업데이트해 주세요.\n\n현재 버전 {Application.version}\n최소 지원 버전 {policy.MinimumVersion}";
@@ -148,19 +143,23 @@ namespace KingdomIdle.UGUI
             try
             {
                 var network = NetworkManager.Instance;
-                string version = await CheckServer(true, "");
-                if (version == null || !IsCurrent) return false;
-#if UNITY_EDITOR
-                // 로컬 에셋에는 CCD 버전이 없다. 준비 전 서버가 요구한 버전으로 다시 확인한다.
-                RemoteSkillContent.PrepareEditor();
-#else
-                version = await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
+                var result = await VerifyAsync(network.CheckContentAccessAsync, PrepareContent, WaitForUpdate,
+                    () => IsCurrent, () => Time.realtimeSinceStartupAsDouble);
                 if (!IsCurrent) return false;
-#endif
-                if (!RemoteSkillContent.Ready) throw new RemoteContentStartupException(true);
-                if (await CheckServer(false, version) == null || !IsCurrent) return false;
-                network.ContentVersion = version;
-                return true;
+                if (result.Allowed)
+                {
+                    network.ContentVersion = result.RequiredContentVersion;
+                    return true;
+                }
+                ShowAccessMessage(result.DisplayTitle, result.DisplayMessage);
+                return false;
+            }
+            catch (ChannelChangedException)
+            {
+                if (!IsCurrent) return false;
+                ShowAccessMessage("재시작 안내", "계정의 리소스가 달라졌습니다. 게임을 종료한 뒤 다시 실행해 주세요.");
+                SetQuitAction();
+                return false;
             }
             catch (OperationCanceledException) when (!IsCurrent || _lifetime.IsCancellationRequested)
             {
@@ -188,18 +187,64 @@ namespace KingdomIdle.UGUI
             }
         }
 
-        private async Task<string> CheckServer(bool beforeDownload, string version)
+        private void ShowAccessMessage(string title, string message)
         {
-            var result = await NetworkManager.Instance.CheckContentAccessAsync(beforeDownload, version);
-            if (!IsCurrent) return null;
-            if (result.Allowed && (beforeDownload || result.RequiredContentVersion == version))
-                return result.RequiredContentVersion;
             _panel.gameObject.SetActive(true);
             _progress.gameObject.SetActive(false);
-            _title.text = result.ErrorCode == 1100 ? "서버 점검" : "접속 확인";
-            _message.text = result.Allowed ? "리소스 버전을 다시 확인해 주세요." : result.DisplayMessage;
+            _dim.color = UguiTheme.DimHeavy;
+            _title.text = title;
+            _message.text = message;
             _retryLabel.text = Localize("다시 확인", "Check again");
-            return null;
+        }
+
+        private UniTask<string> PrepareContent(ContentAccessResult before)
+        {
+#if UNITY_EDITOR
+            if (before.Channel != "Test") throw new InvalidOperationException("에디터에서는 시험 계정으로 접속하세요.");
+            RemoteSkillContent.PrepareEditor();
+            if (!RemoteSkillContent.Ready) throw new RemoteContentStartupException(true);
+            return UniTask.FromResult(before.RequiredContentVersion);
+#else
+            return RemoteContentStartup.PrepareAsync(before.Channel, ConfirmDownload, ShowProgress, _lifetime.Token);
+#endif
+        }
+
+        private UniTask WaitForUpdate(double seconds)
+        {
+            ShowAccessMessage("리소스 확인", "리소스 업데이트를 기다리고 있습니다. 잠시 후 자동으로 다시 확인합니다.");
+            _retry.gameObject.SetActive(false);
+            return UniTask.Delay(TimeSpan.FromSeconds(seconds), ignoreTimeScale: true, cancellationToken: _lifetime.Token);
+        }
+
+        internal static async UniTask<ContentAccessResult> VerifyAsync(
+            Func<bool, string, Task<ContentAccessResult>> check, Func<ContentAccessResult, UniTask<string>> prepare,
+            Func<double, UniTask> delay, Func<bool> current, Func<double> now)
+        {
+            double start = 0;
+            for (int retry = 0; current();)
+            {
+                var before = await check(true, "");
+                if (!current()) break;
+                if (!before.Allowed) return before;
+                string version = await prepare(before);
+                if (!current()) break;
+                var after = await check(false, version);
+                if (!current()) break;
+                if (after.Allowed)
+                {
+                    RemoteContentStartup.CheckChannel(before.Channel, after.Channel);
+                    if (before.RequiredContentVersion == version && after.RequiredContentVersion == version) return after;
+                }
+                else if (after.ErrorCode != 1101) return after;
+
+                // 전파 지연만 최초 불일치 이후 5초 간격으로 재확인한다. 느린 요청이 지난 회차는 건너뛴다.
+                if (retry == 0) start = now();
+                double elapsed = now() - start;
+                do { retry++; } while (retry <= 6 && retry * 5 < elapsed);
+                if (retry > 6) return ContentAccessResult.RetryLater();
+                await delay(retry * 5 - elapsed);
+            }
+            throw new OperationCanceledException();
         }
 
         private async UniTask ConfirmDownload(long total)

@@ -16,19 +16,33 @@ namespace Scripts.Core.Manager
         public string Message { get; private set; } = "서버 접속 상태를 확인할 수 없습니다. 다시 시도해 주세요.";
         public long ExpectedEndUtc { get; private set; }
         public string RequiredContentVersion { get; private set; }
+        public string Channel { get; private set; }
         public bool Allowed => ErrorCode == 0;
         internal bool Terminal => ErrorCode is 1100 or 1101;
+        internal string DisplayTitle => ErrorCode switch
+        {
+            1100 => "서버 점검",
+            1101 => "콘텐츠 업데이트",
+            _ => "접속 확인"
+        };
         public string DisplayMessage => ExpectedEndUtc > 0 && ExpectedEndUtc <= 253402300799L
             ? $"{Message}\n예상 종료 시각  {DateTimeOffset.FromUnixTimeSeconds(ExpectedEndUtc).ToLocalTime():yyyy-MM-dd HH:mm zzz}"
             : Message;
+
+        internal static ContentAccessResult RetryLater() => new()
+        {
+            ErrorCode = 1101, Message = "리소스 업데이트가 아직 반영되지 않았습니다. 잠시 후 다시 확인해 주세요."
+        };
 
         internal static ContentAccessResult Read(JObject body)
         {
             if (body == null) return new();
             var required = body["RequiredContentVersion"];
             var version = required?.Type == JTokenType.String ? (string)required : null;
-            if (body.Property("ErrorCode") == null && !string.IsNullOrWhiteSpace(version))
-                return new() { ErrorCode = 0, Message = "", RequiredContentVersion = version };
+            var channel = body["Channel"]?.Type == JTokenType.String ? (string)body["Channel"] : null;
+            if (body.Property("ErrorCode") == null && channel is "Remote" or "Test" &&
+                Guid.TryParseExact(version, "N", out var id) && id != Guid.Empty)
+                return new() { ErrorCode = 0, Message = "", Channel = channel, RequiredContentVersion = version };
             if (body["ErrorCode"]?.Type != JTokenType.Integer ||
                 !int.TryParse(body["ErrorCode"].ToString(), out int code) || code is not (1100 or 1101 or 1102)) return new();
             var message = body["Message"]?.Type == JTokenType.String ? (string)body["Message"] : null;
@@ -49,7 +63,7 @@ namespace Scripts.Core.Manager
         public static bool ContentStopped { get; private set; }
         private double _checkAt;
         private bool _checkingContent, _paused, _resumeCheck;
-        private string _terminalMessage;
+        private ContentAccessResult _terminalReason;
         private ClientAccessGate _terminalGate;
 
         internal static JObject WirePayload(object request, string version)
@@ -137,7 +151,7 @@ namespace Scripts.Core.Manager
             ContentStopped = true;
             Time.timeScale = 0;
             _pendingCalls.Clear();
-            _terminalMessage = reason.DisplayMessage;
+            _terminalReason = reason;
             if (StageManager.Instance != null) StageManager.Instance.StopForContent();
             ShowStop();
             LocalProgression.FlushSkillCounters();
@@ -148,7 +162,7 @@ namespace Scripts.Core.Manager
         {
             Time.timeScale = 0;
             if (!_terminalGate && UIManager.Instance != null && UIManager.Instance.LayerOverlays && UIManager.Instance.Catalog)
-                _terminalGate = ClientAccessGate.ShowTerminal(_terminalMessage);
+                _terminalGate = ClientAccessGate.ShowTerminal(_terminalReason);
         }
 
         private void LateUpdate()

@@ -263,6 +263,13 @@ namespace KingdomIdle.Balance
                 check(read(JObject.FromObject(response)) && EconomyInputJournal.ValidCommand(frozen.Commands[2]) &&
                     EconomyCopies.Copy(response.Receipt).Results[2].SkillId == id,
                     "past awakening and its stored loadout survive registry changes " + id);
+                if (id == 10)
+                {
+                    var tower = response.CurrentState.MageTowerState;
+                    tower.EquippedSkillIds[0] = -1;
+                    EconomyBatchProtocol.MatchRequest(response, frozen);
+                    check(read(JObject.FromObject(response)), "unequipping a retired skill preserves its pending awakening receipt");
+                }
             }
             response.Receipt.Results[2].SkillId = 1000;
             check(!read(JObject.FromObject(response)), "out-of-range awakening receipt is invalid");

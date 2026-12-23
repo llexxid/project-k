@@ -12,7 +12,7 @@ namespace KingdomIdle.Balance
         {
             var checks = new List<string>();
             void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); checks.Add(message); }
-            var data = new JObject { ["minimumVersion"] = "0.10.0", ["maintenance"] = false, ["updateUrl"] = "https://example.invalid/update" };
+            var data = new JObject { ["minimumVersion"] = "0.10.0", ["updateUrl"] = "https://example.invalid/update" };
             ClientAccessPolicy Policy() => ClientAccessPolicy.Parse(data.ToString());
             Check(Policy().Evaluate("0.9.0") == ClientAccessState.UpdateRequired, "Numeric minor versions reject an old client");
             Check(Policy().Evaluate("0.10.0") == ClientAccessState.Allowed && Policy().Evaluate("0.11.0") == ClientAccessState.Allowed,
@@ -22,9 +22,8 @@ namespace KingdomIdle.Balance
                 "Patch and major boundaries compare numerically");
             data["maintenance"] = true;
             data["message"] = "서버 점검 중입니다.";
-            Check(Policy().Evaluate("0.9.0") == ClientAccessState.Maintenance && Policy().Message == "서버 점검 중입니다.",
-                "Maintenance takes priority and preserves the operator message");
-            data["maintenance"] = false;
+            Check(Policy().Evaluate("0.9.0") == ClientAccessState.UpdateRequired && Policy().Evaluate("1.2.10") == ClientAccessState.Allowed,
+                "Legacy PlayFab maintenance settings cannot change Azure access");
             foreach (var version in new[] { "0.10", "0.10.0.1", "0.10.0-beta", "00.10.0", "-1.0.0", "2147483648.0.0", "" })
             {
                 data["minimumVersion"] = version;
@@ -42,7 +41,6 @@ namespace KingdomIdle.Balance
             try { Policy().Evaluate("0.9.0"); } catch (FormatException) { missingUrlRejected = true; }
             Check(missingUrlRejected, "An old client cannot continue when the update URL is missing");
             Reject("{}", "An empty registered policy is invalid");
-            Reject("{\"minimumVersion\":\"0.10.0\",\"maintenance\":\"false\"}", "String booleans cannot disable maintenance");
             Reject("{\"minimumVersion\":\"0.10.0\",\"maintenance\":true,\"maintenance\":false}", "Duplicate policy fields are rejected");
             Reject("not json", "Malformed JSON is rejected");
             return checks;
