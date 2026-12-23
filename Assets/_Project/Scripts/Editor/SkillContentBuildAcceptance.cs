@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using KingdomIdle.Combat;
+using KingdomIdle.EditorTools;
 using KingdomIdle.MageTower;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
@@ -16,6 +18,46 @@ namespace Scripts.Core.Parser
 {
     public static class SkillContentBuildAcceptance
     {
+        // 번들을 만들지 않고 정상 종료와 빌드 실패를 각각 모의한다.
+        public static string RunSharedUpdate()
+        {
+            var original = AddressableAssetSettingsDefaultObject.Settings;
+            var source = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(MageExport.RegistryPath);
+            var saved = source.skills.ToArray();
+            string output = original.RemoteCatalogBuildPath.GetValue(original);
+            string previousGuid = null;
+            foreach (bool cancel in new[] { true, false })
+            {
+                string registry = null, skill = null;
+                try
+                {
+                    SharedSkillUpdate.WithTestRegistry(settings =>
+                    {
+                        registry = SharedSkillUpdate.RegistryPath;
+                        var copy = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(registry);
+                        skill = AssetDatabase.GetAssetPath(copy.skills.Last());
+                        string guid = AssetDatabase.AssetPathToGUID(skill);
+                        if (settings == original || settings.groups.Any(original.groups.Contains) ||
+                            settings.RemoteCatalogBuildPath.GetValue(settings) == output ||
+                            copy == source || copy.skills.Count != saved.Length + 1 || copy.skills.Last().id != 10 ||
+                            !copy.skills.Take(saved.Length).SequenceEqual(saved) || !SharedSkillUpdate.Includes(skill) ||
+                            previousGuid != null && guid != previousGuid)
+                            throw new InvalidOperationException("공유 시험 목록 또는 출력 경로가 분리되지 않았습니다.");
+                        previousGuid = guid;
+                        if (cancel) throw new OperationCanceledException();
+                    });
+                }
+                catch (OperationCanceledException) when (cancel && previousGuid != null) { }
+                if (registry == null || skill == null || File.Exists(registry) || File.Exists(skill) ||
+                    File.Exists(registry + ".meta") || File.Exists(skill + ".meta") ||
+                    SharedSkillUpdate.RegistryPath != MageExport.RegistryPath || !source.skills.SequenceEqual(saved) ||
+                    original.RemoteCatalogBuildPath.GetValue(original) != output)
+                    throw new InvalidOperationException("공유 시험 빌드 정리 오류");
+                StageContentBuildValidation.Validate(original);
+            }
+            return $"공유 시험 목록 {saved.Length} + 10번, 고정 GUID, 취소·정상 종료 후 원본 복원 통과";
+        }
+
         // 원본과 설정은 읽기만 한다. 손상 입력은 컬렉션 사본과 메모리 SO에만 적용한다.
         public static string Run()
         {

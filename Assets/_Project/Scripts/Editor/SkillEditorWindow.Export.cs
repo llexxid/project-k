@@ -27,6 +27,7 @@ namespace KingdomIdle.EditorTools
                 catch (Exception ex) { EditorUtility.DisplayDialog("동기화 오류", ex.Message, "확인"); }
             }
             GUILayout.Label("마탑 서버 자료", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("신규 스킬은 CCD 배포 검증 후 점검 해제 시 지급 목록에 반영됩니다. 공유 서버는 ‘공유 서버 시험 갱신 빌드’를 사용하세요. mage.json 생성은 필요하지 않습니다.", MessageType.Info);
             EditorGUILayout.LabelField(MageExport.RegistryPath, EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField(MageExport.Target, EditorStyles.wordWrappedLabel);
             if (_registry != null && AssetDatabase.GetAssetPath(_registry) != MageExport.RegistryPath)

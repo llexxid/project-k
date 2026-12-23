@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using KingdomIdle.Combat;
-using KingdomIdle.EditorTools;
 using KingdomIdle.MageTower;
 using UnityEditor;
 using UnityEditor.AddressableAssets.Settings;
@@ -141,7 +140,7 @@ namespace Scripts.Core.Parser
                 if (settings.FindGroup(pair.Value) == null || settings.FindAssetEntry(guid, true) != null)
                     throw new BuildFailedException("기존 그룹을 확인하세요. " + pair.Value + " " + pair.Key);
                 CheckTestPath(pair.Key, AssetDatabase.GetLabels(new GUID(guid)).Contains("SkillTestOnly"),
-                    SessionState.GetBool("ProjectK.SkillTestBuild", false));
+                    SharedSkillUpdate.Includes(pair.Key));
             }
             var previous = obsolete.Select(e => (entry: e, group: e.parentGroup)).ToArray();
             var changed = previous.Select(p => p.group).Concat(additions.Select(a => settings.FindGroup(a.Value))).Distinct().ToArray();
@@ -222,8 +221,8 @@ namespace Scripts.Core.Parser
 
         internal static void CheckRegistry(MageTowerSkillRegistrySO registry)
         {
-            if (AssetDatabase.GetAssetPath(registry) != MageExport.RegistryPath)
-                throw new BuildFailedException("마탑 원격 주소와 서버 추출 원본이 다릅니다. " + MageExport.RegistryPath);
+            if (AssetDatabase.GetAssetPath(registry) != SharedSkillUpdate.RegistryPath)
+                throw new BuildFailedException("마탑 원격 주소와 서버 추출 원본이 다릅니다. " + SharedSkillUpdate.RegistryPath);
         }
 
         internal static void CheckSkill(Dictionary<int, SkillSO> ids, SkillSO skill)
@@ -255,13 +254,12 @@ namespace Scripts.Core.Parser
             var apk = new HashSet<string>(AssetDatabase.GetDependencies(roots.Distinct().ToArray(), true));
             var included = entries.Select(e => e.AssetPath).Where(p => !string.IsNullOrEmpty(p) && p.StartsWith("Assets/"));
             var bundles = AssetDatabase.GetDependencies(included.Distinct().ToArray(), true);
-            bool testBuild = SessionState.GetBool("ProjectK.SkillTestBuild", false);
             var testOnly = new HashSet<string>(AssetDatabase.FindAssets("l:SkillTestOnly").Select(AssetDatabase.GUIDToAssetPath));
             foreach (string path in apk.Union(bundles))
             {
                 if (!path.StartsWith("Assets/") || path.EndsWith(".cs")) continue;
                 if (path == player && apk.Contains(path)) throw new BuildFailedException("APK의 Lancer 참조 " + path);
-                CheckTestPath(path, testOnly.Contains(path), testBuild);
+                CheckTestPath(path, testOnly.Contains(path), SharedSkillUpdate.Includes(path));
                 if (!path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)) continue;
                 var type = AssetDatabase.GetMainAssetTypeAtPath(path);
                 if (type == null) continue;

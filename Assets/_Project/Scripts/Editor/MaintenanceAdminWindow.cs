@@ -143,6 +143,8 @@ namespace KingdomIdle.Editor
             string status = state.Revision == 0 ? "초기 설정 필요" : state.Maintenance ? "점검 중" : "접속 허용";
             GUILayout.Label($"{status}  ·  변경 번호 {state.Revision}", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("현재 요구 버전", state.RequiredContentVersion);
+            if (!state.Verified && state.MageIds is { Length: > 0 })
+                EditorGUILayout.LabelField("기존 지급 ID", string.Join(", ", state.MageIds), EditorStyles.wordWrappedLabel);
             if (state.ExpectedEndUtc > 0)
             {
                 EditorGUILayout.LabelField("예상 종료 KST", FormatKst(state.ExpectedEndUtc));
@@ -168,7 +170,7 @@ namespace KingdomIdle.Editor
                 EditorGUILayout.LabelField("검증한 릴리스", state.ReleaseId);
                 EditorGUILayout.LabelField("호환 버전", state.ContentVersion);
                 EditorGUILayout.LabelField("카탈로그 해시", state.CatalogHash);
-                EditorGUILayout.LabelField("서버와 일치한 마탑 ID", string.Join(", ", state.MageIds), EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField("해제 시 적용할 마탑 ID", string.Join(", ", state.MageIds), EditorStyles.wordWrappedLabel);
             }
             if (state.OpenAtUtc > 0)
                 EditorGUILayout.HelpBox($"{FormatKst(state.OpenAtUtc)} KST 해제 예약 · {(state.FinalVerified ? "최종 검사 통과" : "최종 검사 대기")}\n상태 조회로 최신 결과를 확인하세요.", MessageType.Info);
