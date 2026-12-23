@@ -216,7 +216,7 @@ namespace KingdomIdle.Combat
 
         private void OnGUI()
         {
-            if (!_camera) return;
+            if (!_camera || Scripts.Core.Manager.NetworkManager.ContentStopped) return;
             foreach (var p in Players) HealthBar(p, p.VfxHeadPosition, p.Combatant, Color.cyan);
             foreach (var m in Enemies) HealthBar(m, m.HeadPosition, m.Combatant, new Color(1,.48f,.29f));
             if (Events.Count > 0) GUI.Box(new Rect(8, Screen.height - 36, Screen.width - 16, 28), Events[^1]);

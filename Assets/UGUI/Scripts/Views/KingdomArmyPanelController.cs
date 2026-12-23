@@ -444,7 +444,7 @@ namespace KingdomIdle.UGUI
             {
                 ClearChildren(sheet.skillsRoot);
                 var skillJob = ps.AppliedJob ?? _mgr.JobDB?.GetJob(ps.JobName);
-                var infos = SkillSystem.GetJobSkillInfo(ps.JobName, skillJob);
+                var infos = SkillSystem.GetJobSkillInfo(skillJob);
                 if (infos != null)
                     foreach (var si in infos)
                         InstantiateSkillRow(sheet.skillsRoot, si.DisplayName(skillJob), si.Description, si.IsPassive);
@@ -986,7 +986,7 @@ namespace KingdomIdle.UGUI
 
             string jobName = player.playerStatus?.JobName ?? "";
             var skillJob = player.playerStatus?.AppliedJob ?? _mgr.JobDB?.GetJob(jobName);
-            var skillInfos = SkillSystem.GetJobSkillInfo(jobName, skillJob);
+            var skillInfos = SkillSystem.GetJobSkillInfo(skillJob);
 
             if (skillInfos == null || skillInfos.Length == 0)
             {
@@ -1171,7 +1171,7 @@ namespace KingdomIdle.UGUI
             BuildStatCompareTable(detail.compareTable, player, job);
 
             // ── 직업 스킬 ──
-            var jobSkills = SkillSystem.GetJobSkillInfo(job.jobName, job);
+            var jobSkills = SkillSystem.GetJobSkillInfo(job);
             if (jobSkills != null && jobSkills.Length > 0)
             {
                 if (detail.skillGroup != null) detail.skillGroup.gameObject.SetActive(true);

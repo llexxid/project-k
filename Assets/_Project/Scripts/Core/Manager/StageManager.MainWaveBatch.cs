@@ -158,7 +158,7 @@ namespace Scripts.Core.Manager
             long generation = LocalProgression.AccountGeneration;
             var network = NetworkManager.Instance;
             long networkGeneration = network?.AccountGeneration ?? -1;
-            bool IsCurrent() => this != null && ReferenceEquals(_token, token) && _currentSession == session &&
+            bool IsCurrent() => this != null && !NetworkManager.ContentStopped && ReferenceEquals(_token, token) && _currentSession == session &&
                 generation == LocalProgression.AccountGeneration && !_mainBatchRollback &&
                 ReferenceEquals(NetworkManager.Instance, network) &&
                 (network == null || network.AccountGeneration == networkGeneration);
@@ -205,7 +205,7 @@ namespace Scripts.Core.Manager
                 _beforeMainPause = Time.timeScale;
                 Time.timeScale = 0f;
             }
-            else if (wasPaused && !isPaused && !_mainBatchRollback && !_huntSyncFailed && Time.timeScale == 0f)
+            else if (!NetworkManager.ContentStopped && wasPaused && !isPaused && !_mainBatchRollback && !_huntSyncFailed && Time.timeScale == 0f)
                 Time.timeScale = _beforeMainPause;
         }
     }

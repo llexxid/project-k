@@ -41,12 +41,8 @@ namespace KingdomIdle.UGUI
         private readonly bool[] _reResolvePortrait = new bool[3]; // 재해석 예약 (기존 스프라이트는 교체 직전까지 유지)
         private KingdomArmyManager _subscribedMgr;
         private float _posVelY;                                 // 시트 연동 부드러운 상승용 SmoothDamp 속도
-        private readonly float[,] _cdTotals = new float[3, 3];  // 관측된 총 쿨다운 (남은쿨 최대값 캡처 → 드레인 비율 표시)
         private readonly int[,] _shownSeconds = new int[3, 3];
         private float _nextStatusUpdate;
-
-        /// <summary>이 값 이상의 남은 쿨 = 스킬 쪽의 "효과 지속 중" 센티널(float.MaxValue)이지 실제 쿨이 아니다.</summary>
-        private const float BusyCooldownSentinel = 9999f;
 
         private void Awake()
         {
@@ -94,7 +90,6 @@ namespace KingdomIdle.UGUI
                 if (_autoPortrait[i]) _reResolvePortrait[i] = true;
 
             // 전직하면 관측해 둔 총 쿨다운이 전부 무효 (새 스킬 세트)
-            System.Array.Clear(_cdTotals, 0, _cdTotals.Length);
             System.Array.Clear(_shownSeconds, 0, _shownSeconds.Length);
             _playersResolved = false;   // 다음 프레임 SyncFromPlayers → ResolvePlayers 재실행
         }
@@ -306,7 +301,6 @@ namespace KingdomIdle.UGUI
                 if (!displaySlot.Active)
                 {
                     _shownSeconds[memberIdx, s] = 0;
-                    _cdTotals[memberIdx, s] = 0;
                     slot.root.SetActive(false);
                     continue;
                 }
@@ -314,8 +308,7 @@ namespace KingdomIdle.UGUI
                 slot.root.SetActive(true);
 
                 // 미니멀 아이콘 우선, 없으면 기존 한글 라벨로 폴백
-                var sp = displaySlot.Source != null ? displaySlot.Source.icon :
-                    ResolveLegacyIcon(memberIdx, s, displaySlot.Name);
+                var sp = displaySlot.Source.icon;
                 if (slot.icon != null)
                 {
                     if (sp != null && slot.icon.sprite != sp) slot.icon.sprite = sp;
@@ -330,95 +323,38 @@ namespace KingdomIdle.UGUI
                     if (useLabel) slot.nameLabel.text = displaySlot.Name ?? "";
                 }
 
-                if (displaySlot.IsPassive)
+                float cd = sys.GetSlotCooldown(s);
+                if (cd > 0f)
+                {
+                    float total = displaySlot.ReservedCooldown;
+                    if (slot.cooldownMask != null)
+                    {
+                        slot.cooldownMask.gameObject.SetActive(true);
+                        slot.cooldownMask.fillAmount = total <= 0f ? 1f : Mathf.Clamp01(cd / total);
+                    }
+                    if (slot.cooldownLabel != null)
+                    {
+                        int seconds = Mathf.CeilToInt(cd);
+                        if (_shownSeconds[memberIdx, s] != seconds)
+                        {
+                            _shownSeconds[memberIdx, s] = seconds;
+                            slot.cooldownLabel.text = seconds.ToString();
+                        }
+                        slot.cooldownLabel.gameObject.SetActive(true);
+                        slot.cooldownLabel.color = Color.white;
+                    }
+                }
+                else
                 {
                     _shownSeconds[memberIdx, s] = 0;
                     if (slot.cooldownMask != null) slot.cooldownMask.gameObject.SetActive(false);
                     if (slot.cooldownLabel != null)
                     {
-                        slot.cooldownLabel.text = "상시";
-                        slot.cooldownLabel.gameObject.SetActive(true);
-                        slot.cooldownLabel.color = new Color(0.4f, 1f, 0.4f, 1f);
-                    }
-                }
-                else
-                {
-                    float cd = sys.GetSlotCooldown(s);
-                    if (cd > 0f)
-                    {
-                        // ChargeShot 은 효과 지속 동안 _nextAvailableTime 을 float.MaxValue 로 두는
-                        // "사용 중" 센티널을 쓴다 — 이 값을 총 쿨로 캡처하면 이후 드레인이 0으로 눌린다.
-                        bool busy = displaySlot.Source == null && cd >= BusyCooldownSentinel;
-                        float total = displaySlot.ReservedCooldown;
-                        if (total <= 0 && !busy)
-                            total = _cdTotals[memberIdx, s] = Mathf.Max(_cdTotals[memberIdx, s], cd);
-
-                        if (slot.cooldownMask != null)
-                        {
-                            slot.cooldownMask.gameObject.SetActive(true);
-                            // 사용 중엔 가득 찬 마스크 (남은 시간을 알 수 없다)
-                            slot.cooldownMask.fillAmount = busy || total <= 0f ? 1f : Mathf.Clamp01(cd / total);
-                        }
-                        if (slot.cooldownLabel != null)
-                        {
-                            // 센티널을 CeilToInt 하면 int 오버플로로 "-2147483648" 이 찍힌다
-                            int seconds = busy ? -1 : Mathf.CeilToInt(cd);
-                            if (_shownSeconds[memberIdx, s] != seconds)
-                            {
-                                _shownSeconds[memberIdx, s] = seconds;
-                                slot.cooldownLabel.text = busy ? "" : seconds.ToString();
-                            }
-                            slot.cooldownLabel.gameObject.SetActive(!busy);
-                            slot.cooldownLabel.color = Color.white;
-                        }
-                    }
-                    else
-                    {
-                        _cdTotals[memberIdx, s] = 0f;
-                        _shownSeconds[memberIdx, s] = 0;
-                        if (slot.cooldownMask != null) slot.cooldownMask.gameObject.SetActive(false);
-                        if (slot.cooldownLabel != null)
-                        {
-                            slot.cooldownLabel.text = "";
-                            slot.cooldownLabel.gameObject.SetActive(false);
-                        }
+                        slot.cooldownLabel.text = "";
+                        slot.cooldownLabel.gameObject.SetActive(false);
                     }
                 }
             }
-        }
-
-        /// <summary>
-        /// 스킬 슬롯 아이콘 결정. 슬롯 0=기본공격(직업 무기), 1=오라(방패), 2=특수(스킬별).
-        /// 스킬 한글명으로 특수를 구분한다 — SkillSystem 이 종류 enum 을 노출하지 않기 때문.
-        /// </summary>
-        private Sprite ResolveLegacyIcon(int memberIdx, int slotIdx, string skillName)
-        {
-            var cat = UIManager.Instance != null ? UIManager.Instance.Catalog : null;
-            if (cat == null) return null;
-
-            if (slotIdx == 1) return cat.iconSkillShield;   // 오라 = 심플한 방패 하나
-
-            if (slotIdx == 2)
-            {
-                if (!string.IsNullOrEmpty(skillName))
-                {
-                    if (skillName.Contains("강철")) return cat.iconSkillShield;   // 강철 의지 = 보호막과 도발
-                    if (skillName.Contains("사격")) return cat.iconSkillArrows;   // 집중사격
-                    if (skillName.Contains("파동")) return cat.iconSkillStar;     // 에너지 파동
-                }
-                return cat.iconSkillStar;
-            }
-
-            // 기본공격 — 직업의 무기 계열
-            string job = null;
-            if (_players != null && memberIdx < _players.Count && _players[memberIdx] != null)
-                job = _players[memberIdx].playerStatus != null ? _players[memberIdx].playerStatus.JobName : null;
-            if (!string.IsNullOrEmpty(job))
-            {
-                if (job.Contains("Archer") || job.Contains("Arbalest")) return cat.iconSkillBow;
-                if (job.Contains("Mage")) return cat.iconSkillWand;
-            }
-            return cat.iconSkillSword;
         }
 
         private void UpdateHudVisibilityAndPosition()

@@ -27,7 +27,7 @@ public class PlayerStatus
         input.CriticalChance = (decimal)data.criticalChance;
         input.CriticalDamage = (decimal)data.criticalDamage;
         input.MoveSpeed = data.movSpeed;
-        input.AttackInterval = data.basicSkill != null ? data.basicSkill.baseCooldown : data.basicAttack?.cooldown ?? 0f;
+        input.AttackInterval = data.basicSkill != null ? data.basicSkill.baseCooldown : 0f;
     }
 
     // ChangeJob이 이전 편성의 효과를 처리하고 예약을 정리한 뒤 호출한다.

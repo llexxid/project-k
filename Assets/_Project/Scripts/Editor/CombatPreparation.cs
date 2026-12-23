@@ -41,11 +41,11 @@ namespace KingdomIdle.EditorTools
         [MenuItem("KingdomIdle/Combat/Prepare Combat Assets")]
         public static void Prepare()
         {
-            Job("Spearman", 1.12f, 1.2f, 1.2f);
-            Job("Knight", .94f, 1.65f, 1.5f);
-            Job("Elite_Knight", 1.04f, 1.75f, 1.6f);
-            Job("Mage", 3.2f, 1.6f, 1.15f);
-            Job("Elite_Mage", 3.3f, 1.65f, 1.2f);
+            Job("Spearman");
+            Job("Knight");
+            Job("Elite_Knight");
+            Job("Mage");
+            Job("Elite_Mage");
             if (!HasAuthoredAttack("Assets/_Project/Prefabs/Monster/Goblins/GoblinBomber.prefab")) PrepareBomb();
             if (!HasAuthoredAttack("Assets/_Project/Prefabs/Monster/Orcs/OrcHunter.prefab")) PrepareAimedSpear();
             PrepareShamanTotem("Goblins", "GoblinShaman", "Goblin Shaman Sprite Sheet");
@@ -66,22 +66,18 @@ namespace KingdomIdle.EditorTools
             Debug.Log("[CombatPreparation] Jobs, footprints, attack cues and projectile references prepared.");
         }
 
-        private static void Job(string name, float range, float interval, float multiplier)
+        private static void Job(string name)
         {
             var data = AssetDatabase.LoadAssetAtPath<JobData>($"Assets/_Project/Scripts/Player/Job/SO/{name}.asset");
             if (data == null || data.jobName != name)
                 throw new InvalidDataException($"전직 원본이 없거나 이름이 다릅니다. {name}");
-            PrepareLegacyJob(data, range, interval, multiplier);
+            CheckJob(data);
         }
 
-        internal static void PrepareLegacyJob(JobData data, float range, float interval, float multiplier)
+        internal static void CheckJob(JobData data)
         {
-            // SkillSystem과 같은 기준으로 전환한다. 배정된 직업은 기존 입력과 이관 전 자료를 모두 보존한다.
-            if (data.basicSkill != null) return;
-            data.movSpeed = data.jobName == "Elite_Knight" ? 1.7f : 2f;
-            data.basicAttack.range = range; data.basicAttack.cooldown = interval; data.basicAttack.damageMultiplier = multiplier;
-            data.basicAttack.halfWidth = range * .5f; data.basicAttack.halfHeight = .28f;
-            EditorUtility.SetDirty(data);
+            if (data.basicSkill == null || data.basicSkill.Use != SkillUse.Active)
+                throw new InvalidDataException($"기본 공격 SO를 확인하세요. {data.jobName}");
         }
 
         private static void PrepareAttackClips()

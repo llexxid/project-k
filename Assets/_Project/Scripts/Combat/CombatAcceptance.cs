@@ -75,7 +75,8 @@ namespace KingdomIdle.Combat
                         Check(ReferenceEquals(player.CurrentTarget, target), job.jobName + " committed attack retains target " + facing);
                     }
                 }
-                player.skillSystem.Setup(jobs.First(x => x.basicAttack.type != BasicAttackType.Projectile));
+                player.skillSystem.Setup(jobs.First(x => JobData.IsAvailable(x.jobName) && x.basicSkill != null &&
+                    !x.basicSkill.actions.Any(a => a.delivery == Delivery.Projectile)));
                 var cached = Arrange(1, new Vector2(4, 0), new Vector2(.7f, 0));
                 blocker.enabled = false; CombatMotion.Monsters.Add(blocker); cached.Detect();
                 Check(ReferenceEquals(player.CurrentTarget, target), "Disabled candidate is rejected");
@@ -133,13 +134,14 @@ namespace KingdomIdle.Combat
             monster.gameObject.SetActive(false); monster.gameObject.SetActive(true);
             Check(monster.Combatant.Stats.Final.MoveSpeed == monster.Combatant.Stats.Profile.MoveSpeed &&
                 (effects.State & (CombatState.Slow | CombatState.Stun)) == 0, "Pool release clears every control clock");
-            var prefab = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).prefab;
+            var lightning = KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0);
+            var prefab = lightning.ActionsFor(false)[0].prefab;
             var first = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f); int generation = first.SpawnGen;
             first.Release(); var second = PooledSpellVfx.Spawn(prefab, Vector3.zero, .5f);
             first.Release(generation);
             Check(second.gameObject.activeSelf && second.SpawnGen != generation, "Old cast cannot release a reused visual");
             second.Release();
-            Check(KingdomIdle.MageTower.MageTowerManager.Instance.GetSkillById(0).bloomRadius == 2.1f, "Thunder radius is a catalog value independent of display width");
+            Check(lightning.ActionsFor(true)[0].radius == 2.1f, "Thunder radius is a catalog value independent of display width");
             completed(new { passed = failed.Count == 0, count = checks.Count, checks, failed });
         }
         // Only called by the isolated QA player. Restart the stage after this destructive fixture.
@@ -157,7 +159,7 @@ namespace KingdomIdle.Combat
                 .Count(callback => ReferenceEquals(callback.Target, monster)) ?? 0;
 
             // 같은 슬롯·생명 세대로 교체해도 이전 기사의 도발은 새 객체에 귀속되지 않는다.
-            Check(monster.TryTaunt(knight), "Taunt before slot replacement");
+            Check(monster.TryTaunt(knight, CombatCoreAcceptance.Taunt), "Taunt before slot replacement");
             int index = CombatMotion.Players.IndexOf(knight);
             int originalSlot = other.PlayerIndex, originalLife = other.LifeGeneration;
             var slot = typeof(Player).GetProperty(nameof(Player.PlayerIndex));
@@ -168,7 +170,7 @@ namespace KingdomIdle.Combat
                 slot.SetValue(other, knight.PlayerIndex);
                 generation.SetValue(other, knight.LifeGeneration);
                 Check(!monster.HasTaunt && monster.AdvanceCombat() && effects.Find(StatusType.Taunt) == null &&
-                    Subscriptions(knight) == 0 && !monster.TryTaunt(knight), "T9 same-slot replacement cannot inherit taunt");
+                    Subscriptions(knight) == 0 && !monster.TryTaunt(knight, CombatCoreAcceptance.Taunt), "T9 same-slot replacement cannot inherit taunt");
             }
             finally
             {
@@ -177,7 +179,7 @@ namespace KingdomIdle.Combat
                 CombatMotion.Players.Insert(index, knight);
             }
             monster.AcquireTarget(other);
-            Check(monster.TryTaunt(knight) && monster.TauntOwner==knight && ReferenceEquals(monster.Target,knight),
+            Check(monster.TryTaunt(knight, CombatCoreAcceptance.Taunt) && monster.TauntOwner==knight && ReferenceEquals(monster.Target,knight),
                 "First living taunt owner replaces the previous target immediately");
             Check(effects.Remove(effects.Find(StatusType.Taunt).InstanceId) && Subscriptions(knight) == 0,
                 "T9 removal unsubscribes the owner");
@@ -187,18 +189,18 @@ namespace KingdomIdle.Combat
                 var active = effects.Find(StatusType.Taunt);
                 if (firstId != 0 || active == null) return;
                 firstId = active.InstanceId;
-                if (effects.Remove(firstId) && monster.TryTaunt(knight))
+                if (effects.Remove(firstId) && monster.TryTaunt(knight, CombatCoreAcceptance.Taunt))
                     nestedId = effects.Find(StatusType.Taunt).InstanceId;
             }
             effects.Changed += Reapply;
             try
             {
-                Check(!monster.TryTaunt(knight) && nestedId > firstId && effects.Find(StatusType.Taunt)?.InstanceId == nestedId &&
+                Check(!monster.TryTaunt(knight, CombatCoreAcceptance.Taunt) && nestedId > firstId && effects.Find(StatusType.Taunt)?.InstanceId == nestedId &&
                     Subscriptions(knight) == 1 && monster.TauntOwner == knight && ReferenceEquals(monster.Target, knight),
                     "T9 nested taunt keeps the new ID, target and one subscription");
             }
             finally { effects.Changed -= Reapply; }
-            Check(!monster.TryTaunt(other) && monster.TauntOwner==knight,"Second taunt cannot overwrite owner");
+            Check(!monster.TryTaunt(other, CombatCoreAcceptance.Taunt) && monster.TauntOwner==knight,"Second taunt cannot overwrite owner");
             monster.Attack(other);
             Check(ReferenceEquals(monster.Target,knight),"Ordinary retarget cannot override taunt");
             knight.TakeDamage(new ActiveSkill.DamageProxy(ulong.MaxValue,other));
@@ -208,21 +210,27 @@ namespace KingdomIdle.Combat
             Check(monster.Target is Player next && !next.Combatant.Health.IsDead,"Normal targeting resumes after taunt");
             knight.Revive();
             Check(!monster.HasTaunt,"Revived instance cannot reclaim old taunt");
-            Check(monster.TryTaunt(other),"New taunt accepted after former owner died");
+            Check(monster.TryTaunt(other, CombatCoreAcceptance.Taunt),"New taunt accepted after former owner died");
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             Check(!monster.HasTaunt && monster.Target==null && effects.Find(StatusType.Taunt)==null && Subscriptions(other)==0,
                 "Pool disable clears taunt and target");
             knight.Combatant.Tick(CombatMotion.NowUs);
-            knight.Combatant.Effects.Apply(IronWill.Shield(100, 5000000), new EffectContext(knight.PlayerIndex, knight.LifeGeneration));
+            knight.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(100, 5000000), new EffectContext(knight.PlayerIndex, knight.LifeGeneration));
             float hp=knight.Combatant.Health.Ratio;
             knight.TakeDamage(new ActiveSkill.DamageProxy(40,other));
             Check(knight.Combatant.Health.ShieldHP==60 && Mathf.Approximately(hp,knight.Combatant.Health.Ratio),"Shield absorbs damage before health");
             mage.transform.position=Vector3.zero;monster.transform.position=new Vector3(.6f,0,0);
-            var pulse = new EnergyPulse(mage,1,12,10,0);
+            var job = KingdomIdle.KingdomArmy.KingdomArmyManager.Instance.JobDB.GetJob("Elite_Mage");
+            var source = job.skills.Single(s => s != null && s.SkillId == 1021);
+            var pulse = new PlayerSkillCast(mage, source, false);
             Check(pulse.CanExecute(), "EnergyPulse detects a living target in range before casting");
-            pulse.Execute();
-            yield return new WaitForSeconds(.21f);
-            pulse.Tick();
+            try
+            {
+                pulse.Execute();
+                yield return new WaitForSeconds(source.actions[0].delay + .01f);
+                pulse.Tick();
+            }
+            finally { pulse.ReleaseResources(); }
             bool stunned = (monster.Combatant.Effects.State & CombatState.Stun) != 0;
             Check(monster.IsBalanceBoss ? !stunned : stunned,
                 monster.IsBalanceBoss ? "Boss immune to EnergyPulse stun" : "Ordinary enemy stunned by EnergyPulse");

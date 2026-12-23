@@ -6,6 +6,28 @@ namespace KingdomIdle.Combat
 {
     public static class CombatCoreAcceptance
     {
+        // 경계값 검사용 정의다. 실제 전투는 배정된 상태 SO를 사용한다.
+        public static StatusEffectDefinition Shield(long amount, long durationUs) =>
+            new(EffectSource.JobSkill, 1020, 1, StatusType.Shield, EffectDisposition.Buff,
+                EffectLifetime.Timed, durationUs, StackScope.ByStatusType, StackPolicy.Ignore, StatusEffectAction.Shield(amount));
+
+        public static readonly StatusEffectDefinition Taunt = new(EffectSource.JobSkill, 1020, 2,
+            StatusType.Taunt, EffectDisposition.Debuff, EffectLifetime.WhileSourceAlive, 0, StackScope.ByStatusType, StackPolicy.Ignore);
+
+        internal static StatusEffectDefinition Passive(EffectSource sourceKind, int skillId, decimal attack, decimal health)
+        {
+            var operation = sourceKind switch
+            {
+                EffectSource.PartyAura => StatOperation.PercentAdd,
+                EffectSource.Passive => StatOperation.Flat,
+                _ => throw new ArgumentOutOfRangeException(nameof(sourceKind))
+            };
+            return new StatusEffectDefinition(sourceKind, skillId, 0, StatusType.None, EffectDisposition.Buff,
+                EffectLifetime.WhileAssigned, 0, StackScope.PerSource, StackPolicy.Ignore,
+                StatusEffectAction.Stat(CombatStat.Attack, operation, attack),
+                StatusEffectAction.Stat(CombatStat.MaxHP, operation, health));
+        }
+
         private static void Check(bool condition, string label)
         {
             if (!condition) throw new InvalidOperationException("Combat core: " + label);
@@ -56,7 +78,7 @@ namespace KingdomIdle.Combat
             actor.Initialize(input);
             Check(Hit(400) && health.CurrentHP == 600 && health.Ratio == .6f, "H1 damage");
             changes = 0;
-            actor.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 0, 0, .2m), new EffectContext(1));
+            actor.Effects.Apply(Passive(EffectSource.PartyAura, 0, 0, .2m), new EffectContext(1));
             actor.SetInput(input);
             actor.SetInput(input);
             Check(health.CurrentHP == 600 && actor.Stats.Final.MaxHP == 1200 && changes == 1, "H1 permanent");
@@ -73,11 +95,11 @@ namespace KingdomIdle.Combat
             actor.Heal(180);
             actor.Effects.Remove(id);
             Check(health.CurrentHP == 750, "H1 temporary removal");
-            actor.Effects.Apply(IronWill.Shield(100, 1000000), new EffectContext(1));
+            actor.Effects.Apply(Shield(100, 1000000), new EffectContext(1));
             Check(Hit(40) && health.ShieldHP == 60 && health.CurrentHP == 750, "H1 full shield");
-            actor.Effects.Apply(IronWill.Shield(40, 1000000), new EffectContext(1));
+            actor.Effects.Apply(Shield(40, 1000000), new EffectContext(1));
             Check(health.ShieldHP == 60, "H1 shield retained");
-            actor.Effects.Apply(IronWill.Shield(100, 1000000), new EffectContext(1));
+            actor.Effects.Apply(Shield(100, 1000000), new EffectContext(1));
             Check(Hit(150) && health.ShieldHP == 0 && health.CurrentHP == 700, "H1 partial shield");
             Check(!Hit(ulong.MaxValue) && !Hit(1) && deaths == 1 && hits == 4, "H1 single death");
             actor.Heal(long.MaxValue);
@@ -96,7 +118,7 @@ namespace KingdomIdle.Combat
             Check(health.CurrentHP == long.MaxValue - 2, "H1 large ratio");
             actor.Revive();
             Check(health.CurrentHP == long.MaxValue, "H1 revive clears temporary");
-            actor.Effects.Apply(IronWill.Shield(long.MaxValue, 1000000), new EffectContext(1));
+            actor.Effects.Apply(Shield(long.MaxValue, 1000000), new EffectContext(1));
             Check(!Hit(ulong.MaxValue) && deaths == 3, "H1 unsigned damage");
         }
 
@@ -113,7 +135,7 @@ namespace KingdomIdle.Combat
             actor.Initialize(input);
             actor.Initialize(input);
             actor.Heal(50);
-            actor.Effects.Apply(IronWill.Shield(20, 1000000), new EffectContext(1));
+            actor.Effects.Apply(Shield(20, 1000000), new EffectContext(1));
             Check(Hit(20) && notices == 1 && ratio == 1f && hits == 1, "H1 shield only");
             Check(Hit(40) && notices == 2 && ratio == .6f, "H1 damage notice");
             actor.Heal(20);
@@ -237,13 +259,13 @@ namespace KingdomIdle.Combat
             }
 
             actor = Actor();
-            actor.Effects.Apply(IronWill.Shield(100, 750000), new EffectContext(0));
+            actor.Effects.Apply(Shield(100, 750000), new EffectContext(0));
             actor.Effects.Apply(Periodic(Second, Damage(10, 500000)), new EffectContext(1));
             actor.Tick(1100000);
             Check(actor.Health.CurrentHP == 90 && actor.Health.ShieldHP == 0, "E4 shield timeline");
             actor = Actor();
-            actor.Effects.Apply(IronWill.Shield(100, 2 * Second), new EffectContext(0));
-            actor.Effects.Apply(IronWill.Shield(20, Second), new EffectContext(0));
+            actor.Effects.Apply(Shield(100, 2 * Second), new EffectContext(0));
+            actor.Effects.Apply(Shield(20, Second), new EffectContext(0));
             actor.Effects.Apply(Periodic(Second, Damage(10)), new EffectContext(1));
             actor.Tick(Second);
             Check(actor.Health.CurrentHP == 90 && actor.Health.ShieldHP == 0, "E4 shield exclusive expiry");
@@ -299,11 +321,11 @@ namespace KingdomIdle.Combat
                 effects.Restrictions == (ControlRestriction.Move | ControlRestriction.Attack | ControlRestriction.Skill), "E2 fallback");
             unit.Tick(3 * Second);
             Check(effects.Restrictions == 0 && effects.State == 0 && unit.Stats.Final.MoveSpeed == 2f, "E2 clear");
-            Check(effects.Apply(IronWill.Taunt, new EffectContext(1, 8)) > 0 &&
-                effects.Apply(IronWill.Taunt, new EffectContext(2, 4)) == 0 && effects.Find(StatusType.Taunt).SourceGeneration == 8,
+            Check(effects.Apply(Taunt, new EffectContext(1, 8)) > 0 &&
+                effects.Apply(Taunt, new EffectContext(2, 4)) == 0 && effects.Find(StatusType.Taunt).SourceGeneration == 8,
                 "E3 taunt owner");
             unit.ClearTemporary();
-            Check(effects.State == 0 && effects.Apply(IronWill.Taunt, new EffectContext(2, 4)) > 0, "E3 clear taunt");
+            Check(effects.State == 0 && effects.Apply(Taunt, new EffectContext(2, 4)) > 0, "E3 clear taunt");
         }
 
         private static void CheckBatch()
@@ -324,9 +346,9 @@ namespace KingdomIdle.Combat
                 {
                     input.MaxHP = 1000;
                     actor.SetInput(input);
-                    effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(0));
-                    effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(1));
-                    effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(1));
+                    effects.Apply(Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(0));
+                    effects.Apply(Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(1));
+                    effects.Apply(Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(1));
                 }
                 Check(stats == 0 && hp == 0 && sources == 0, "S2 nested batch");
             }
@@ -340,7 +362,7 @@ namespace KingdomIdle.Combat
             using (actor.BeginPermanentChange())
             {
                 effects.Remove(effects.ActiveEffects[0].InstanceId);
-                effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 2, .05m, .05m), new EffectContext(0));
+                effects.Apply(Passive(EffectSource.PartyAura, 2, .05m, .05m), new EffectContext(0));
             }
             Check(actor.Stats.Profile.Attack == 105 && actor.Stats.Profile.MaxHP == 1150 &&
                 actor.Stats.Final.Attack == 116 && actor.Health.CurrentHP == 1150, "E1 changed supplier");
@@ -353,7 +375,7 @@ namespace KingdomIdle.Combat
                 using (actor.BeginPermanentChange())
                 {
                     effects.Remove(effects.ActiveEffects[0].InstanceId);
-                    effects.Apply(PartyPassiveEffectController.Passive(EffectSource.Passive, 1, 1, 0), new EffectContext(0));
+                    effects.Apply(Passive(EffectSource.Passive, 1, 1, 0), new EffectContext(0));
                     actor.SetInput(new CombatStatInput { Attack = long.MaxValue, MaxHP = 50 });
                 }
             }
@@ -364,7 +386,7 @@ namespace KingdomIdle.Combat
             using (actor.BeginPermanentChange())
             {
                 effects.Remove(a.InstanceId);
-                effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(2));
+                effects.Apply(Passive(EffectSource.PartyAura, 1, 0, .1m), new EffectContext(2));
             }
             Check(stats == 0 && hp == 0 && sources == 1, "S2 source-only change");
         }
@@ -531,7 +553,7 @@ namespace KingdomIdle.Combat
             using (actor.BeginPermanentChange())
             {
                 actor.SetInput(new CombatStatInput { MaxHP = 200 });
-                effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 3, 0, .2m), new EffectContext(1));
+                effects.Apply(Passive(EffectSource.PartyAura, 3, 0, .2m), new EffectContext(1));
                 actor.ApplyDamage(new DamageResult(140, false));
                 Check(actor.Health.IsDead && actor.Stats.Final.MaxHP == 240, "H2 death accepts confirmed changes");
                 actor.Revive();
@@ -1094,7 +1116,7 @@ namespace KingdomIdle.Combat
             Check(health.CurrentHP == 720 && effects.Remove(first) && health.CurrentHP == 600, "T8 ratio");
             effects.Apply(temporary, context);
             actor.Heal(4);
-            effects.Apply(IronWill.Shield(100, Second), context);
+            effects.Apply(Shield(100, Second), context);
             actor.ApplyDamage(new DamageResult(40, false));
             int changes = 0;
             actor.HealthChanged += () => changes++;
@@ -1118,9 +1140,9 @@ namespace KingdomIdle.Combat
                 AccountLevel = 10, ReincarnationLevel = 5, CriticalChance = 10, CriticalDamage = 150
             };
             unit.Initialize(input);
-            unit.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, .1m, .2m), new EffectContext(0));
+            unit.Effects.Apply(Passive(EffectSource.PartyAura, 1, .1m, .2m), new EffectContext(0));
             Check(stats.Profile.Attack == 105, "S2 existing attack");
-            unit.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.Passive, 1, 5, 10), new EffectContext(0));
+            unit.Effects.Apply(Passive(EffectSource.Passive, 1, 5, 10), new EffectContext(0));
             var original = stats.Final;
             var health = unit.Health.Values;
             int notices = 0;
@@ -1136,7 +1158,7 @@ namespace KingdomIdle.Combat
             Check(stats.Preview(candidate).Attack == 127 && stats.Final.Attack == 112, "S2 preview");
             var wide = new Combatant();
             wide.Initialize(input);
-            wide.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.Passive, 1, -1, 0), new EffectContext(0));
+            wide.Effects.Apply(Passive(EffectSource.Passive, 1, -1, 0), new EffectContext(0));
             candidate = new CombatStatInput { Attack = long.MaxValue, EquipmentAttack = 1 };
             Check(wide.Stats.Preview(candidate).Attack == long.MaxValue, "S2 widen before addition");
 
@@ -1175,7 +1197,7 @@ namespace KingdomIdle.Combat
             input.Attack = 100;
             input.CriticalDamage = 170;
             caster.Initialize(input);
-            caster.Effects.Apply(PartyPassiveEffectController.Passive(EffectSource.PartyAura, 1, 0, .2m), new EffectContext(0));
+            caster.Effects.Apply(Passive(EffectSource.PartyAura, 1, 0, .2m), new EffectContext(0));
             foreach (int chance in new[] { -5, 0, 100, 120 })
             {
                 input.CriticalChance = chance;

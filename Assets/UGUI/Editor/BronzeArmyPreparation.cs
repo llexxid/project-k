@@ -93,17 +93,23 @@ namespace KingdomIdle.UGUI.Editor
                 foreach (float width in new[] { 900f, 1000f })
                 {
                     rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
-                    foreach (var skill in SkillSystem.GetJobSkillInfo("Elite_Knight").Concat(SkillSystem.GetJobSkillInfo("Elite_Mage")))
+                    foreach (string name in new[] { "Elite_Knight", "Elite_Mage" })
                     {
-                        view.Set(skill.Name, skill.Description, skill.IsPassive);
-                        LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
-                        rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, LayoutUtility.GetPreferredHeight(rect));
-                        LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
-                        float required = view.detailLabel.GetPreferredValues(view.detailLabel.text, view.detailLabel.rectTransform.rect.width, float.PositiveInfinity).y;
-                        Check(view.detailLabel.rectTransform.rect.height + 1 >= required,
-                            width + "px " + skill.Name + " keeps its complete description within the row");
-                        Check(view.typeLabel.GetPreferredValues(view.typeLabel.text).x <= view.typeLabel.rectTransform.rect.width + 1,
-                            width + "px " + view.typeLabel.text + " badge does not truncate");
+                        var job = AssetDatabase.LoadAssetAtPath<JobData>($"Assets/_Project/Scripts/Player/Job/SO/{name}.asset");
+                        var skills = SkillSystem.GetJobSkillInfo(job);
+                        Check(skills.Length >= 3, name + " uses the assigned basic, passive and active skills");
+                        foreach (var skill in skills)
+                        {
+                            view.Set(skill.Name, skill.Description, skill.IsPassive);
+                            LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
+                            rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, LayoutUtility.GetPreferredHeight(rect));
+                            LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
+                            float required = view.detailLabel.GetPreferredValues(view.detailLabel.text, view.detailLabel.rectTransform.rect.width, float.PositiveInfinity).y;
+                            Check(view.detailLabel.rectTransform.rect.height + 1 >= required,
+                                width + "px " + skill.Name + " keeps its complete description within the row");
+                            Check(view.typeLabel.GetPreferredValues(view.typeLabel.text).x <= view.typeLabel.rectTransform.rect.width + 1,
+                                width + "px " + view.typeLabel.text + " badge does not truncate");
+                        }
                     }
                 }
             });

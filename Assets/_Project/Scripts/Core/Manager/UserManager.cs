@@ -26,9 +26,7 @@ namespace Scripts.Core
 		private long _refreshLocalGeneration = -1;
 		internal User CurrentUser => _user;
 
-		//ForTest
-		[SerializeField]
-		GameObject playerPrefab;
+		private GameObject playerPrefab => RemoteSkillContent.PlayerPrefab;
 		List<CharacterDataQuery> _characterDataFromServer;
 		List<Protocol.Message.Dto.ItemCode> _inventoryDataFromServer;
 		List<JobTreeQuery> _jobTreeDataFromServer;

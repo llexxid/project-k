@@ -77,9 +77,9 @@ namespace KingdomIdle.Combat
             bool slowExpired = effects.Find(StatusType.Slow) == null && Speed(1f);
             yield return null;
             Check(!Visible(monster,"Slow") && slowExpired,"Final slow expiry restores speed and removes ring");
-            Check(monster.TryTaunt(player),"Taunt acquires first living owner");
+            Check(monster.TryTaunt(player, CombatCoreAcceptance.Taunt),"Taunt acquires first living owner");
             player.Combatant.Tick(CombatMotion.NowUs);
-            player.Combatant.Effects.Apply(IronWill.Shield(100, 600000), new EffectContext(player.PlayerIndex, player.LifeGeneration));
+            player.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(100, 600000), new EffectContext(player.PlayerIndex, player.LifeGeneration));
             monster.AdvanceCombat();
             effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 2000000), new EffectContext(0));
             yield return null;yield return null;
@@ -92,7 +92,7 @@ namespace KingdomIdle.Combat
             bool shieldExpired = player.Combatant.Health.ShieldHP == 0;
             yield return null;
             Check(!Visible(player,"Shield") && shieldExpired,"Shield timeout removes its visual");
-            var heal=MageTowerManager.Instance.GetSkillById(7).secondaryPrefab;
+            var heal=MageTowerManager.Instance.GetSkillById(7).ActionsFor(false)[0].impactPrefab;
             var effect=PooledSpellVfx.Spawn(heal,player.VfxFootPosition,2,player.transform,player.VfxFootPosition-player.transform.position);
             player.transform.position+=new Vector3(.25f,.1f,0);
             yield return null;yield return null;
@@ -111,6 +111,9 @@ namespace KingdomIdle.Combat
             effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 10000000, .25m), venom);
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             yield return null;yield return null;
+            Check(player._am.GetCurrentAnimatorClipInfo(0).Any(c =>
+                c.clip.name.IndexOf("Idle", StringComparison.OrdinalIgnoreCase) >= 0),
+                "Revival before deactivation returns the animator to idle");
             Check((effects.State & CombatState.Stun)==0&&effects.Find(StatusType.Slow)==null&&!Visible(monster,"Stun")&&!Visible(monster,"Slow")&&!Visible(monster,"Taunt"),"Pool disable/reuse clears every persistent status visual");
             report.count=report.checks.Count;report.passed=report.failed.Count==0;completed(report);
         }

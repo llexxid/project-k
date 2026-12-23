@@ -18,11 +18,19 @@ namespace KingdomIdle.EditorTools
         public static string Run()
         {
             var registry = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
-            Check(registry != null && MageSkillRules.ValidateRoster(registry.skills), "기존 8종 누락");
+            Check(registry != null && MageSkillRules.ValidateRoster(registry.skills), "등록 목록 오류");
             var party = new long[] { 0, 1, 100, 1234567 };
-            foreach (var skill in registry.skills)
+            // 이관 전 8종의 기준값을 고정한다. 추가 등록한 스킬은 이 회귀 검사에 포함하지 않는다.
+            var baseline = new (int id, long power, int hits, decimal cooldown, float bloom)[]
             {
-                long basis = (long)skill.BaseDamage;
+                (0, 120, 3, 10, 2f), (1, 100, 4, 12, 1f), (2, 40, 10, 15, 1f), (3, 28, 18, 10, 1.6f),
+                (4, 36, 6, 14, 1f), (5, 110, 2, 16, 1f), (7, 45, 6, 18, 1f), (9, 42, 5, 20, 1f)
+            };
+            foreach (var prior in baseline)
+            {
+                var skill = registry.skills.Find(s => s.id == prior.id);
+                Check(skill != null && skill.actions.Length > 0 && skill.basePower == prior.power, $"기본 행동과 위력 {prior.id}");
+                long basis = prior.power;
                 decimal multiplier = 1m;
                 for (int e = 0; e <= 100; e++)
                 {
@@ -39,12 +47,12 @@ namespace KingdomIdle.EditorTools
                 }
                 for (int a = 0; a <= 10; a++)
                 {
-                    float cd = (float)Math.Max(1m, (decimal)skill.baseCooldown * (1m - .02m * a));
+                    float cd = (float)Math.Max(1m, prior.cooldown * (1m - .02m * a));
                     // Mono가 중간 곱셈을 확장 정밀도로 유지하므로 실제 저장되는 float 비트를 비교한다.
                     Check(BitConverter.SingleToInt32Bits(MageSkillRules.Cooldown(skill, a, false)) == BitConverter.SingleToInt32Bits(cd) &&
                         BitConverter.SingleToInt32Bits(MageSkillRules.Cooldown(skill, a, true)) ==
-                        BitConverter.SingleToInt32Bits(cd * skill.bloomCooldownMultiplier), $"기본·개화 쿨다운 {skill.SkillId} 각성 {a}");
-                    Check(MageSkillRules.HitCount(skill, a) == skill.baseHits + a / 4 * (skill.id == 2 ? 2 : 1), "기존 시전 횟수");
+                        BitConverter.SingleToInt32Bits(cd * prior.bloom), $"기본·개화 쿨다운 {skill.SkillId} 각성 {a}");
+                    Check(MageSkillRules.HitCount(skill, a) == prior.hits + a / 4 * (prior.id == 2 ? 2 : 1), $"기존 시전 횟수 {skill.SkillId} 각성 {a}");
                 }
             }
             CheckCustomRates();

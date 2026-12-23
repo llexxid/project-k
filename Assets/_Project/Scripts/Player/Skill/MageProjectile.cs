@@ -66,7 +66,7 @@ public class MageProjectile : MonoBehaviour
         float speed,
         in AttackSnapshot attack, in CombatSet set,
         float aoeRadius,
-        float lifetime, SkillAction action = null, int skillId = 0, Player caster = null, long maxHP = 0)
+        float lifetime, SkillAction action, int skillId, Player caster, long maxHP)
     {
         _alive = true;
         _returnTime = -1f;
@@ -187,7 +187,7 @@ public class MageProjectile : MonoBehaviour
         CombatMotion.CollectTargets(candidates, _set);
         if (!_set.IsCurrent || CurrentBattleId != _battle) { DoReturnToPool(); return; }
 
-        int limit = _action == null ? 3 : _action.maxTargets > 0 ? Mathf.Min(_action.maxTargets, candidates.Count) : candidates.Count;
+        int limit = _action.maxTargets > 0 ? Mathf.Min(_action.maxTargets, candidates.Count) : candidates.Count;
         if (_impactTargets.Length < limit) System.Array.Resize(ref _impactTargets, limit);
         int hits = 0;
         Monster primary = CanTrackCurrentTarget() ? _target : null;
@@ -207,8 +207,7 @@ public class MageProjectile : MonoBehaviour
             _impactTargets[i] = default;
             if (!_set.IsCurrent || CurrentBattleId != _battle || !candidate.Alive) continue;
             CombatDiagnostics.Record("player-projectile-hit", this, candidate.Monster);
-            if (_action == null) candidate.Monster.TakeHit(_attack, out _);
-            else PlayerSkillCast.ApplyEnemy(_action, candidate, _attack, _set, _caster, _source, _life, _skillId, _maxHP);
+            PlayerSkillCast.ApplyEnemy(_action, candidate, _attack, _set, _caster, _source, _life, _skillId, _maxHP);
         }
 
         // 소멸 애니메이션 재생 → 끝나면 풀 반환

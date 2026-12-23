@@ -214,10 +214,10 @@ namespace KingdomIdle.EditorTools
             var job = ScriptableObject.CreateInstance<JobData>();
             AssetDatabase.CreateAsset(job, root + "/Job.asset");
             job.jobName = "Elite_Knight";
-            CombatPreparation.PrepareLegacyJob(job, 1.04f, 1.75f, 1.6f);
-            Check(job.movSpeed == 1.7f && job.basicAttack.range == 1.04f && job.basicAttack.cooldown == 1.75f &&
-                job.basicAttack.damageMultiplier == 1.6f && job.basicAttack.halfWidth == .52f && job.basicAttack.halfHeight == .28f,
-                "미배정 직업의 기존 생성값");
+            bool missing = false;
+            try { CombatPreparation.CheckJob(job); }
+            catch (System.IO.InvalidDataException) { missing = true; }
+            Check(missing, "미배정 기본 공격을 허용했습니다.");
             job.basicAttack.cooldown = 2.5f;
             AssignBasic(job, player);
             Reject(() => AssignBasic(job, passive), "패시브 기본 공격 허용");
@@ -230,7 +230,7 @@ namespace KingdomIdle.EditorTools
             string originalJob = EditorJsonUtility.ToJson(job);
             string originalAttack = EditorJsonUtility.ToJson(player);
             string originalAura = EditorJsonUtility.ToJson(passive);
-            CombatPreparation.PrepareLegacyJob(job, 4, 5, 6);
+            CombatPreparation.CheckJob(job);
             Check(!EditorUtility.IsDirty(job) && EditorJsonUtility.ToJson(job) == originalJob &&
                 EditorJsonUtility.ToJson(player) == originalAttack && EditorJsonUtility.ToJson(passive) == originalAura,
                 "전투 재준비 시 배정된 직업과 기본 공격·오라 보존");

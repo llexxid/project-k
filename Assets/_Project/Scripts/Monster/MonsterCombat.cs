@@ -133,7 +133,7 @@ namespace Scripts.Monster
             return IsValidTarget(target) && target.LifeGeneration == generation;
         }
 
-        public bool TryTaunt(Player knight, StatusEffectDefinition definition = null)
+        public bool TryTaunt(Player knight, StatusEffectDefinition definition)
         {
             if (definition != null && definition.Status != StatusType.Taunt) return false;
             if (!IsValidTarget(knight) || !CombatMotion.IsValidMonster(this)) return false;
@@ -152,7 +152,7 @@ namespace Scripts.Monster
             long id;
             try
             {
-                id = effects.Apply(definition ?? IronWill.Taunt, new EffectContext(sourceId, ownerLife));
+                id = effects.Apply(definition, new EffectContext(sourceId, ownerLife));
             }
             finally
             {

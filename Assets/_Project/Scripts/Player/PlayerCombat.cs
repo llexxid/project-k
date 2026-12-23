@@ -77,7 +77,6 @@ public partial class Player
         _pendingSet = default;
         _pendingClip = null;
         _pendingImpactAt = 0;
-        _pendingSkillTargets.Clear();
         _hasPendingVFX = false; _pendingVFXPositions.Clear(); _pendingVFXTargets.Clear();
     }
 

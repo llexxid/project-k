@@ -289,13 +289,7 @@ namespace KingdomIdle.UGUI
                 if (source == EffectSource.MonsterSkill) return $"몬스터 스킬 {skill}";
                 if (source == EffectSource.PartyAura) return $"파티 오라 {skill}";
                 if (source == EffectSource.Passive) return $"패시브 {skill}";
-                return (SpecialSkillKind)skill switch
-                {
-                    SpecialSkillKind.IronWill => "강철의 의지",
-                    SpecialSkillKind.ChargeShot => "집중 사격",
-                    SpecialSkillKind.EnergyPulse => "힘의 파동",
-                    _ => $"직업 스킬 {skill}"
-                };
+                return $"직업 스킬 {skill}";
             }
 
             private sealed class Contributions

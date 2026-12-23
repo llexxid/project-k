@@ -16,6 +16,16 @@ namespace KingdomIdle.EditorTools
     {
         partial void DrawExport()
         {
+            using var disabled = new EditorGUI.DisabledScope(Dirty || EditorApplication.isPlayingOrWillChangePlaymode);
+            if (GUILayout.Button("등록 스킬 원격 주소 동기화"))
+            {
+                try
+                {
+                    Scripts.Core.Parser.StageContentBuildScript.SyncSkillAddresses();
+                    EditorUtility.DisplayDialog("스킬 원격 주소", "로컬 주소와 참조 검사 완료", "확인");
+                }
+                catch (Exception ex) { EditorUtility.DisplayDialog("동기화 오류", ex.Message, "확인"); }
+            }
             GUILayout.Label("마탑 서버 자료", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(MageExport.RegistryPath, EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField(MageExport.Target, EditorStyles.wordWrappedLabel);
@@ -24,7 +34,6 @@ namespace KingdomIdle.EditorTools
                 EditorGUILayout.HelpBox("운영 등록 목록을 선택해야 서버 자료를 추출할 수 있습니다.", MessageType.Warning);
                 return;
             }
-            using var disabled = new EditorGUI.DisabledScope(Dirty || EditorApplication.isPlayingOrWillChangePlaymode);
             using var row = new EditorGUILayout.HorizontalScope();
             bool validate = GUILayout.Button("등록 목록 검사");
             bool generate = GUILayout.Button("mage.json 생성");

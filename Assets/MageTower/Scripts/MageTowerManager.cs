@@ -5,7 +5,6 @@ using KingdomIdle.Combat;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Serialization;
 using Scripts.Core;
 using Scripts.Monster;
 using Scripts.Wallets;
@@ -19,8 +18,10 @@ namespace KingdomIdle.MageTower
     {
         public static MageTowerManager Instance { get; private set; }
 
-        [SerializeField, FormerlySerializedAs("skillList")]
-        private MageTowerSkillRegistrySO skillRegistry;
+#if UNITY_EDITOR
+        // 타이틀을 거치지 않는 기존 격리 검사의 입력이다.
+        private MageTowerSkillRegistrySO skillRegistry = null;
+#endif
 
         public const int SlotCount = 5;
         private readonly MageTowerSpellCast[] _activeSpells = new MageTowerSpellCast[SlotCount];
@@ -76,7 +77,13 @@ namespace KingdomIdle.MageTower
                 return;
             }
 
-            if (skillRegistry != null && MageSkillRules.SkillCount == 0) MageSkillRules.Bind(skillRegistry.skills);
+#if UNITY_EDITOR
+            if (MageSkillRules.SkillCount == 0)
+            {
+                var registry = skillRegistry != null ? skillRegistry : RemoteSkillContent.EditorRegistry;
+                if (registry != null && MageSkillRules.ValidateRoster(registry.skills)) MageSkillRules.Bind(registry.skills);
+            }
+#endif
             Instance = this;
 
             _autoEnabled = true;

@@ -153,7 +153,7 @@ namespace Scripts.Monster
 
 		internal bool AdvanceCombat()
 		{
-			if (!CombatMotion.IsValidMonster(this)) return false;
+			if (Scripts.Core.Manager.NetworkManager.ContentStopped || !CombatMotion.IsValidMonster(this)) return false;
 			int life = AllocGen;
 			Combatant.Tick(CombatMotion.NowUs);
 			if (life != AllocGen || !CombatMotion.IsValidMonster(this)) return false;
@@ -311,7 +311,7 @@ namespace Scripts.Monster
 
         public bool Attack(IDamageable target)
         {
-            if (!CombatMotion.IsValidMonster(this)) return false;
+            if (Scripts.Core.Manager.NetworkManager.ContentStopped || !CombatMotion.IsValidMonster(this)) return false;
             AcquireTarget(target as Player);
             return TryBeginAttack();
         }

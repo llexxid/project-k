@@ -36,6 +36,8 @@ namespace KingdomIdle.Combat
                             if (tick.kind != EffectActionKind.Damage) continue;
                             long interval = CombatMotion.DurationUs(tick.interval);
                             long duration = CombatMotion.DurationUs(effect.duration);
+                            if (mage != null && action.delivery == Delivery.Area && action.duration > 0 && effect.endWithArea)
+                                duration = Math.Min(duration, CombatMotion.DurationUs(action.duration) - CombatMotion.DurationUs(time));
                             if (interval <= 0 || duration <= 0) continue;
                             if (effect.status.policy == StackPolicy.Independent)
                             {

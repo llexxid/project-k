@@ -50,7 +50,7 @@ namespace KingdomIdle.EditorTools
             Release();
         }
 
-        private void OnProjectChange() { _items = null; _references = null; Repaint(); }
+        private void OnProjectChange() { _items = null; _references = null; _previewJob = null; Repaint(); }
         private void ModeChanged(PlayModeStateChange state)
         {
             if (state is PlayModeStateChange.EnteredEditMode or PlayModeStateChange.EnteredPlayMode) Load(Original);
@@ -66,6 +66,7 @@ namespace KingdomIdle.EditorTools
         private void Load(Object asset)
         {
             Release();
+            _previewJob = null;
             _original = asset as SkillSO;
             _statusOriginal = asset as StatusEffectSO;
             _bloom = false;

@@ -70,13 +70,7 @@ namespace KingdomIdle.EditorTools.Optimization
             BuildAtlas($"{AtlasDir}/Atlas_UIPixel.spriteatlasv2", true, FilterMode.Point,
                 TextureImporterFormat.ASTC_4x4, padding: 4, tight: false, pixelPackables, log);
 
-            var mageSources = AssetDatabase.GetDependencies("Assets/MageTower/SO/MageTowerSkillList.asset", true)
-                .Concat(AssetDatabase.GetDependencies("Assets/_Project/Resources/CombatStatusArt.asset", true))
-                .Where(p => p.StartsWith("Assets/_Project/Art/VFX/") && p.EndsWith(".png"))
-                .Append("Assets/_Project/Art/VFX/PixelArtRPGVFX/Textures/Electricity/ElectricTornado.png")
-                .Distinct().Select(AssetDatabase.LoadMainAssetAtPath).Where(a => a != null).ToList();
-            BuildAtlas($"{AtlasDir}/Atlas_MageVFX.spriteatlasv2", true, FilterMode.Point,
-                TextureImporterFormat.ASTC_4x4, padding: 4, tight: false, mageSources, log);
+            BuildSkillAtlases(log);
             ConfigurePreparedAtlases(log);
 
             AssetDatabase.SaveAssets();
@@ -88,7 +82,7 @@ namespace KingdomIdle.EditorTools.Optimization
                 .Where(p => (AssetImporter.GetAtPath(p) as SpriteAtlasImporter)?.includeInBuild == true)
                 .Select(AssetDatabase.LoadAssetAtPath<SpriteAtlas>).Where(a => a != null).ToArray();
             SpriteAtlasUtility.PackAtlases(activeAtlases, EditorUserBuildSettings.activeBuildTarget);
-            foreach (var name in new[] { "Atlas_Characters", "Atlas_Equipment", "Atlas_UI", "Atlas_UIPixel", "Atlas_MageVFX" })
+            foreach (var name in new[] { "Atlas_Characters", "Atlas_Equipment", "Atlas_UI", "Atlas_UIPixel", "Atlas_MageVFX", "Atlas_CombatFeedback" })
             {
                 var sa = AssetDatabase.LoadAssetAtPath<SpriteAtlas>($"{AtlasDir}/{name}.spriteatlasv2");
                 log.AppendLine(sa != null
@@ -188,6 +182,22 @@ namespace KingdomIdle.EditorTools.Optimization
                 if (asset != null) { list.Add(asset); log.AppendLine("  [Atlas_UI] +" + path); }
             }
             return list;
+        }
+
+        // Resources의 상태 표시와 뽑기 연출이 마탑 전체 시트를 APK 본문에 다시 포함시키지 않도록 분리한다.
+        internal static void BuildSkillAtlases(System.Text.StringBuilder log)
+        {
+            var feedback = AssetDatabase.GetDependencies("Assets/_Project/Resources/CombatStatusArt.asset", true)
+                .Where(p => p.StartsWith("Assets/_Project/Art/VFX/") && p.EndsWith(".png"))
+                .Append("Assets/_Project/Art/VFX/PixelArtRPGVFX/Textures/Electricity/ElectricTornado.png")
+                .Distinct().ToArray();
+            var mage = AssetDatabase.GetDependencies("Assets/MageTower/SO/MageTowerSkillList.asset", true)
+                .Where(p => p.StartsWith("Assets/_Project/Art/VFX/") && p.EndsWith(".png"))
+                .Except(feedback);
+            BuildAtlas($"{AtlasDir}/Atlas_MageVFX.spriteatlasv2", true, FilterMode.Point,
+                TextureImporterFormat.ASTC_4x4, 4, false, mage.Select(AssetDatabase.LoadMainAssetAtPath).ToList(), log);
+            BuildAtlas($"{AtlasDir}/Atlas_CombatFeedback.spriteatlasv2", true, FilterMode.Point,
+                TextureImporterFormat.ASTC_4x4, 4, false, feedback.Select(AssetDatabase.LoadMainAssetAtPath).ToList(), log);
         }
 
         static void BuildAtlas(string path, bool includeInBuild, FilterMode filter,

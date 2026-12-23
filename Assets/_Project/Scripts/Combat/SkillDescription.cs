@@ -23,7 +23,7 @@ namespace KingdomIdle.Combat
 
         // 단위는 문장에 남긴다. 같은 스탯·연산이나 같은 주기가 여러 개면 연결할 수 없다.
         public static Dictionary<string, decimal> Numbers(SkillSO skill, bool bloom = false,
-            int enhance = 0, int awakening = 0, long partyAttack = 0)
+            int enhance = 0, int awakening = 0, long partyAttack = 0, JobData job = null)
         {
             var values = new Dictionary<string, decimal>(StringComparer.Ordinal);
             var ambiguous = new HashSet<string>();
@@ -37,7 +37,9 @@ namespace KingdomIdle.Combat
             if (skill.Use == SkillUse.Active)
             {
                 Add("range", (decimal)skill.range);
-                Add("cooldown", (decimal)(mage == null ? skill.baseCooldown : MageSkillRules.Cooldown(mage, awakening, bloom)));
+                float cooldown = skill is PlayerSkillSO player ? player.EffectiveCooldown(job) :
+                    mage != null ? MageSkillRules.Cooldown(mage, awakening, bloom) : skill.baseCooldown;
+                Add("cooldown", (decimal)cooldown);
             }
             if (mage != null)
             {
@@ -103,12 +105,12 @@ namespace KingdomIdle.Combat
             return values;
         }
 
-        public static string Format(SkillSO skill, bool bloom = false, int enhance = 0, int awakening = 0, long partyAttack = 0)
+        public static string Format(SkillSO skill, bool bloom = false, int enhance = 0, int awakening = 0, long partyAttack = 0, JobData job = null)
         {
             if (skill == null) return "";
             string template = Template(skill, bloom);
             if (!template.Contains("{") && !template.Contains("}")) return template;
-            return Render(template, Numbers(skill, bloom, enhance, awakening, partyAttack), out _);
+            return Render(template, Numbers(skill, bloom, enhance, awakening, partyAttack, job), out _);
         }
 
         public static string Error(SkillSO skill, bool bloom)

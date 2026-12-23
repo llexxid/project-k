@@ -12,6 +12,7 @@ namespace KingdomIdle.EditorTools
         private bool _numbers;
         private int _number;
         private long _previewAttack;
+        private JobData _previewJob;
 
         partial void DrawNumbers()
         {
@@ -33,7 +34,14 @@ namespace KingdomIdle.EditorTools
                     EditorGUILayout.LabelField($"격리 전투 기준  +{_testEnhance} · {_testAwakening}각성 · 파티 공격력 {party}");
                 }
             }
-            var numbers = SkillDescription.Numbers(_skill, _bloom, _testEnhance, _testAwakening, party);
+            JobData job = null;
+            if (_skill is PlayerSkillSO player && player.Use == SkillUse.Active && player.UsesMotion)
+            {
+                if (!_test.job && !_previewJob) _previewJob = SandboxSession.AutoJob(_original);
+                job = _test.job ? _test.job : _previewJob;
+                EditorGUILayout.LabelField("모션 기준 직업", job.DisplayName);
+            }
+            var numbers = SkillDescription.Numbers(_skill, _bloom, _testEnhance, _testAwakening, party, job);
             if (numbers.Count > 0)
             {
                 var keys = numbers.Keys.ToArray();
@@ -48,10 +56,10 @@ namespace KingdomIdle.EditorTools
                     GUI.FocusControl(null);
                 }
             }
-            EditorGUILayout.HelpBox(SkillDescription.Format(_skill, _bloom, _testEnhance, _testAwakening, party), MessageType.None);
+            EditorGUILayout.HelpBox(SkillDescription.Format(_skill, _bloom, _testEnhance, _testAwakening, party, job), MessageType.None);
             if (_skill.Use != SkillUse.Active || _skill is MonsterSkillSO) return;
             decimal units = SkillPower.Units(_skill, mage != null ? _testAwakening : 0, _bloom);
-            decimal seconds = (decimal)(mage == null ? _skill.baseCooldown : MageSkillRules.Cooldown(mage, _testAwakening, _bloom));
+            decimal seconds = numbers["cooldown"];
             if (seconds > 0) EditorGUILayout.LabelField($"단일 대상 예정 피해 {units * 100:0.###}% · 초당 {units * 100 / seconds:0.###}%");
         }
 

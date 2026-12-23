@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace KingdomIdle.UGUI
 {
-    public sealed class ClientAccessGate : MonoBehaviour
+    public sealed partial class ClientAccessGate : MonoBehaviour
     {
         private readonly TaskCompletionSource<bool> _completion = new();
         private readonly CancellationTokenSource _lifetime = new();
@@ -147,7 +147,13 @@ namespace KingdomIdle.UGUI
             _message.text = Localize("다운로드할 리소스를 확인하고 있습니다.", "Checking for resource downloads.");
             try
             {
-                await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
+                var network = NetworkManager.Instance;
+                if (!await CheckServer(true, "") || !IsCurrent) return false;
+                string version = await RemoteContentStartup.PrepareAsync(ConfirmDownload, ShowProgress, _lifetime.Token);
+                if (!IsCurrent) return false;
+                if (!RemoteSkillContent.Ready) throw new RemoteContentStartupException(true);
+                if (!await CheckServer(false, version) || !IsCurrent) return false;
+                network.ContentVersion = version;
                 return true;
             }
             catch (OperationCanceledException) when (!IsCurrent || _lifetime.IsCancellationRequested)
@@ -170,6 +176,19 @@ namespace KingdomIdle.UGUI
                 _retryLabel.text = Localize("다시 시도", "Retry");
                 return false;
             }
+        }
+
+        private async Task<bool> CheckServer(bool beforeDownload, string version)
+        {
+            var result = await NetworkManager.Instance.CheckContentAccessAsync(beforeDownload, version);
+            if (!IsCurrent) return false;
+            if (result.Allowed && (beforeDownload || result.RequiredContentVersion == version)) return true;
+            _panel.gameObject.SetActive(true);
+            _progress.gameObject.SetActive(false);
+            _title.text = result.ErrorCode == 1100 ? "서버 점검" : "접속 확인";
+            _message.text = result.Allowed ? "리소스 버전을 다시 확인해 주세요." : result.DisplayMessage;
+            _retryLabel.text = Localize("다시 확인", "Check again");
+            return false;
         }
 
         private async UniTask ConfirmDownload(long total)

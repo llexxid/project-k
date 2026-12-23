@@ -35,16 +35,16 @@ namespace KingdomIdle.UGUI
         {
             if (data.basicSkill == null) return UnassignedDps(data.jobName, attack);
             decimal uptime = data.jobName == "Elite_Mage" ? .93m : 1m;
-            decimal dps = SkillDps(data.basicSkill, attack) * uptime;
+            decimal dps = SkillDps(data.basicSkill, attack, data) * uptime;
             foreach (var skill in data.skills)
-                dps += SkillDps(skill, attack);
+                dps += SkillDps(skill, attack, data);
             return dps;
         }
 
-        static decimal SkillDps(PlayerSkillSO skill, long attack)
+        static decimal SkillDps(PlayerSkillSO skill, long attack, JobData job)
         {
             decimal units = SkillPower.Units(skill);
-            return units > 0 ? BalanceMath.Damage(attack, units) / Math.Max(.01m, (decimal)skill.baseCooldown) : 0;
+            return units > 0 ? BalanceMath.Damage(attack, units) / Math.Max(.01m, (decimal)skill.EffectiveCooldown(job)) : 0;
         }
 
         public static long CalculateCharacterPowerV1(Player player) => player?.playerStatus == null ? 0 :

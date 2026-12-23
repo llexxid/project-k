@@ -108,27 +108,6 @@ namespace KingdomIdle.Combat
             else _current.Completed += notify;
         }
 
-        private static (int id, decimal attack, decimal health) Aura(string job) => job switch
-        {
-            "Knight" or "Elite_Knight" => ((int)eJobCode.Knight, 0m, .10m),
-            "Mage" or "Elite_Mage" => ((int)eJobCode.Mage, .05m, .05m),
-            _ => default
-        };
-
-        internal static StatusEffectDefinition Passive(EffectSource sourceKind, int skillId, decimal attack, decimal health)
-        {
-            var operation = sourceKind switch
-            {
-                EffectSource.PartyAura => StatOperation.PercentAdd,
-                EffectSource.Passive => StatOperation.Flat,
-                _ => throw new ArgumentOutOfRangeException(nameof(sourceKind))
-            };
-            return new StatusEffectDefinition(sourceKind, skillId, 0, StatusType.None, EffectDisposition.Buff,
-                EffectLifetime.WhileAssigned, 0, StackScope.PerSource, StackPolicy.Ignore,
-                StatusEffectAction.Stat(CombatStat.Attack, operation, attack),
-                StatusEffectAction.Stat(CombatStat.MaxHP, operation, health));
-        }
-
         private static JobData[] Jobs(IReadOnlyList<Player> members)
         {
             var jobs = new JobData[Slots];
@@ -170,14 +149,12 @@ namespace KingdomIdle.Combat
             {
                 var job = jobs[slot];
                 if (job == null) continue;
-                bool hasAura = false;
                 for (int s = 0; s < job.skills.Length; s++)
                 {
                     var skill = job.skills[s];
                     if (skill == null || skill.Use == SkillUse.Active || Array.IndexOf(job.skills, skill) != s) continue;
                     bool party = skill.Use == SkillUse.PartyPassive;
                     if (!party && slot != target) continue;
-                    hasAura |= party;
                     var source = party ? EffectSource.PartyAura : EffectSource.Passive;
                     foreach (var action in skill.actions)
                     foreach (var effect in action.effects)
@@ -187,11 +164,6 @@ namespace KingdomIdle.Combat
                         if (definition != null) pending.Add((definition, new EffectContext(slot, strength: strength)));
                     }
                 }
-                // 일괄 이관 전 파티 패시브가 없는 직업에만 종전 오라를 적용한다.
-                if (hasAura) continue;
-                var aura = Aura(job.jobName);
-                if (aura.id != 0)
-                    pending.Add((Passive(EffectSource.PartyAura, aura.id, aura.attack, aura.health), new EffectContext(slot)));
             }
 
             // 공급자와 효과 키가 같은 기여는 유지한다. 사망은 편성 변경이 아니다.

@@ -126,7 +126,7 @@ namespace KingdomIdle.EditorTools
                         actor.transform.position -= monster.FootPosition;
                         monster.AcquireTarget();
                         target.Combatant.Tick(CombatMotion.NowUs);
-                        target.Combatant.Effects.Apply(IronWill.Shield(10000, 3600000000L),
+                        target.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(10000, 3600000000L),
                             new EffectContext(target.PlayerIndex, target.LifeGeneration));
                         report.Check(Life(monster) == life + 1 && monster.Combatant.Health.CurrentHP == 1000 &&
                             monster.CanReachTarget() && !monster.TryBeginAttack(), name + " one direct placement and no instant attack");
@@ -301,7 +301,7 @@ namespace KingdomIdle.EditorTools
                     finally { Time.timeScale = scale; }
                 }
                 await WaitForAttack(monster, placed + 250000);
-                report.Check(monster.TryTaunt(target) && monster.CanReachTarget() && !ready(placed + 249000) &&
+                report.Check(monster.TryTaunt(target, CombatCoreAcceptance.Taunt) && monster.CanReachTarget() && !ready(placed + 249000) &&
                     ready(placed + 250000), name + " taunt and speed retain first deadline");
                 long began = CombatMotion.NowUs;
                 long next = began + CombatMotion.DurationUs(input.AttackInterval);

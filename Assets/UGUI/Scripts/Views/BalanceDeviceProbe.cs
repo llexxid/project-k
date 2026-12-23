@@ -120,9 +120,9 @@ namespace KingdomIdle.UGUI
                                 {
                                     var knight=UserManager.Instance.GetPlayers()[0];
                                     int life=knight.LifeGeneration;
-                                    statusTarget.TryTaunt(knight);
+                                    statusTarget.TryTaunt(knight, CombatCoreAcceptance.Taunt);
                                     if(Scripts.Monster.Monster.AdvanceTarget(knight,life) && set.IsCurrent)
-                                        knight.Combatant.Effects.Apply(IronWill.Shield(1000000,4_000_000),new EffectContext(knight.PlayerIndex,life));
+                                        knight.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(1000000,4_000_000),new EffectContext(knight.PlayerIndex,life));
                                 }
                                 else if(c.value is 0 or 1 or 2)
                                 {

@@ -534,6 +534,7 @@ namespace KingdomIdle.Balance
 
         internal static void Pump()
         {
+            if (NetworkManager.ContentStopped) return;
             if (_journal == null || !CurrentSession) return;
             try
             {

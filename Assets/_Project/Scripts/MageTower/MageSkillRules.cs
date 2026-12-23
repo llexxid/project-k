@@ -67,10 +67,10 @@ namespace KingdomIdle.MageTower
         }
 
         public static long Power(MageTowerSkillSO skill, int enhance, int awakening, long partyAttack) =>
-            BalanceMath.MageDamage((long)skill.BaseDamage, enhance, awakening, partyAttack, skill.GrowthRates);
+            BalanceMath.MageDamage((long)skill.basePower, enhance, awakening, partyAttack, skill.GrowthRates);
 
         public static decimal AttackCoefficient(MageTowerSkillSO skill, int enhance, int awakening) =>
-            BalanceMath.MageAttackCoefficient((long)skill.BaseDamage, enhance, awakening, skill.GrowthRates);
+            BalanceMath.MageAttackCoefficient((long)skill.basePower, enhance, awakening, skill.GrowthRates);
 
         public static float Cooldown(MageTowerSkillSO skill, int awakening, bool bloom) =>
             (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening, skill.GrowthRates)

@@ -3,7 +3,9 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using KingdomIdle.MageTower;
 using UnityEngine;
+using UnityEngine.Networking;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceLocations;
@@ -24,12 +26,9 @@ namespace Scripts.Core
         private static string _badgeRoot;
         private static string _badge;
 
-        internal static async UniTask PrepareAsync(
+        internal static async UniTask<string> PrepareAsync(
             Func<long, UniTask> confirm, Action<long, long> progress, CancellationToken cancellationToken)
         {
-#if UNITY_EDITOR
-            if (Application.isEditor) return;
-#endif
             await Preparation.WaitAsync(cancellationToken);
             try
             {
@@ -37,6 +36,10 @@ namespace Scripts.Core
                 {
                     var locator = await Complete(Addressables.InitializeAsync(false), cancellationToken);
                     var info = Addressables.GetLocatorInfo(locator);
+#if UNITY_EDITOR
+                    if (info == null || !info.CanUpdateContent)
+                        Debug.LogWarning("실제 CCD 검증에는 Addressables의 Use Existing Build와 호환 빌드가 필요합니다.");
+#endif
                     if (info == null || !info.CanUpdateContent)
                         throw new RemoteContentStartupException(true);
 
@@ -70,7 +73,16 @@ namespace Scripts.Core
                 }
 
                 await Complete(Addressables.CleanBundleCache(), cancellationToken, false);
-                Debug.Log($"[RemoteContent] ready badge={_badge} hash={_catalogInfo.LocalHash}");
+                string hash = _catalogInfo.LocalHash;
+                await RemoteSkillContent.PrepareAsync(hash, cancellationToken);
+                string url = _badgeRoot + _badge + EntryPath + ContentVersion.FileName;
+                using var request = UnityWebRequest.Get(url);
+                request.timeout = 20;
+                request.SetRequestHeader("Cache-Control", "no-cache");
+                await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken);
+                string version = ContentVersion.Read(request.downloadHandler.text, hash, MageSkillRules.RegisteredIds);
+                Debug.Log($"[RemoteContent] ready badge={_badge} hash={hash} version={version}");
+                return version;
             }
             finally
             {
@@ -86,9 +98,9 @@ namespace Scripts.Core
                 throw new RemoteContentStartupException(true);
 
             _badge = endpoint.Groups["badge"].Value;
+            _badgeRoot = endpoint.Groups["bucket"].Value + BadgeRoute;
             if (!File.Exists(Path.Combine(Application.persistentDataPath, TestDeviceFile))) return;
 
-            _badgeRoot = endpoint.Groups["bucket"].Value + BadgeRoute;
             _badge = TestBadge;
             Addressables.InternalIdTransformFunc = UseTestBadge;
         }

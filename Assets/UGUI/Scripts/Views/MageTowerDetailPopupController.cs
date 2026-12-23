@@ -107,7 +107,7 @@ namespace KingdomIdle.UGUI
             RefreshPower(mgr, so);
 
             string powerLabel = so.IsHealing ? "회복" : "피해";
-            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 1회 {powerLabel}: {NumberNotation.Format(so.BaseDamage)}";
+            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 1회 {powerLabel}: {NumberNotation.Format(so.basePower)}";
             if (_view.lblBaseCd != null) _view.lblBaseCd.text = $"기본 재사용 대기시간: {so.baseCooldown:0.##}초";
             if (_view.lblEffCd != null) _view.lblEffCd.text = $"적용 재사용 대기시간: {effCd:0.##}초";
 

@@ -50,13 +50,13 @@ namespace KingdomIdle.Combat
             Check(preview.SameValues(actor.Stats.Profile) && active.Count == 2 && active.Contains(retained) &&
                 actor.Health.CurrentHP == 100, "one provider changed, no duplicate or refill");
 
-            var legacy = ScriptableObject.CreateInstance<JobData>();
+            var draft = ScriptableObject.CreateInstance<JobData>();
             var self = UnityEngine.Object.Instantiate(knight);
             try
             {
-                legacy.jobName = "Mage";
-                jobs[0] = legacy;
-                legacy.skills = new[] { self };
+                draft.jobName = "Mage";
+                jobs[0] = draft;
+                draft.skills = new[] { self };
                 Refresh();
                 self.actions[0].effects[0].actions[0].value = 20;
                 Refresh();
@@ -64,9 +64,10 @@ namespace KingdomIdle.Combat
                     PartyPassiveEffectController.Preview(actor, input, jobs, 0).SameValues(actor.Stats.Profile),
                     "same effect key with new value replaces just that contribution");
                 self.actions[0].effects[0].actions[0].value = 10;
-                legacy.skills = Array.Empty<PlayerSkillSO>();
+                draft.skills = Array.Empty<PlayerSkillSO>();
                 Refresh();
-                Check(preview.SameValues(actor.Stats.Profile) && active.Contains(retained), "legacy fallback");
+                Check(active.Single() == retained && actor.Stats.Profile.MaxHP == 110 && actor.Stats.Profile.Attack == 100,
+                    "job name alone grants no aura");
                 self.id = 1999;
                 self.use = SkillUse.SelfPassive;
                 var action = self.actions.Single();
@@ -74,7 +75,7 @@ namespace KingdomIdle.Combat
                     actions = new[] { new StatusAction { kind = EffectActionKind.Stat, stat = CombatStat.Defense,
                         operation = StatOperation.Flat, value = 7 } } };
                 action.effects = new[] { action.effects.Single(), extra };
-                legacy.skills = new[] { mage, self, mage };
+                draft.skills = new[] { mage, self, mage };
                 Refresh();
                 Check(actor.Stats.Profile.MaxHP == 125 && actor.Stats.Profile.Defense == 7 &&
                     actor.Stats.Profile.Attack == 105 && active.Count == 4, "multiple skills and effects");
@@ -88,9 +89,9 @@ namespace KingdomIdle.Combat
             finally
             {
                 UnityEngine.Object.DestroyImmediate(self);
-                UnityEngine.Object.DestroyImmediate(legacy);
+                UnityEngine.Object.DestroyImmediate(draft);
             }
-            return "Passive bindings, providers, death, preview, job switch, fallback and multiple effects passed";
+            return "Passive bindings, providers, death, preview, job switch, unassigned aura and multiple effects passed";
         }
     }
 }

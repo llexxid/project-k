@@ -61,7 +61,7 @@ namespace Scripts.Core.Manager
             callback(success);
         }
 
-        private bool IsCurrentDungeonRequest => this != null && _dungeonRequestPending &&
+        private bool IsCurrentDungeonRequest => this != null && !NetworkManager.ContentStopped && _dungeonRequestPending &&
             _dungeonGeneration == LocalProgression.AccountGeneration;
 
         private void RetryDungeonRequest()

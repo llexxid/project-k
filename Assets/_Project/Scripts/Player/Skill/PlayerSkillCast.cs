@@ -37,12 +37,12 @@ internal sealed class PlayerSkillCast : ActiveSkill
     {
         _skill = skill;
         Basic = basic;
+        _usesMotion = skill.UsesMotion;
         _steps = new Step[skill.actions.Length];
         for (int i = 0; i < _steps.Length; i++)
         {
             var action = skill.actions[i];
             var step = _steps[i] = new Step { Action = action };
-            if (action.timing == ActionTiming.Motion) _usesMotion = true;
             if (action.delivery == Delivery.Projectile)
             {
                 Ranged = true;

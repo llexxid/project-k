@@ -58,6 +58,7 @@ MonoBehaviour:
       status: {fileID: 0}
       duration: 0
       priority: 0
+      endWithArea: 0
       slowVisual: 0
       actions: []
   lastActionKey: 3
@@ -100,6 +101,7 @@ MonoBehaviour:
       status: {fileID: 0}
       duration: 0
       priority: 0
+      endWithArea: 0
       slowVisual: 0
       actions: []
   - actionKey: 3
@@ -138,6 +140,7 @@ MonoBehaviour:
       status: {fileID: 0}
       duration: 0
       priority: 0
+      endWithArea: 0
       slowVisual: 0
       actions: []
   growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
@@ -147,22 +150,10 @@ MonoBehaviour:
   bloomIcon: {fileID: 21300000, guid: b28db1639eccfae44aaaa3724e23db19, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
-  prefab: {fileID: 6325370339088449532, guid: 32634adc7ba7c3e47aba271f1e96b196, type: 3}
-  spellKind: 1
   basePower: 100
   criticalChance: 10
   bloomCriticalChance: 20
   criticalDamage: 150
-  baseHits: 4
-  radius: 0.35
-  duration: 0.72
-  tickInterval: 0.18
-  controlDuration: 0
-  slowFraction: 0
-  secondaryPowerRatio: 0
-  maxTargets: 1
-  castingPrefab: {fileID: 0}
-  secondaryPrefab: {fileID: 0}
   bloomName: "\uB9CC\uB144\uBE59\uC815"
   bloomDescription: "\uC801\uC774 \uC5EC\uB7FF\uC774\uBA74 \uC1A1\uACF3 {salvo:3}\uAC1C\uC529
     {count:3}\uBC88 \uC19F\uC544\uC62C\uB9BD\uB2C8\uB2E4. \uC1A1\uACF3 \uD558\uB098\uB2F9
@@ -170,23 +161,5 @@ MonoBehaviour:
     {value:2:2}% \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4. \uAE30\uC808\uC740 \uBD80\uC5EC\uD558\uC9C0
     \uC54A\uC2B5\uB2C8\uB2E4."
   bloomCooldownMultiplier: 1
-  bloomPowerMultiplier: 6.5
-  bloomAreaPowerMultiplier: 0.5
-  bloomControlDuration: 0
-  bloomMaxTargets: 10
-  bloomRadius: 2.1
-  scatterRadius: 3
-  bloomDuration: 3.5
-  bloomGroundRadius: 1.25
-  bloomTickInterval: 0.5
-  bloomSlowFraction: 0.6
-  bloomPrefab: {fileID: 4271944319948402501, guid: 019f3cbedd4f1b441a148c7ebec293f6,
-    type: 3}
-  bloomCastingPrefab: {fileID: 3555321152034976014, guid: f4af6ec45767ab94d93cf1ba733f8e3f,
-    type: 3}
-  bloomSecondaryPrefab: {fileID: 0}
   sfxName: Ice_Spike_SFX
   sfxLoopName: 
-  effects:
-  - {fileID: 11400000, guid: 854a01d9b8fa3f7408284291830bfd12, type: 2}
-  - {fileID: 11400000, guid: da8434f36e4972544b566bec1925fef2, type: 2}

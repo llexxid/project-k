@@ -199,19 +199,21 @@ namespace KingdomIdle.EditorTools
             SessionState.EraseString(Key);
         }
 
+        internal static JobData AutoJob(SkillSO selected)
+        {
+            var jobs = AssetDatabase.FindAssets("t:JobData", new[] { "Assets/_Project/Scripts/Player/Job/SO" })
+                .Select(id => AssetDatabase.LoadAssetAtPath<JobData>(AssetDatabase.GUIDToAssetPath(id)))
+                .Where(j => j && JobData.IsAvailable(j.jobName)).ToArray();
+            return jobs.FirstOrDefault(j => j.basicSkill == selected || j.skills.Any(skill => skill == selected)) ??
+                jobs.First(j => j.jobName == "Spearman");
+        }
+
         private static void Populate(Setup setup)
         {
             var selected = AssetDatabase.LoadAssetAtPath<SkillSO>(setup.selected);
             if (SkillValidation.ExecutionError(selected) is string error) throw new InvalidOperationException(error);
             var job = string.IsNullOrEmpty(setup.jobPath) ? null : AssetDatabase.LoadAssetAtPath<JobData>(setup.jobPath);
-            if (!job)
-            {
-                var jobs = AssetDatabase.FindAssets("t:JobData", new[] { "Assets/_Project/Scripts/Player/Job/SO" })
-                    .Select(id => AssetDatabase.LoadAssetAtPath<JobData>(AssetDatabase.GUIDToAssetPath(id)))
-                    .Where(j => j && JobData.IsAvailable(j.jobName)).ToArray();
-                job = jobs.FirstOrDefault(j => j.basicSkill == selected || j.skills.Any(skill => skill == selected)) ??
-                    jobs.First(j => j.jobName == "Spearman");
-            }
+            if (!job) job = AutoJob(selected);
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/RoyalGuard/Lancer.prefab");
             var goblin = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Monster/Goblins/Goblin.prefab");
             var king = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Monster/Goblins/GoblinKing.prefab");

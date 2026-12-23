@@ -25,7 +25,7 @@ namespace Scripts.Core.Manager
 {
     public enum GameLoginState { SignedOut, Authenticating, Loading, Ready, Failed }
 
-    public class NetworkManager : MonoBehaviour
+    public partial class NetworkManager : MonoBehaviour
     {
         public static NetworkManager Instance;
         private string _playFabId;
@@ -35,7 +35,7 @@ namespace Scripts.Core.Manager
         private Authentication _authentication;
         public GameLoginState LoginState { get; private set; }
         public PlayFabError LastFailure { get; private set; }
-        public bool IsGameDataReady => LoginState == GameLoginState.Ready;
+        public bool IsGameDataReady => !ContentStopped && LoginState == GameLoginState.Ready;
         public bool IsAuthenticating => LoginState == GameLoginState.Authenticating || LoginState == GameLoginState.Loading;
         public bool HasSessionGuid => !string.IsNullOrEmpty(_sessionGUID);
         public long AccountGeneration { get; private set; }
@@ -57,6 +57,7 @@ namespace Scripts.Core.Manager
 
         private void EnqueueCall(string function, Action send, Action<PlayFabError> timeout)
         {
+            if (ContentStopped) return;
             _pendingCalls.Enqueue(() =>
             {
                 _callInFlight = true;
@@ -69,7 +70,7 @@ namespace Scripts.Core.Manager
         }
         private void PumpCalls()
         {
-            if (_callInFlight || _pendingCalls.Count == 0) return;
+            if (ContentStopped || _callInFlight || _pendingCalls.Count == 0) return;
             _pendingCalls.Dequeue()();
         }
         private void CompleteQueuedCall()
@@ -91,6 +92,10 @@ namespace Scripts.Core.Manager
         }
         private void Update()
         {
+            if (ContentStopped) { Time.timeScale = 0; return; }
+            if (IsGameDataReady && CheckDue(_paused, _checkingContent, _resumeCheck, Time.realtimeSinceStartupAsDouble, _checkAt))
+                CheckSession();
+            if (ContentStopped) return;
             // The SDK has no timeout on the UnityWebRequest path; a lost response must not block the queue forever.
             if (!_callInFlight || Time.realtimeSinceStartup - _callStartedAt < CallTimeoutSeconds) return;
             var timeout = _callInFlightTimeout;
@@ -173,6 +178,8 @@ namespace Scripts.Core.Manager
         {
             if (Instance != this) return;
             AccountGeneration++;
+            ContentVersion = "";
+            _resumeCheck = _checkingContent = false;
             Instance = null;
         }
 
@@ -186,6 +193,8 @@ namespace Scripts.Core.Manager
         internal long BeginAuthentication()
         {
             AccountGeneration++;
+            ContentVersion = "";
+            _resumeCheck = _checkingContent = false;
             _playFabId = null; _sessionTicket = null; _sessionGUID = null; _context = null; LastFailure = null;
             ResetCallQueue();
             SetLoginState(GameLoginState.Authenticating);
@@ -206,6 +215,7 @@ namespace Scripts.Core.Manager
         internal void CompleteLogin()
         {
             if (!HasSessionGuid) throw new InvalidOperationException("Game session must be set before the login completes.");
+            ContentContact();
             SetLoginState(GameLoginState.Ready);
         }
         internal void FailLogin(PlayFabError error)
@@ -217,7 +227,7 @@ namespace Scripts.Core.Manager
         public void DummyLogin() => Authenticate(eAuthType.DummyLogin);
         // 타이틀이 자동 로그인을 요청할 때만 silent를 켠다. 로그인 버튼을 누르면 기존 방식으로 진행한다.
         public void Authenticate(eAuthType type, Func<System.Threading.Tasks.Task<bool>> requestTerms = null, bool silent = false)
-        { if (!IsAuthenticating) _authentication.Authenticate(type, requestTerms, silent); }
+        { if (!ContentStopped && !IsAuthenticating) _authentication.Authenticate(type, requestTerms, silent); }
 
         public void CheckDuplicatedNickName(string nickname, Action<UpdateUserTitleDisplayNameResult> success, Action<PlayFabError> failure)
         {
@@ -262,6 +272,7 @@ namespace Scripts.Core.Manager
         private void Dispatch<TRequest, TResponse>(TRequest request, Action<TResponse> successCallback, Action<PlayFabError> errorCallback,
             Func<bool> snapshotWanted, Func<TRequest, string> prepare = null) where TRequest : RequestDTO where TResponse : ApiResponseDTO
         {
+            if (ContentStopped) return;
             ExecuteFunctionRequest cloudFunction = null;
             string function;
             string rubyRequestId = (request as RubyGrowthRequestDTO)?.RequestId;
@@ -312,7 +323,7 @@ namespace Scripts.Core.Manager
             bool legacyRecovery = !EconomyBatchProgression.HasUnresolvedBatch && LocalProgression.TryGetCommittedState(out var committed) &&
                 (request is RubyGrowthRequestDTO legacyRuby && legacyRuby.RequestId == committed.PendingRubyRequestId ||
                  mainCompletion != null && mainCompletion.RequestId == committed.PendingMainCompletion?.RequestId);
-            bool IsCurrent() => this != null && generation == AccountGeneration;
+            bool IsCurrent() => this != null && !ContentStopped && generation == AccountGeneration;
             // Callbacks may enqueue follow-up calls; those wait until this one has fully completed (FIFO).
             void Done()
             {
@@ -415,13 +426,15 @@ namespace Scripts.Core.Manager
             }
             void Receive(ExecuteFunctionResult result)
             {
-                if (completed || !IsCurrent()) return;
+                if (!IsCurrent()) return;
                 if (result?.FunctionResult == null || result.Error != null || result.FunctionResultTooLarge == true ||
                     !string.IsNullOrEmpty(result.FunctionName) && result.FunctionName != cloudFunction.FunctionName)
                 { Success(result); return; }
                 try
                 {
                     var body = PackedServerResponse.ReadBody(result.FunctionResult);
+                    ContentContact();
+                    if (ContentRejected(body, Fail, function) || completed) return;
                     if (body.Property("PackedResponse") == null) { result.FunctionResult = body; Success(result); return; }
                     var packed = new PackedServerResponse(body);
                     void Finish()
@@ -556,7 +569,7 @@ namespace Scripts.Core.Manager
                     var parameters = new Dictionary<string, object>
                     {
                         ["ProtocolVersion"] = ApiVersions.ProtocolVersion, ["ResponsePacking"] = PackedServerResponse.Version,
-                        ["SnapshotId"] = packed.SnapshotId, ["ChunkIndex"] = index
+                        ["ContentVersion"] = ContentVersion, ["SnapshotId"] = packed.SnapshotId, ["ChunkIndex"] = index
                     };
                     if (!string.IsNullOrEmpty(sessionId)) parameters["SessionID"] = sessionId;
                     var read = new ExecuteFunctionRequest
@@ -579,7 +592,13 @@ namespace Scripts.Core.Manager
                     if (!current()) break;
                     if (page?.FunctionResult == null || page.Error != null || page.FunctionResultTooLarge == true ||
                         !string.IsNullOrEmpty(page.FunctionName) && page.FunctionName != route) continue;
-                    try { packed.Add(PackedServerResponse.ReadBody(page.FunctionResult)); }
+                    try
+                    {
+                        var body = PackedServerResponse.ReadBody(page.FunctionResult);
+                        ContentContact();
+                        if (ContentRejected(body, fail, function)) yield break;
+                        packed.Add(body);
+                    }
                     catch (Exception ex)
                     {
                         fail(CreateError("InvalidResponse", "서버 응답 조각이 일치하지 않습니다.", function, ex));
@@ -659,13 +678,14 @@ namespace Scripts.Core.Manager
             if (payload is SessionRequestDTO session) session.SessionID = sessionGuid;
             // The server rejects a mailbox request whose PlayFabId is not the caller's, so always send the signed-in account.
             if (payload is MailboxRequestDTO mailbox) mailbox.PlayFabId = _playFabId;
+            var wire = WirePayload(payload, ContentVersion);
             return new ExecuteFunctionRequest
             {
                 FunctionName = route.Function,
                 // The default SDK serializer writes enums as names. Materialize the numeric
                 // DTO JSON as plain values so stage and monster IDs stay numeric on the wire.
                 FunctionParameter = PluginManager.GetPlugin<ISerializerPlugin>(PluginContract.PlayFab_Serializer)
-                    .DeserializeObject(JsonConvert.SerializeObject(payload)),
+                    .DeserializeObject(wire.ToString(Formatting.None)),
                 AuthenticationContext = context,
                 GeneratePlayStreamEvent = true
             };
