@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 using Scripts.Core;
@@ -32,7 +33,7 @@ namespace KingdomIdle.EditorTools
 
         partial void DrawTest()
         {
-            _showTest = EditorGUILayout.Foldout(_showTest, "격리 전투 테스트", true);
+            _showTest = EditorGUILayout.Foldout(_showTest, "스킬 테스트 · 별도 전장에서 실행", true);
             if (!_showTest) return;
             var arena = SkillSandbox.Active;
             var error = SkillValidation.ExecutionError(_skill);
@@ -40,31 +41,38 @@ namespace KingdomIdle.EditorTools
             {
                 if (SandboxSession.Pending)
                 {
-                    if (GUILayout.Button("테스트 취소 · 씬 복원")) SandboxSession.Cancel();
+                    if (GUILayout.Button("테스트 취소 후 원래 씬 복원")) SandboxSession.Cancel();
                     return;
                 }
                 using var guard = new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode);
-                _test.layout = EditorGUILayout.Popup("배치", _test.layout, new[] { "단일", "다수", "보스", "혼합", "부상 아군" });
-                _test.job = (JobData)EditorGUILayout.ObjectField("왕국군 직업 · 비우면 자동", _test.job, typeof(JobData), false);
-                _test.count = EditorGUILayout.IntSlider("왕국군 수", _test.count, 1, 3);
-                _test.attack = Math.Max(1, EditorGUILayout.LongField("한 명당 기본 공격력", _test.attack));
-                _test.health = Math.Max(1, EditorGUILayout.LongField("왕국군 기본 체력", _test.health));
-                _test.ally = EditorGUILayout.Vector2Field("첫 왕국군 발 위치", _test.ally);
-                _test.allyPercent = EditorGUILayout.IntSlider("왕국군 시작 체력 %", _test.allyPercent, 1, 100);
-                _test.enemyAttack = Math.Max(1, EditorGUILayout.LongField("몬스터 공격력", _test.enemyAttack));
-                _test.enemyHP = Math.Max(1, EditorGUILayout.LongField("몬스터 체력", _test.enemyHP));
-                _test.enemyPercent = EditorGUILayout.IntSlider("몬스터 시작 체력 %", _test.enemyPercent, 1, 100);
-                _test.enemy = EditorGUILayout.Vector2Field("첫 몬스터 발 위치", _test.enemy);
-                if (Dirty) EditorGUILayout.HelpBox("편집을 저장하거나 되돌린 뒤 시작하세요. 전투 중에는 임시 사본을 수정해 바로 시전할 수 있습니다.", MessageType.Info);
+                EditorGUILayout.LabelField(_skill.Use == SkillUse.Active
+                    ? "자동 전투를 멈춘 상태에서 선택한 스킬을 직접 사용합니다."
+                    : "선택한 패시브는 전장에 들어갈 때 자동으로 적용됩니다.", EditorStyles.wordWrappedMiniLabel);
+                _test.layout = EditorGUILayout.Popup("전투 상황", _test.layout, new[] { "적 1명", "적 3명", "보스 1명", "보스 1명과 일반 적 2명", "부상당한 아군과 적 1명" });
+                EditorGUILayout.LabelField("왕국군", EditorStyles.boldLabel);
+                _test.job = (JobData)EditorGUILayout.ObjectField("직업 (비우면 자동)", _test.job, typeof(JobData), false);
+                _test.count = EditorGUILayout.IntSlider("인원", _test.count, 1, 3);
+                _test.attack = Math.Max(1, EditorGUILayout.LongField("1인당 기본 공격력", _test.attack));
+                _test.health = Math.Max(1, EditorGUILayout.LongField("1인당 기본 체력", _test.health));
+                _test.ally = EditorGUILayout.Vector2Field("첫 왕국군 위치 (발 기준)", _test.ally);
+                _test.allyPercent = EditorGUILayout.IntSlider("시작 체력 (%)", _test.allyPercent, 1, 100);
+                if (_test.layout == 4)
+                    EditorGUILayout.LabelField($"부상당한 아군은 체력이 최대 50%입니다. 현재 설정으로는 {Math.Min(50, _test.allyPercent)}%로 시작합니다.", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("몬스터", EditorStyles.boldLabel);
+                _test.enemyAttack = Math.Max(1, EditorGUILayout.LongField("한 마리당 공격력", _test.enemyAttack));
+                _test.enemyHP = Math.Max(1, EditorGUILayout.LongField("한 마리당 체력", _test.enemyHP));
+                _test.enemyPercent = EditorGUILayout.IntSlider("시작 체력 (%)", _test.enemyPercent, 1, 100);
+                _test.enemy = EditorGUILayout.Vector2Field("첫 몬스터 위치 (발 기준)", _test.enemy);
+                if (Dirty) EditorGUILayout.HelpBox("변경사항을 저장하거나 되돌린 뒤 시작하세요. 테스트 중에는 임시 사본을 편집해 바로 시전할 수 있습니다.", MessageType.Info);
                 using var start = new EditorGUI.DisabledScope(Dirty || error != null);
-                if (GUILayout.Button("빈 씬에서 테스트 시작"))
+                if (GUILayout.Button("별도 전장에서 테스트 시작"))
                 {
                     SandboxSession.Start(_test, _original);
                     GUIUtility.ExitGUI();
                 }
                 return;
             }
-            if (GUILayout.Button("테스트 종료 · 원래 씬 복원")) { SandboxSession.Cancel(); GUIUtility.ExitGUI(); }
+            if (GUILayout.Button("테스트 종료 후 원래 씬 복원")) { SandboxSession.Cancel(); GUIUtility.ExitGUI(); }
             if (arena.Players.Count == 0 || arena.Enemies.Count == 0) return;
             string[] players = arena.Players.Select(p => p.name).ToArray();
             string[] enemies = arena.Enemies.Select(m => m.name).ToArray();
@@ -75,30 +83,57 @@ namespace KingdomIdle.EditorTools
             _testTarget = Mathf.Clamp(_testTarget, 0, targets.Length - 1);
             if (_skill is MageTowerSkillSO mage)
             {
-                _testEnhance = EditorGUILayout.IntSlider("강화", _testEnhance, 0, Mathf.Max(0, mage.maxEnhanceLevel));
-                _testAwakening = EditorGUILayout.IntSlider("각성", _testAwakening, 0, Mathf.Max(0, mage.maxAwakeningLevel));
-                _testBloom = _testAwakening >= MageSkillRules.BloomAwakening && EditorGUILayout.Toggle("개화", _testBloom);
-                _aim = EditorGUILayout.Vector2Field("시전 위치", _aim);
+                _testEnhance = EditorGUILayout.IntSlider("강화 레벨", _testEnhance, 0, Mathf.Max(0, mage.maxEnhanceLevel));
+                _testAwakening = EditorGUILayout.IntSlider("각성 단계", _testAwakening, 0, Mathf.Max(0, mage.maxAwakeningLevel));
+                _testBloom = _testAwakening >= MageSkillRules.BloomAwakening && EditorGUILayout.Toggle("개화형으로 시전", _testBloom);
+                _aim = EditorGUILayout.Vector2Field("스킬을 사용할 지점", _aim);
             }
-            else _testCaster = EditorGUILayout.Popup("시전자", _testCaster, casters);
-            _testTarget = EditorGUILayout.Popup("대상", _testTarget, targets);
+            else _testCaster = EditorGUILayout.Popup("스킬을 쓸 전투원", _testCaster, casters);
+            _testTarget = EditorGUILayout.Popup("처음 선택한 대상", _testTarget, targets);
             if (_skill.Use != SkillUse.Active)
-                EditorGUILayout.HelpBox("패시브는 테스트 시작 시 적용합니다. 변경된 패시브는 저장 후 다시 시작하세요.", MessageType.Info);
+                EditorGUILayout.HelpBox("패시브는 전장에 들어갈 때 적용됩니다. 변경사항을 저장한 뒤 테스트를 다시 시작하세요.", MessageType.Info);
             else
             {
                 using var guard = new EditorGUI.DisabledScope(error != null);
-                if (GUILayout.Button("현재 사본 시전"))
+                if (GUILayout.Button("편집 중인 스킬 시전"))
                 {
                     try { arena.Cast(_skill, _testCaster, _testTarget, _testEnhance, _testAwakening, _testBloom, _aim); }
                     catch (Exception ex) { arena.Note(ex.Message); Debug.LogException(ex); }
                 }
             }
-            EditorGUILayout.LabelField("전투 기록 · 최근 256개", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("전투 기록 · 최신순으로 최대 256건", EditorStyles.boldLabel);
             using var scroll = new EditorGUILayout.ScrollViewScope(_testScroll, GUILayout.Height(180));
             _testScroll = scroll.scrollPosition;
             for (int i = arena.Events.Count - 1; i >= 0; --i)
-                EditorGUILayout.LabelField(arena.Events[i], EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(TestMessage(arena.Events[i]), EditorStyles.wordWrappedMiniLabel);
         }
+
+        // 원본 진단 기록은 유지하고 제작 창에서만 전투 용어를 풀어 쓴다.
+        private static string TestMessage(string line) => Regex.Replace(line,
+            @"(?<=  )[a-z-]+(?=  )|[A-Za-z]+(?= #\d+/\d+ )|(?<=  )HP(?= \d)|AI(?= 정지)", match => match.Value switch
+            {
+                "HP" => "체력",
+                "AI" => "자동 행동",
+                "player-windup" or "monster-windup" => "공격 준비",
+                "player-animation-cue" => "공격 동작의 타격 시점",
+                "player-fallback" => "예정 시각에 공격",
+                "retreat-start" or "monster-retreat-start" => "후퇴 시작",
+                "retreat-end" or "monster-retreat-end" => "후퇴 종료",
+                "taunt" => "도발",
+                "monster-summon" => "토템 소환",
+                "monster-tongue-hit" => "혀 공격 명중",
+                "monster-tongue-miss" => "혀 공격 빗나감",
+                "monster-release" or "player-projectile-release" => "투사체 발사",
+                "monster-melee-hit" or "player-melee-hit" => "근접 공격 명중",
+                "monster-melee-miss" or "player-melee-miss" => "근접 공격 빗나감",
+                "pulse-boss-immune" => "보스는 강제 이동에 면역",
+                "pulse-control" => "강제 이동 적용",
+                "projectile-hit" or "player-projectile-hit" => "투사체 명중",
+                "projectile-miss" => "투사체 빗나감",
+                "totem-hit" => "토템 공격 명중",
+                "totem-miss" => "토템 공격 빗나감",
+                _ => Enum.TryParse<StatusType>(match.Value, out var status) ? Term(status) : match.Value
+            });
     }
 
     [InitializeOnLoad]

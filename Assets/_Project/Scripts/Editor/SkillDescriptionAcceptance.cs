@@ -46,6 +46,17 @@ namespace KingdomIdle.EditorTools
                 Array.Reverse(first.effects);
                 AddAction(copy, ref copy.actions, first);
                 Check(Format(copy) == "100%/-20%", "reorder and partial clone");
+                var names = SkillEditorWindow.NumberLabels(copy.actions, Numbers(copy).Keys);
+                Check(names.Values.Distinct().Count() == names.Count, "복제한 행동의 수치 이름 구별");
+                string authored = string.Join(" ", names.Keys.Select(k => "{" + k + "}"));
+                string display = SkillEditorWindow.TranslateTokens(authored, names, false);
+                Check(!display.Contains("{value:") && SkillEditorWindow.TranslateTokens(display, names, true) == authored,
+                    "한글로 편집해도 스킬 연결 번호 보존");
+                string text = SkillEditorWindow.InsertNumber("총 회 공격", "횟수", 2, 2, out int caret);
+                Check(text == "총 {횟수}회 공격" && text.Insert(caret, "!") == "총 {횟수}!회 공격", "문장 중간 삽입과 커서");
+                Check(SkillEditorWindow.InsertNumber(text, "기본 횟수", 4, 4, out _) == "총 {기본 횟수}회 공격", "수치 중간에서 교체");
+                Check(SkillEditorWindow.InsertNumber("총 다섯 회", "횟수", 4, 2, out _) == "총 {횟수} 회", "역방향 선택 교체");
+                Check(SkillEditorWindow.InsertNumber("", "위력", 0, 0, out _) == "{위력}", "빈 설명에 첫 삽입");
                 CopyToBloom(copy);
                 copy.bloomDescription = copy.description;
                 var bloom = copy.bloomActions.Single(a => a.actionKey == 1);

@@ -18,45 +18,53 @@ namespace KingdomIdle.EditorTools
         private GameObject _monster;
         private MageTowerSkillRegistrySO _registry;
         private bool _basic, _assign;
+        private GUIStyle _referenceLink;
 
         private void DrawAssignment()
         {
             if (_original is MageTowerSkillSO && AssetDatabase.GetLabels(_original).Contains("SkillTestOnly"))
             {
-                EditorGUILayout.HelpBox("에디터 전용 시험 스킬입니다. 배포용 마탑 목록에는 추가하지 않습니다.", MessageType.Info);
+                EditorGUILayout.HelpBox("에디터에서만 테스트하는 스킬입니다. 배포용 마탑 목록에는 등록할 수 없습니다.", MessageType.Info);
                 return;
             }
-            _assign = EditorGUILayout.Foldout(_assign, "배정 · 저장한 원본 사용", true);
+            string title = _original is MageTowerSkillSO ? "마탑 스킬 목록에 등록" :
+                _original is PlayerSkillSO ? "왕국군 직업에 배정" : "몬스터 기본 공격으로 배정";
+            _assign = EditorGUILayout.Foldout(_assign, title, true);
+            if (!GUI.enabled) EditorGUILayout.LabelField(EditorApplication.isPlayingOrWillChangePlaymode
+                ? "플레이를 종료한 뒤 저장된 원본을 사용하세요."
+                : "변경사항을 먼저 저장하거나 되돌리세요.", EditorStyles.wordWrappedMiniLabel);
             if (!_assign) return;
+            string button = "저장한 스킬을 기본 공격으로 지정";
             if (_original is MageTowerSkillSO)
             {
                 _registry ??= AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
-                _registry = Asset("등록 목록", _registry);
+                _registry = Asset("등록할 목록", _registry);
                 if (_registry == null) return;
+                button = "저장한 스킬을 목록에 추가";
             }
             else
             {
                 if (_original is PlayerSkillSO)
                 {
-                    _basic = _original.Use == SkillUse.Active && EditorGUILayout.Toggle("기본 공격으로 배정", _basic);
-                    _job = Asset("직업", _job);
+                    _basic = _original.Use == SkillUse.Active && EditorGUILayout.Toggle("기본 공격으로 사용", _basic);
+                    _job = Asset("사용할 직업", _job);
                     if (_job == null) return;
+                    if (!_basic) button = "저장한 스킬을 직업에 추가";
                     if (!_basic && _original.Use == SkillUse.Active && !_job.skills.Contains(_original) &&
                         _job.skills.Count(s => s != null && s.Use == SkillUse.Active) >= 2)
-                        EditorGUILayout.HelpBox("세 번째 이후 액티브는 실행되지만 HUD에 표시되지 않습니다.", MessageType.Warning);
+                        EditorGUILayout.HelpBox("전투 화면에는 처음 두 개의 액티브 스킬만 표시됩니다. 추가한 스킬도 전투에서 사용합니다.", MessageType.Warning);
                 }
                 else
                 {
-                    EditorGUILayout.LabelField("몬스터 기본 공격으로 배정");
                     _monster = Asset("몬스터 프리팹", _monster);
                     if (_monster == null) return;
                 }
             }
-            if (!GUILayout.Button("선택한 대상에 배정")) return;
+            if (!GUILayout.Button(button)) return;
             string error = Assign();
             if (error == string.Empty) return;
-            if (error != null) EditorUtility.DisplayDialog("배정 중단", error, "확인");
-            else { _references = null; ShowNotification(new GUIContent("배정 완료")); }
+            if (error != null) EditorUtility.DisplayDialog(title, FriendlyMessage(error), "확인");
+            else { _references = null; ShowNotification(new GUIContent(_original is MageTowerSkillSO ? "마탑 등록 완료" : "스킬 배정 완료")); }
         }
 
         private string Assign()
@@ -64,14 +72,14 @@ namespace KingdomIdle.EditorTools
             if (EditorApplication.isPlayingOrWillChangePlaymode || Dirty) return "편집 모드에서 변경사항을 먼저 저장하세요.";
             string error = SkillValidation.RegistrationError(_original);
             if (error != null) return error;
-            if (_saved != EditorJsonUtility.ToJson(_original)) return "원본이 변경됐습니다. 되돌리기로 불러오세요.";
-            if (Assets<SkillSO>().Any(s => s != _original && s.SkillId == _original.SkillId)) return "중복 ID를 먼저 해결하세요.";
+            if (_saved != EditorJsonUtility.ToJson(_original)) return "원본이 변경됐습니다. ‘되돌리기’로 최신 원본을 불러오세요.";
+            if (Assets<SkillSO>().Any(s => s != _original && s.SkillId == _original.SkillId)) return $"다른 스킬도 {_original.SkillId}번을 사용합니다. 스킬 번호를 확인하세요.";
             if (_original is MageTowerSkillSO mage)
             {
                 string path = AssetDatabase.GetAssetPath(_registry);
                 if (!(path.StartsWith("Assets/MageTower/") || path.StartsWith(Root + "/"))) return "마탑 등록 목록을 선택하세요.";
-                if (_registry.skills.Any(s => s == null || s.SkillId == mage.SkillId)) return "빈 항목 또는 동일한 번호가 있습니다.";
-                if (!EditorUtility.DisplayDialog("마탑 등록", $"계정 번호 {mage.id}을 다음 목록에 추가할까요?\n{path}", "등록", "취소")) return string.Empty;
+                if (_registry.skills.Any(s => s == null || s.SkillId == mage.SkillId)) return $"선택한 목록에 빈 항목이 있거나 스킬 번호 {mage.SkillId}번이 이미 등록돼 있습니다.";
+                if (!EditorUtility.DisplayDialog("마탑 스킬 등록", $"다음 목록에 ‘{mage.nameKor}’ 스킬을 추가할까요?\n스킬 번호 {mage.SkillId} · 계정 저장 번호 {mage.id}\n{path}", "등록", "취소")) return string.Empty;
                 Undo.RecordObject(_registry, "마탑 스킬 등록");
                 _registry.skills.Add(mage);
                 EditorUtility.SetDirty(_registry);
@@ -97,13 +105,13 @@ namespace KingdomIdle.EditorTools
             }
             else
             {
-                if (!((MonsterSkillSO)_original).SupportsBasicAttack()) return "몬스터 기본 공격 구성을 확인하세요.";
+                if (!((MonsterSkillSO)_original).SupportsBasicAttack()) return "몬스터 기본 공격은 공격 동작에 맞춰 처음 선택한 적 한 명을 한 번 공격해야 합니다. 시전 조건과 공격 방식도 확인하세요.";
                 string path = AssetDatabase.GetAssetPath(_monster);
                 if (!path.StartsWith("Assets/_Project/Prefabs/Monster/", StringComparison.Ordinal) ||
                     !path.EndsWith(".prefab", StringComparison.Ordinal) || !AssetDatabase.IsMainAsset(_monster) ||
                     _monster.GetComponent<Monster>() == null || PrefabStageUtility.GetCurrentPrefabStage()?.assetPath == path)
                     return "편집 중이 아닌 프로젝트 몬스터 프리팹 원본을 선택하세요.";
-                if (!EditorUtility.DisplayDialog("몬스터 배정", $"다음 프리팹에 {_original.nameKor}을 저장할까요?\n{path}", "저장", "취소"))
+                if (!EditorUtility.DisplayDialog("몬스터 기본 공격 배정", $"다음 프리팹에 ‘{_original.nameKor}’ 스킬을 기본 공격으로 저장할까요?\n{path}", "저장", "취소"))
                     return string.Empty;
                 var root = PrefabUtility.LoadPrefabContents(path);
                 try
@@ -126,7 +134,7 @@ namespace KingdomIdle.EditorTools
         }
 
         private static bool Replace(SkillSO current, string path) => EditorUtility.DisplayDialog("기본 공격 변경",
-            $"기존 기본 공격 {current.nameKor}을 교체할까요?\n{path}", "교체", "취소");
+            $"기존 기본 공격 ‘{current.nameKor}’을 선택한 스킬로 교체할까요?\n{path}", "교체", "취소");
 
         private string[] References()
         {
@@ -140,18 +148,22 @@ namespace KingdomIdle.EditorTools
 
         private void DrawReferences()
         {
-            if (GUILayout.Button("저장된 에셋 사용처 조회")) { _references = null; References(); }
+            EditorGUILayout.Space();
+            if (GUILayout.Button(_references == null ? "이 원본을 사용하는 에셋 찾기" : "사용처 다시 찾기")) { _references = null; References(); }
             if (_references == null) return;
-            foreach (var path in _references)
-                if (GUILayout.Button(path, EditorStyles.linkLabel)) EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(path));
             if (_references.Length != 0)
             {
-                EditorGUILayout.HelpBox("사용 중인 에셋은 삭제할 수 없습니다.", MessageType.Info);
+                EditorGUILayout.HelpBox($"에셋 {_references.Length}개에서 사용 중이라 삭제할 수 없습니다. 경로를 누르면 프로젝트 창에서 해당 에셋을 찾습니다.", MessageType.Info);
+                _referenceLink ??= new GUIStyle(EditorStyles.linkLabel) { wordWrap = true, fixedHeight = 0 };
+                foreach (var path in _references)
+                    if (GUILayout.Button(path, _referenceLink)) EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(path));
                 return;
             }
+            EditorGUILayout.LabelField("저장된 에셋에서 사용처를 찾지 못했습니다.", EditorStyles.wordWrappedMiniLabel);
             string selected = AssetDatabase.GetAssetPath(Original);
             if (EditorApplication.isPlayingOrWillChangePlaymode || Dirty || !CanTrash(Original, selected)) return;
-            if (!GUILayout.Button("미사용 에셋을 휴지통으로 이동")) return;
+            if (Original is SkillSO) EditorGUILayout.HelpBox("테스트 계정에라도 지급한 스킬은 원본을 보관하세요. 이 검색은 계정 지급 이력을 확인하지 않습니다.", MessageType.Warning);
+            if (!GUILayout.Button("원본 에셋을 휴지통으로 이동")) return;
             for (int i = 0; i < SceneManager.sceneCount; i++)
                 if (SceneManager.GetSceneAt(i).isDirty) { ShowNotification(new GUIContent("열린 씬의 변경사항을 먼저 확인하세요.")); return; }
             if (PrefabStageUtility.GetCurrentPrefabStage() != null ||
@@ -161,7 +173,7 @@ namespace KingdomIdle.EditorTools
                 ShowNotification(new GUIContent("편집 중인 프리팹 또는 에셋이 있습니다."));
                 return;
             }
-            if (!EditorUtility.DisplayDialog("휴지통 이동", selected, "이동", "취소")) return;
+            if (!EditorUtility.DisplayDialog("원본 에셋 삭제", $"다음 원본을 휴지통으로 옮길까요?\n{selected}", "휴지통으로 이동", "취소")) return;
             _references = null;
             if (References().Length != 0 || !CanTrash(Original, selected)) return;
             if (!AssetDatabase.MoveAssetToTrash(selected)) { ShowNotification(new GUIContent("휴지통 이동 실패")); return; }

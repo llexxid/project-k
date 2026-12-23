@@ -14,37 +14,43 @@ namespace KingdomIdle.EditorTools
 {
     public sealed partial class SkillEditorWindow
     {
+        private bool _showExport;
+
         partial void DrawExport()
         {
+            _showExport = EditorGUILayout.Foldout(_showExport, "배포 준비 · 원격 주소와 서버 자료", true);
+            if (!_showExport) return;
+            if (Dirty || EditorApplication.isPlayingOrWillChangePlaymode)
+                EditorGUILayout.HelpBox("편집 모드에서 저장한 원본으로만 배포를 준비할 수 있습니다.", MessageType.Info);
             using var disabled = new EditorGUI.DisabledScope(Dirty || EditorApplication.isPlayingOrWillChangePlaymode);
-            if (GUILayout.Button("등록 스킬 원격 주소 동기화"))
+            if (GUILayout.Button("등록된 스킬의 원격 주소 동기화"))
             {
                 try
                 {
                     Scripts.Core.Parser.StageContentBuildScript.SyncSkillAddresses();
-                    EditorUtility.DisplayDialog("스킬 원격 주소", "로컬 주소와 참조 검사 완료", "확인");
+                    EditorUtility.DisplayDialog("스킬 원격 주소", "프로젝트의 주소를 동기화하고 연결된 에셋을 확인했습니다.", "확인");
                 }
-                catch (Exception ex) { EditorUtility.DisplayDialog("동기화 오류", ex.Message, "확인"); }
+                catch (Exception ex) { EditorUtility.DisplayDialog("원격 주소 동기화 실패", FriendlyMessage(ex.Message), "확인"); }
             }
-            GUILayout.Label("마탑 서버 자료", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("신규 스킬은 CCD 배포 검증 후 점검 해제 시 지급 목록에 반영됩니다. 공유 서버는 ‘공유 서버 시험 갱신 빌드’를 사용하세요. mage.json 생성은 필요하지 않습니다.", MessageType.Info);
-            EditorGUILayout.LabelField(MageExport.RegistryPath, EditorStyles.wordWrappedLabel);
-            EditorGUILayout.LabelField(MageExport.Target, EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("마탑 지급 목록 내보내기", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("새 스킬은 CCD 배포를 검증하고 점검을 해제하면 지급 목록에 반영됩니다. 공유 서버 테스트에는 ‘KingdomIdle → Content → 공유 서버 시험 갱신 빌드’를 사용하세요. 이때는 mage.json을 따로 만들 필요가 없습니다.", MessageType.Info);
+            EditorGUILayout.LabelField("불러올 목록 · " + MageExport.RegistryPath, EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("저장할 파일 · " + MageExport.Target, EditorStyles.wordWrappedMiniLabel);
             if (_registry != null && AssetDatabase.GetAssetPath(_registry) != MageExport.RegistryPath)
             {
-                EditorGUILayout.HelpBox("운영 등록 목록을 선택해야 서버 자료를 추출할 수 있습니다.", MessageType.Warning);
+                EditorGUILayout.HelpBox("‘마탑 스킬 목록에 등록’에서 위의 운영 목록을 선택해야 서버 자료를 내보낼 수 있습니다.", MessageType.Warning);
                 return;
             }
             using var row = new EditorGUILayout.HorizontalScope();
-            bool validate = GUILayout.Button("등록 목록 검사");
-            bool generate = GUILayout.Button("mage.json 생성");
+            bool validate = GUILayout.Button("지급 목록 검사");
+            bool generate = GUILayout.Button("서버 파일 생성 (mage.json)");
             if (!validate && !generate) return;
             try
             {
-                string message = generate ? MageExport.Export() : "검사 통과\n" + MageExport.Validate();
-                EditorUtility.DisplayDialog("마탑 서버 자료", message, "확인");
+                string message = generate ? MageExport.Export() : "지급 목록 검사를 통과했습니다.\n" + MageExport.Validate();
+                EditorUtility.DisplayDialog("마탑 지급 목록", message, "확인");
             }
-            catch (Exception ex) { EditorUtility.DisplayDialog("추출 중단", ex.Message, "확인"); }
+            catch (Exception ex) { EditorUtility.DisplayDialog(generate ? "서버 파일 생성 실패" : "지급 목록 검사 실패", FriendlyMessage(ex.Message), "확인"); }
         }
     }
 

@@ -28,11 +28,15 @@ namespace KingdomIdle.EditorTools
         private SkillUse _use;
         private Object[] _items;
         private string[] _references;
-        private Vector2 _listScroll, _scroll;
+        private Vector2 _listScroll, _scroll, _descriptionScroll;
         private bool _bloom, _create;
+        private GUIStyle _sectionStyle;
+        private GUIStyle SectionStyle => _sectionStyle ??= new GUIStyle(EditorStyles.helpBox)
+        {
+            padding = new RectOffset(12, 12, 10, 10), margin = new RectOffset(4, 4, 5, 5)
+        };
 
         partial void DrawTest();
-        partial void DrawNumbers();
         partial void DrawExport();
 
         [MenuItem("KingdomIdle/Combat/스킬 제작")]
@@ -71,13 +75,17 @@ namespace KingdomIdle.EditorTools
             _statusOriginal = asset as StatusEffectSO;
             _bloom = false;
             _references = null;
-            _scroll = Vector2.zero;
+            _scroll = _descriptionScroll = Vector2.zero;
+            ResetDescription();
+            _expanded.Clear();
+            _visuals.Clear();
             if (Original == null) return;
             var copy = Instantiate(Original);
             copy.hideFlags = HideFlags.HideAndDontSave;
             copy.name = Original.name;
             _skill = copy as SkillSO;
             _status = copy as StatusEffectSO;
+            if (_skill != null && _skill.actions.Length == 1) _expanded.Add(_skill.actions[0]);
             _group = Array.IndexOf(Types, Original.GetType());
             _title = _original != null ? _original.nameKor : "";
             _file = Original.name + "_Copy";
@@ -113,6 +121,7 @@ namespace KingdomIdle.EditorTools
             using var row = new EditorGUILayout.HorizontalScope();
             using (new EditorGUILayout.VerticalScope(GUILayout.Width(240)))
             {
+                EditorGUILayout.LabelField("스킬 · 공유 상태 찾기", EditorStyles.boldLabel);
                 _search = EditorGUILayout.TextField(_search, EditorStyles.toolbarSearchField);
                 using (var list = new EditorGUILayout.ScrollViewScope(_listScroll))
                 {
@@ -122,7 +131,7 @@ namespace KingdomIdle.EditorTools
                     foreach (var asset in _items)
                     {
                         if (asset == null) continue;
-                        string label = asset is SkillSO s ? $"{s.SkillId}  {s.nameKor}" : "상태  " + asset.name;
+                        string label = asset is SkillSO s ? $"{s.SkillId}  {s.nameKor}" : "상태  " + StatusName((StatusEffectSO)asset);
                         if ((label + " " + asset.name).IndexOf(_search, StringComparison.OrdinalIgnoreCase) < 0) continue;
                         if (GUILayout.Toggle(asset == Original, new GUIContent(label, AssetDatabase.GetAssetPath(asset)), "Button") &&
                             asset != Original && Discard()) { Load(asset); GUIUtility.ExitGUI(); }
@@ -140,21 +149,55 @@ namespace KingdomIdle.EditorTools
             }
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                GUILayout.Label(Original.name + (Dirty ? " *" : ""), EditorStyles.boldLabel);
+                string name = _skill != null ? $"{Groups[Array.IndexOf(Types, _skill.GetType())]}  /  {_skill.nameKor}" : StatusName(_status);
+                GUILayout.Label(new GUIContent(name + (Dirty ? " *" : ""), Original.name), EditorStyles.boldLabel, GUILayout.MinWidth(40));
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(!Dirty || _status != null && EditorApplication.isPlayingOrWillChangePlaymode))
                     if (GUILayout.Button("변경사항 저장", EditorStyles.toolbarButton)) { Save(); GUIUtility.ExitGUI(); }
                 if (GUILayout.Button("되돌리기", EditorStyles.toolbarButton) && Discard()) { Load(Original); GUIUtility.ExitGUI(); }
-                if (GUILayout.Button("위치", EditorStyles.toolbarButton)) EditorGUIUtility.PingObject(Original);
+                if (GUILayout.Button("원본 찾기", EditorStyles.toolbarButton)) EditorGUIUtility.PingObject(Original);
             }
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorGUILayout.HelpBox("임시 사본을 편집 중입니다. 종료하면 저장하지 않은 변경사항이 사라집니다.", MessageType.Info);
-            using var view = new EditorGUILayout.ScrollViewScope(_scroll);
-            _scroll = view.scrollPosition;
+            if (_skill is MageTowerSkillSO)
+            {
+                bool bloom = GUILayout.Toolbar(_bloom ? 1 : 0, new[] { "일반형", "개화형" }) == 1;
+                if (bloom != _bloom)
+                {
+                    _bloom = bloom;
+                    _scroll = _descriptionScroll = Vector2.zero;
+                    GUI.FocusControl(null);
+                    ResetDescription();
+                    GUIUtility.ExitGUI();
+                }
+            }
+
+            float previousWidth = EditorGUIUtility.labelWidth;
+            try
+            {
+                EditorGUIUtility.labelWidth = 155;
+                using var panes = new EditorGUILayout.HorizontalScope();
+                bool split = _skill != null && position.width >= 1080;
+                using (var view = new EditorGUILayout.ScrollViewScope(_scroll))
+                {
+                    _scroll = view.scrollPosition;
+                    DrawBody(split);
+                }
+                if (!split) return;
+                using var side = new EditorGUILayout.ScrollViewScope(_descriptionScroll,
+                    GUILayout.Width(DescriptionWidth));
+                _descriptionScroll = side.scrollPosition;
+                EditorGUIUtility.labelWidth = 115;
+                DrawDescription();
+            }
+            finally { EditorGUIUtility.labelWidth = previousWidth; }
+        }
+
+        private void DrawBody(bool split)
+        {
             if (_skill != null)
             {
-                DrawSkill();
-                DrawNumbers();
+                DrawSkill(split);
                 DrawValidation();
                 DrawTest();
                 using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || Dirty))
@@ -163,9 +206,12 @@ namespace KingdomIdle.EditorTools
             }
             else
             {
+                EditorGUILayout.LabelField("공유 상태 설정", EditorStyles.boldLabel);
                 _status.status = Choice("상태 종류", _status.status);
-                _status.disposition = Choice("성격", _status.disposition);
+                _status.disposition = Choice("대상에게 미치는 영향", _status.disposition);
                 _status.policy = Policy(_status.policy);
+                EditorGUILayout.LabelField("원본 파일", _status.name);
+                EditorGUILayout.LabelField("상태 식별자 (자동 지정)", EditorStyles.miniLabel);
                 EditorGUILayout.SelectableLabel(_status.Guid, GUILayout.Height(18));
                 EditorGUILayout.LabelField("영향을 받는 스킬", EditorStyles.boldLabel);
                 foreach (var s in _items.OfType<SkillSO>().Where(s => Uses(s, _statusOriginal)))
@@ -183,16 +229,16 @@ namespace KingdomIdle.EditorTools
 
         private void DrawCreation()
         {
-            _create = EditorGUILayout.Foldout(_create, "신규 · 복제", true);
+            _create = EditorGUILayout.Foldout(_create, "새로 만들기 · 원본 복제", true);
             if (!_create) return;
             _group = GUILayout.SelectionGrid(_group, Groups, 2);
-            if (_group < 2) _use = (SkillUse)EditorGUILayout.EnumPopup(_use);
+            if (_group < 2) _use = Choice("", _use);
             if (_group < 3)
             {
-                EditorGUILayout.LabelField("한글명", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("게임에 표시할 이름", EditorStyles.miniLabel);
                 _title = EditorGUILayout.TextField(_title);
             }
-            EditorGUILayout.LabelField("에셋명", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("저장할 파일 이름 (확장자 제외)", EditorStyles.miniLabel);
             _file = EditorGUILayout.TextField(_file);
             using var guard = new EditorGUI.DisabledScope(!SafeName(_file) || _group < 3 && string.IsNullOrWhiteSpace(_title));
             using var buttons = new EditorGUILayout.HorizontalScope();
@@ -238,13 +284,23 @@ namespace KingdomIdle.EditorTools
             GUIUtility.ExitGUI();
         }
 
+        private static string FriendlyMessage(string message) => message?
+            .Replace("Ignore", Term(StackPolicy.Ignore)).Replace("MageProjectile", "왕국군 투사체(MageProjectile) 컴포넌트")
+            .Replace("행동 키", "행동 식별 번호").Replace("효과 키", "효과 식별 번호")
+            .Replace("재조준", "대상 다시 선택").Replace("쿨다운", "재사용 대기시간")
+            .Replace("HUD", "전투 화면").Replace("한글 이름", "표시 이름")
+            .Replace("개화 행동 배열이 없습니다.", "개화형 행동 목록을 확인하세요.")
+            .Replace("상태 행동이 없습니다.", "‘상태 상세 효과 추가’를 눌러 변화를 지정하세요.")
+            .Replace("행동이 없습니다.", "‘행동 추가’로 첫 행동을 만드세요.")
+            .Replace("효과가 없습니다.", "‘효과 추가’를 눌러 이 행동에 효과를 넣으세요.");
+
         private void DrawValidation()
         {
             string error = SkillValidation.ExecutionError(_skill);
-            if (error != null) EditorGUILayout.HelpBox("실행 불가 · " + error, MessageType.Error);
+            if (error != null) EditorGUILayout.HelpBox("테스트 불가 · " + FriendlyMessage(error), MessageType.Error);
             else if ((error = SkillValidation.RegistrationError(_skill)) != null)
-                EditorGUILayout.HelpBox("등록 불가 · " + error, MessageType.Error);
-            foreach (string warning in SkillValidation.Warnings(_skill)) EditorGUILayout.HelpBox(warning, MessageType.Warning);
+                EditorGUILayout.HelpBox("등록 불가 · " + FriendlyMessage(error), MessageType.Error);
+            foreach (string warning in SkillValidation.Warnings(_skill)) EditorGUILayout.HelpBox(FriendlyMessage(warning), MessageType.Warning);
             // 직렬화된 참조 유실은 런타임의 빈 선택 연출과 구별한다.
             using var data = new SerializedObject(_skill);
             var property = data.GetIterator();
