@@ -67,7 +67,6 @@ namespace KingdomIdle.EditorTools
                 s.range = EditorGUILayout.FloatField("시전 사거리", s.range);
                 if (s is MonsterSkillSO monsterSkill)
                 {
-                    monsterSkill.tongue = EditorGUILayout.Toggle("혀로 공격", monsterSkill.tongue);
                     if (s.actions.Any(a => a.delivery == Delivery.Projectile))
                     {
                         monsterSkill.projectileArc = EditorGUILayout.FloatField("투사체가 뜨는 높이", monsterSkill.projectileArc);

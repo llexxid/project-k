@@ -68,8 +68,7 @@ namespace Scripts.Monster
         private MonsterIdleState _idleState;
         private SpriteRenderer _bodyRenderer;
         public MonsterSkillSO BasicSkill => _basicSkill;
-        private bool UsesTongueAttack => _basicSkill != null ? _basicSkill.tongue : _usesTongueAttack;
-        public bool IsRangedAttack => UsesTongueAttack || (_basicSkill != null
+        public bool IsRangedAttack => _usesTongueAttack || (_basicSkill != null
             ? _basicSkill.actions is { Length: > 0 } && _basicSkill.actions[0] != null &&
                 _basicSkill.actions[0].delivery != Delivery.Direct
             : _projectilePrefab != null || _totemPrefab != null);
@@ -233,13 +232,17 @@ namespace Scripts.Monster
             return best;
         }
 
+        // 혀는 프리팹의 공격 모션으로 직접 타격하므로 투사체나 토템을 사용하지 않는다.
+        public bool CanUseBasicAttack(MonsterSkillSO skill) => skill != null && skill.SupportsBasicAttack() &&
+            (!_usesTongueAttack || skill.actions[0].delivery == Delivery.Direct);
+
         public bool CanReachTarget()
         {
             AcquireTarget();
             if (Target is not Player player || player.Combatant.Health.IsDead) return false;
             Vector2 delta = player.VfxFootPosition - FootPosition;
             // The tongue can strike an adjacent body; melee's .52 minimum and narrow lane do not apply.
-            if (UsesTongueAttack) return Mathf.Abs(delta.x) <= AttackRadius && Mathf.Abs(delta.y) <= TongueLane;
+            if (_usesTongueAttack) return Mathf.Abs(delta.x) <= AttackRadius && Mathf.Abs(delta.y) <= TongueLane;
             if (IsRangedAttack) return delta.sqrMagnitude <= AttackRadius * AttackRadius;
             return CombatMotion.InFront(FootPosition, player.VfxFootPosition, delta.x < 0 ? -1 : 1,
                 AttackRadius, CombatMotion.MeleeLane + (IsBalanceBoss ? .12f : 0));
@@ -267,7 +270,7 @@ namespace Scripts.Monster
                     if (away.sqrMagnitude < .001f) away = FacingDir > 0 ? Vector2.left : Vector2.right;
                     // Align the tongue horizontally; thrown bombs approach only to a comfortable casting distance.
                     float side = Mathf.Abs(away.x) < .06f ? -FacingDir : Mathf.Sign(away.x);
-                    if (UsesTongueAttack)
+                    if (_usesTongueAttack)
                     {
                         destination = target + new Vector2(side * AttackRadius * .7f, 0);
                         // A wall can remove the chosen attack lane; approach from the other side instead of crowding it.
@@ -300,7 +303,7 @@ namespace Scripts.Monster
             if (!AdvanceTarget(target, targetLife) || !ReferenceEquals(Target, target) || life != AllocGen ||
                 !CombatMotion.IsValidMonster(this) || _monAI.IsAbort || !set.IsCurrent) return false;
             float interval = Combatant.Stats.Final.AttackInterval;
-            if (_basicSkill != null && !_basicSkill.SupportsBasicAttack()) return false;
+            if (_basicSkill != null && !CanUseBasicAttack(_basicSkill)) return false;
             _attackSet = set;
             _attack = new MonsterAttackCast(this, _basicSkill);
             _attackTarget = target;
@@ -373,7 +376,7 @@ namespace Scripts.Monster
                 CombatDiagnostics.Record("monster-summon", this, _attackTarget, interval);
                 CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
             }
-            else if (UsesTongueAttack)
+            else if (_usesTongueAttack)
             {
                 Vector2 delta = _attackTarget.VfxFootPosition - FootPosition;
                 bool hit = delta.x * FacingDir >= -.1f && Mathf.Abs(delta.x) <= AttackRadius + .1f && Mathf.Abs(delta.y) <= TongueLane + .08f;
@@ -411,7 +414,7 @@ namespace Scripts.Monster
             _retreatUntil = 0;
         }
 
-        private Vector2 ClampCombatPosition(Vector2 point) => _retreatAfterAttack || UsesTongueAttack ?
+        private Vector2 ClampCombatPosition(Vector2 point) => _retreatAfterAttack || _usesTongueAttack ?
             CombatMotion.ClampActor(point, BodyRadius, Mathf.Abs(HeadPosition.y - FootPosition.y)) : CombatMotion.Clamp(point);
 
         private void CancelAttack()
@@ -436,7 +439,7 @@ namespace Scripts.Monster
                 Vector2 feet = FootPosition;
                 Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(this, feet, BodyRadius, .8f);
                 // Opt-in ranged actors keep their entire body on screen, including during an attack.
-                if (!IsAttackLocked || _retreatAfterAttack || UsesTongueAttack)
+                if (!IsAttackLocked || _retreatAfterAttack || _usesTongueAttack)
                 {
                     Vector2 delta = ClampCombatPosition(feet + separation) - feet;
                     transform.position += new Vector3(delta.x, delta.y, 0);

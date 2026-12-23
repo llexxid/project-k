@@ -132,7 +132,7 @@ namespace KingdomIdle.Combat
             {
                 var source = Enemies[caster];
                 var victim = Players[target];
-                if (!monster.SupportsBasicAttack()) { Note("몬스터의 단일 대상 모션 공격 구성을 확인하세요."); return; }
+                if (!source.CanUseBasicAttack(monster)) { Note("이 몬스터가 사용할 수 있는 단일 대상 공격인지 확인하세요."); return; }
                 if (!source.PreviewCast(Copy(monster), victim))
                 { Note("몬스터의 사거리, 공격 대기 시간, 대상 상태를 확인하세요."); return; }
                 Note(source.name + " → " + victim.name + " · " + draft.nameKor);

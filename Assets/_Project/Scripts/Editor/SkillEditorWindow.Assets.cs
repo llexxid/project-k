@@ -105,12 +105,15 @@ namespace KingdomIdle.EditorTools
             }
             else
             {
-                if (!((MonsterSkillSO)_original).SupportsBasicAttack()) return "몬스터 기본 공격은 공격 동작에 맞춰 처음 선택한 적 한 명을 한 번 공격해야 합니다. 시전 조건과 공격 방식도 확인하세요.";
                 string path = AssetDatabase.GetAssetPath(_monster);
                 if (!path.StartsWith("Assets/_Project/Prefabs/Monster/", StringComparison.Ordinal) ||
                     !path.EndsWith(".prefab", StringComparison.Ordinal) || !AssetDatabase.IsMainAsset(_monster) ||
-                    _monster.GetComponent<Monster>() == null || PrefabStageUtility.GetCurrentPrefabStage()?.assetPath == path)
+                    !_monster.TryGetComponent<Monster>(out var prefab) || PrefabStageUtility.GetCurrentPrefabStage()?.assetPath == path)
                     return "편집 중이 아닌 프로젝트 몬스터 프리팹 원본을 선택하세요.";
+                var skill = (MonsterSkillSO)_original;
+                if (!prefab.CanUseBasicAttack(skill))
+                    return skill.SupportsBasicAttack() ? "이 몬스터의 기본 공격은 전달 방식을 ‘대상에게 직접 적용’으로 설정하세요." :
+                        "몬스터 기본 공격은 공격 동작에 맞춰 처음 선택한 적 한 명을 한 번 공격해야 합니다. 시전 조건과 공격 방식도 확인하세요.";
                 if (!EditorUtility.DisplayDialog("몬스터 기본 공격 배정", $"다음 프리팹에 ‘{_original.nameKor}’ 스킬을 기본 공격으로 저장할까요?\n{path}", "저장", "취소"))
                     return string.Empty;
                 var root = PrefabUtility.LoadPrefabContents(path);
@@ -124,7 +127,7 @@ namespace KingdomIdle.EditorTools
                     for (int i = 0; i < list.arraySize; i++)
                         if (list.GetArrayElementAtIndex(i).objectReferenceValue == _original) return "이미 배정된 스킬입니다.";
                     if (current != null && !Replace(current, path)) return string.Empty;
-                    AssignBasic(monster, (MonsterSkillSO)_original);
+                    AssignBasic(monster, skill);
                     PrefabUtility.SaveAsPrefabAsset(root, path, out bool saved);
                     if (!saved) return "프리팹 저장에 실패했습니다.";
                 }

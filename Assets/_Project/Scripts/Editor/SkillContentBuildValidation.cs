@@ -70,7 +70,7 @@ namespace Scripts.Core.Parser
                 if (!Enum.IsDefined(typeof(eMonsterType), entry.address)) continue;
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(entry.AssetPath);
                 var monster = prefab != null ? prefab.GetComponent<Scripts.Monster.Monster>() : null;
-                if (!monster || !monster.BasicSkill || !monster.BasicSkill.SupportsBasicAttack())
+                if (!monster || !monster.CanUseBasicAttack(monster.BasicSkill))
                     throw new BuildFailedException("몬스터 기본 공격 누락 또는 잘못된 배정 " + entry.address);
                 Assign(monster.BasicSkill, Monsters);
                 using var serialized = new SerializedObject(monster);

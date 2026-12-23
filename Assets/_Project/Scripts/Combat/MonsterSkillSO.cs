@@ -4,7 +4,6 @@ namespace KingdomIdle.Combat
     {
         public SkillUse use;
         public override SkillUse Use => use;
-        public bool tongue;
         public float projectileArc, projectileAngle;
 
         // 기존 몬스터 기본 공격은 모션에서 고정한 적 한 명에게 한 번 전달한다.
@@ -22,8 +21,8 @@ namespace KingdomIdle.Combat
             return action.delivery switch
             {
                 Delivery.Direct => true,
-                Delivery.Projectile => !tongue && action.prefab && action.speed > 0,
-                Delivery.Area => !tongue && action.prefab && action.prefab.GetComponent<ShamanTotemStrike>(),
+                Delivery.Projectile => action.prefab && action.speed > 0,
+                Delivery.Area => action.prefab && action.prefab.GetComponent<ShamanTotemStrike>(),
                 _ => false
             };
         }

@@ -38,12 +38,19 @@ namespace KingdomIdle.EditorTools
         {
             var report = new Report(); int shortened = 0, unchanged = 0;
             var durationMethod = typeof(Monster).GetMethod("AttackMotionDuration", BindingFlags.NonPublic | BindingFlags.Static);
-            foreach (var spec in Roster())
+            var roster = Roster();
+            var mimic = roster.Single(s => s.type == eMonsterType.HERESY_MIMIC).prefab.GetComponent<Monster>();
+            report.Check(mimic.IsRangedAttack && Get<bool>(mimic, "_retreatAfterAttack"), "Mimic retains ranged attack and retreat");
+            foreach (var spec in roster)
             {
                 try
                 {
                     string name = spec.type.ToString();
                     var monster = spec.prefab.GetComponent<Monster>();
+                    var skill = monster.BasicSkill;
+                    report.Check(monster.CanUseBasicAttack(skill) &&
+                        mimic.CanUseBasicAttack(skill) == (skill.actions[0].delivery == Delivery.Direct),
+                        name + " own attack supported, mimic accepts direct hits only");
                     var animator = spec.prefab.GetComponentInChildren<Animator>();
                     var controller = animator.runtimeAnimatorController as AnimatorController;
                     var state = controller.layers[0].stateMachine.states.Single(s => s.state.name == "Attack").state;
