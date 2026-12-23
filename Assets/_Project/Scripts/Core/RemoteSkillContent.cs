@@ -127,6 +127,15 @@ namespace Scripts.Core
             if (registry.skills == null) throw new InvalidOperationException(MageKey);
             foreach (var skill in registry.skills) Check(skill);
 
+#if UNITY_EDITOR
+            // Android 번들의 기본 스프라이트 재질은 왕국군과 스킬 연출이 공유한다.
+            // 에디터 GPU에서 지원하지 않는 경우에만 같은 내장 셰이더를 다시 연결한다.
+            if (player.TryGetComponent<SpriteRenderer>(out var renderer) &&
+                renderer.sharedMaterial is { shader: { name: "Sprites/Default", isSupported: false } } material &&
+                string.IsNullOrEmpty(UnityEditor.AssetDatabase.GetAssetPath(material)) &&
+                Shader.Find("Sprites/Default") is { isSupported: true } editorShader)
+                material.shader = editorShader;
+#endif
             MageSkillRules.Bind(registry.skills);
             _jobs = jobs;
             _registry = registry;
