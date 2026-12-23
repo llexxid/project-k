@@ -95,6 +95,7 @@ namespace KingdomIdle.UGUI
 
             // 전직하면 관측해 둔 총 쿨다운이 전부 무효 (새 스킬 세트)
             System.Array.Clear(_cdTotals, 0, _cdTotals.Length);
+            System.Array.Clear(_shownSeconds, 0, _shownSeconds.Length);
             _playersResolved = false;   // 다음 프레임 SyncFromPlayers → ResolvePlayers 재실행
         }
 
@@ -304,6 +305,8 @@ namespace KingdomIdle.UGUI
                 var displaySlot = sys.GetSlot(s);
                 if (!displaySlot.Active)
                 {
+                    _shownSeconds[memberIdx, s] = 0;
+                    _cdTotals[memberIdx, s] = 0;
                     slot.root.SetActive(false);
                     continue;
                 }
@@ -311,7 +314,8 @@ namespace KingdomIdle.UGUI
                 slot.root.SetActive(true);
 
                 // 미니멀 아이콘 우선, 없으면 기존 한글 라벨로 폴백
-                var sp = ResolveSkillIcon(memberIdx, s, displaySlot.Name);
+                var sp = displaySlot.Source != null ? displaySlot.Source.icon :
+                    ResolveLegacyIcon(memberIdx, s, displaySlot.Name);
                 if (slot.icon != null)
                 {
                     if (sp != null && slot.icon.sprite != sp) slot.icon.sprite = sp;
@@ -328,6 +332,7 @@ namespace KingdomIdle.UGUI
 
                 if (displaySlot.IsPassive)
                 {
+                    _shownSeconds[memberIdx, s] = 0;
                     if (slot.cooldownMask != null) slot.cooldownMask.gameObject.SetActive(false);
                     if (slot.cooldownLabel != null)
                     {
@@ -343,9 +348,10 @@ namespace KingdomIdle.UGUI
                     {
                         // ChargeShot 은 효과 지속 동안 _nextAvailableTime 을 float.MaxValue 로 두는
                         // "사용 중" 센티널을 쓴다 — 이 값을 총 쿨로 캡처하면 이후 드레인이 0으로 눌린다.
-                        bool busy = cd >= BusyCooldownSentinel;
-                        if (!busy && cd > _cdTotals[memberIdx, s]) _cdTotals[memberIdx, s] = cd;
-                        float total = _cdTotals[memberIdx, s];
+                        bool busy = displaySlot.Source == null && cd >= BusyCooldownSentinel;
+                        float total = displaySlot.ReservedCooldown;
+                        if (total <= 0 && !busy)
+                            total = _cdTotals[memberIdx, s] = Mathf.Max(_cdTotals[memberIdx, s], cd);
 
                         if (slot.cooldownMask != null)
                         {
@@ -385,7 +391,7 @@ namespace KingdomIdle.UGUI
         /// 스킬 슬롯 아이콘 결정. 슬롯 0=기본공격(직업 무기), 1=오라(방패), 2=특수(스킬별).
         /// 스킬 한글명으로 특수를 구분한다 — SkillSystem 이 종류 enum 을 노출하지 않기 때문.
         /// </summary>
-        private Sprite ResolveSkillIcon(int memberIdx, int slotIdx, string skillName)
+        private Sprite ResolveLegacyIcon(int memberIdx, int slotIdx, string skillName)
         {
             var cat = UIManager.Instance != null ? UIManager.Instance.Catalog : null;
             if (cat == null) return null;

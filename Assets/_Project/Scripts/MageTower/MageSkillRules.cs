@@ -48,27 +48,10 @@ namespace KingdomIdle.MageTower
         public static int HitCount(MageTowerSkillSO skill, SkillAction action, int awakening) =>
             action.addAwakeningHits ? BalanceMath.MageHits(action.count, awakening, skill.awakeningHitPeriod, skill.awakeningHitIncrease) : action.count;
 
-        // 6단계 이관 전에는 기존 화염 회오리의 4각성당 2회를 유지한다.
         public static int HitCount(MageTowerSkillSO skill, int awakening) =>
-            BalanceMath.MageHits(skill.baseHits, awakening, skill.awakeningHitPeriod,
-                skill.growth == null && skill.spellKind == MageSpellKind.FireTornado ? 2 : skill.awakeningHitIncrease);
+            HitCount(skill, skill.actions[0], awakening);
 
-        // Combat power remains a single-target damage estimate; healing/control utility is separate.
-        public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom)
-        {
-            if (skill.IsHealing) return 0;
-            if (bloom && skill.spellKind == MageSpellKind.ArcaneVolley)
-                return (decimal)skill.bloomPowerMultiplier +
-                    (decimal)Math.Ceiling(skill.bloomDuration / skill.bloomTickInterval) * (decimal)skill.bloomAreaPowerMultiplier;
-            if (bloom && (skill.spellKind == MageSpellKind.Lightning || skill.spellKind == MageSpellKind.IceSpike)) return (decimal)skill.bloomPowerMultiplier;
-            decimal units;
-            switch (skill.spellKind)
-            {
-                case MageSpellKind.Meteor: units = 1m + 2m * (decimal)skill.secondaryPowerRatio; break;
-                case MageSpellKind.VoidRift: units = HitCount(skill, awakening) + (decimal)skill.secondaryPowerRatio; break;
-                default: units = HitCount(skill, awakening); break;
-            }
-            return units * (bloom ? (decimal)skill.bloomPowerMultiplier : 1m);
-        }
+        public static decimal SingleTargetPowerUnits(MageTowerSkillSO skill, int awakening, bool bloom) =>
+            SkillPower.Units(skill, awakening, bloom);
     }
 }

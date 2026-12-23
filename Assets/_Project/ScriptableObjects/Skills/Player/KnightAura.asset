@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.Combat.PlayerSkillSO
   id: 1010
   nameKor: "\uC218\uD638\uC758 \uC624\uB77C"
-  description: "\uC655\uAD6D\uAD70 \uC804\uCCB4 \uCCB4\uB825 +10%"
+  description: "\uC655\uAD6D\uAD70 \uC804\uCCB4 \uCCB4\uB825 +{stat:1:1:MaxHP:PercentAdd}%"
   icon: {fileID: 21300000, guid: 3ee68530729d41c2aa55e5712deeebda, type: 3}
   condition: 0
   range: 0
@@ -28,6 +28,7 @@ MonoBehaviour:
     addAwakeningHits: 0
     target: 4
     retarget: 0
+    initialTargets: 0
     delivery: 0
     radius: 0
     duration: 0
@@ -35,7 +36,18 @@ MonoBehaviour:
     halfWidth: 0
     halfHeight: 0
     maxTargets: 0
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
     prefab: {fileID: 0}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
     effects:
     - effectKey: 1
       kind: 2

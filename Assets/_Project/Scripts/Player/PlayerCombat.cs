@@ -49,7 +49,7 @@ public partial class Player
             if (!_pendingBasic && !_pendingAnimRecovery && !IsInAttackAnimation && !skillSystem.HasActiveSpecial) return;
             CancelCast();
         }
-        else if (attack && _pendingBasic)
+        else if (attack && _pendingBasic && _pendingMotion?.Basic != false)
         {
             CancelBasic();
             _attackAnimEndTime = 0;
@@ -57,6 +57,7 @@ public partial class Player
         else if (skill && (_pendingAnimRecovery || skillSystem.HasActiveSpecial))
         {
             skillSystem.CancelCast();
+            if (_pendingMotion?.Basic == false) CancelBasic();
             _pendingAnimRecovery = false;
             if (_pendingBasic) return;
             _attackAnimEndTime = 0;
@@ -70,6 +71,8 @@ public partial class Player
 
     private void CancelBasic()
     {
+        _pendingMotion = null;
+        skillSystem?.CancelBasic();
         _pendingBasic = false;
         _pendingSet = default;
         _pendingClip = null;

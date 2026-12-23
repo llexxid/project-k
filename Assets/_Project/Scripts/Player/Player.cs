@@ -67,6 +67,8 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private CombatSet _pendingSet;
     private int _pendingLife;
     private bool _pendingBasic;
+    private PlayerSkillCast _pendingMotion;
+    private bool RangedCue => _pendingMotion?.Ranged ?? skillSystem.IsRanged;
     private AnimationClip _pendingClip, _attackClip;
     private float _meleeCue, _projectileCue;
     private float AttackClipLength => _attackClip != null ? _attackClip.length : .4f;
@@ -148,6 +150,12 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         }
     }
     
+    internal AttackAnimationTiming PlaySkillMotion(PlayerSkillCast skill)
+    {
+        _pendingMotion = skill;
+        return PlayBasicSkillAnimation(skill.Cooldown, 1m);
+    }
+
     public AttackAnimationTiming PlayBasicSkillAnimation(
         float requestedInterval, decimal coefficient)
     {
@@ -179,7 +187,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         _pendingAttack = Combatant.CaptureAttack(coefficient);
         _pendingBasic = true;
         _pendingClip = _attackClip;
-        _pendingImpactAt = Time.time + animationDuration * (skillSystem.IsRanged ? _projectileCue : _meleeCue) + .04f;
+        _pendingImpactAt = Time.time + animationDuration * (RangedCue ? _projectileCue : _meleeCue) + .04f;
         BasicAttackSerial++;
         KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,CurrentTarget,effectiveInterval);
 
@@ -449,7 +457,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     private void HandleBasicCue(AnimationEvent cue, bool ranged)
     {
-        if (!_pendingBasic || cue == null || !cue.isFiredByAnimator || ranged != skillSystem.IsRanged ||
+        if (!_pendingBasic || cue == null || !cue.isFiredByAnimator || ranged != RangedCue ||
             cue.animatorClipInfo.clip != _pendingClip || Time.time + Time.deltaTime < _pendingImpactAt - .04f) return;
         ResolveBasicAttack(true);
     }
@@ -470,6 +478,13 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             return;
         }
         CombatDiagnostics.Record(fromAnimation ? "player-animation-cue" : "player-fallback", this, null);
+        if (_pendingMotion != null)
+        {
+            var skill = _pendingMotion;
+            _pendingMotion = null;
+            skill.OnMotion();
+            return;
+        }
         if (skillSystem.IsRanged)
         {
             if (_pendingSkillTargets.Count == 0) return;

@@ -56,6 +56,15 @@ namespace KingdomIdle.Combat
             {
                 legacy.jobName = "Mage";
                 jobs[0] = legacy;
+                legacy.skills = new[] { self };
+                Refresh();
+                self.actions[0].effects[0].actions[0].value = 20;
+                Refresh();
+                Check(actor.Stats.Profile.MaxHP == 130 && active.Contains(retained) && active.Count == 2 &&
+                    PartyPassiveEffectController.Preview(actor, input, jobs, 0).SameValues(actor.Stats.Profile),
+                    "same effect key with new value replaces just that contribution");
+                self.actions[0].effects[0].actions[0].value = 10;
+                legacy.skills = Array.Empty<PlayerSkillSO>();
                 Refresh();
                 Check(preview.SameValues(actor.Stats.Profile) && active.Contains(retained), "legacy fallback");
                 self.id = 1999;

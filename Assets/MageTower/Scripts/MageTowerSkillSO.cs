@@ -19,14 +19,20 @@ namespace KingdomIdle.MageTower
         public Sprite bloomIcon;
         public Sprite DisplayIcon(bool bloom) => bloom && bloomIcon != null ? bloomIcon : icon;
         public string DisplayName(bool bloom) => bloom && bloomName != "미정" ? bloomName : nameKor;
-        public bool CanAim => spellKind != MageSpellKind.IceSpike && spellKind != MageSpellKind.ArcaneVolley;
-        public bool CanAimWithBloom(bool bloom) => CanAim || (spellKind == MageSpellKind.ArcaneVolley && bloom);
+        public SkillAction[] ActionsFor(bool bloom) => bloom && bloomActions.Length > 0 ? bloomActions : actions;
+        public decimal Coefficient(bool bloom) => bloom && bloomActions.Length == 0 ? 1.15m : 1m;
+        public bool CanAim => CanAimWithBloom(false);
+        public bool CanAimWithBloom(bool bloom) => ActionsFor(bloom).Length > 0 &&
+            ActionsFor(bloom)[0].target is not (SkillTarget.Enemy or SkillTarget.RandomPoint);
         public const float VoidPullRadiusMultiplier = 1.5f;
         public float PullRadius => radius * VoidPullRadiusMultiplier;
-        public float TargetRadius(bool bloom) => spellKind == MageSpellKind.Lightning
-            ? bloom ? bloomRadius : radius + MageSkillRules.LightningScatterRadius
-            : spellKind == MageSpellKind.ArcaneVolley && bloom ? bloomRadius
-            : spellKind == MageSpellKind.VoidRift ? PullRadius : radius;
+        public float TargetRadius(bool bloom)
+        {
+            float reach = 0;
+            foreach (var action in ActionsFor(bloom))
+                reach = Mathf.Max(reach, action.radius + action.scatterRadius);
+            return reach;
+        }
         public int maxEnhanceLevel = 100;
         public int maxAwakeningLevel = 10;
         public GameObject prefab;
@@ -65,7 +71,7 @@ namespace KingdomIdle.MageTower
         public GameObject bloomPrefab;
         public GameObject bloomCastingPrefab;
         public GameObject bloomSecondaryPrefab;
-        public bool IsHealing => spellKind == MageSpellKind.Sanctuary;
+        public bool IsHealing => condition == CastCondition.InjuredAlly;
         public float CriticalChanceFor(bool bloom) => IsHealing ? 0f : bloom ? bloomCriticalChance : criticalChance;
 
         [Header("SFX")]

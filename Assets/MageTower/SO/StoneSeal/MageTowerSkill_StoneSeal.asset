@@ -14,15 +14,68 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.MageTower.MageTowerSkillSO
   id: 5
   nameKor: "\uC554\uC11D \uBD09\uC778"
-  description: "\uBC14\uC704\uB97C \uC5F0\uC18D\uC73C\uB85C \uC19F\uC544\uC62C\uB824
-    \uC8FC\uBCC0 \uC801\uC744 \uACF5\uACA9\uD558\uACE0 1.4\uCD08\uAC04 \uAE30\uC808\uC2DC\uD0B5\uB2C8\uB2E4."
+  description: "\uBC14\uC704\uB97C {count:1}\uBC88 \uC19F\uC544\uC62C\uB824 \uC8FC\uBCC0
+    \uC801\uC5D0\uAC8C \uB9E4\uBC88 {value:1:1}% \uD53C\uD574\uB97C \uC8FC\uACE0
+    {seconds:1:2}\uCD08\uAC04 \uAE30\uC808\uC2DC\uD0B5\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: 84796201102301b4487e81de26e38023, type: 3}
-  condition: 0
+  condition: 1
   range: 0
   baseCooldown: 16
-  actions: []
-  lastActionKey: 0
-  lastEffectKey: 0
+  actions:
+  - actionKey: 1
+    timing: 4
+    delay: 0.4
+    count: 2
+    interval: 0.45
+    addAwakeningHits: 1
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 0
+    radius: 1.05
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 4
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0.17
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 897343511007509814, guid: f4c00bc23afb5894e9e9449859670f69, type: 3}
+    castPrefab: {fileID: 2702880482897508517, guid: afa49c6ac159a724bb5844f193e1ec3c,
+      type: 3}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0.65
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 1
+      kind: 0
+      value: 100
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      slowVisual: 0
+      actions: []
+    - effectKey: 2
+      kind: 2
+      value: 0
+      status: {fileID: 11400000, guid: 42af3211009be6d4e9f4f7da0f019162, type: 2}
+      duration: 1.4
+      priority: 0
+      slowVisual: 0
+      actions:
+      - kind: 1
+        stat: 0
+        operation: 0
+        restrictions: 7
+        value: 0
+        interval: 0
+  lastActionKey: 1
+  lastEffectKey: 2
   bloomActions: []
   growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
   awakeningHitPeriod: 4
@@ -49,8 +102,10 @@ MonoBehaviour:
     type: 3}
   secondaryPrefab: {fileID: 0}
   bloomName: "\uBBF8\uC815"
-  bloomDescription: "\uD53C\uD574\uB7C9 +15%. \uC804\uC6A9 \uD6A8\uACFC\uB294 \uC900\uBE44
-    \uC911\uC785\uB2C8\uB2E4."
+  bloomDescription: "\uBC14\uC704\uB97C {count:1}\uBC88 \uC19F\uC544\uC62C\uB824
+    \uC8FC\uBCC0 \uC801\uC5D0\uAC8C \uB9E4\uBC88 {value:1:1}% \uD53C\uD574\uB97C
+    \uC8FC\uACE0 {seconds:1:2}\uCD08\uAC04 \uAE30\uC808\uC2DC\uD0B5\uB2C8\uB2E4.
+    \uC804\uC6A9 \uD6A8\uACFC\uB294 \uC900\uBE44 \uC911\uC785\uB2C8\uB2E4."
   bloomCooldownMultiplier: 1
   bloomPowerMultiplier: 1.15
   bloomAreaPowerMultiplier: 0.5

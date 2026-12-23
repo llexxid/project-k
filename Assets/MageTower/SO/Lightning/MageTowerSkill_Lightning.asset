@@ -15,16 +15,93 @@ MonoBehaviour:
   id: 0
   nameKor: "\uB77C\uC774\uD2B8\uB2DD"
   description: "\uC9C0\uC815 \uC9C0\uC810 \uC8FC\uBCC0\uC5D0 \uB099\uB8B0\uB97C \uBE60\uB974\uAC8C
-    3\uBC88 \uB0B4\uB9BD\uB2C8\uB2E4. \uAC01\uC131 4\xB78\uC5D0\uC11C \uAC19\uC740
-    \uD328\uD134\uC758 \uB099\uB8B0\uAC00 1\uBC88\uC529 \uB298\uC5B4\uB0A9\uB2C8\uB2E4."
+    {count:1}\uBC88 \uB0B4\uB9BD\uB2C8\uB2E4. \uB099\uB8B0\uB9C8\uB2E4 {value:1:1}%
+    \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: 75501532964f34f4884b1f721d69e3ae, type: 3}
-  condition: 0
+  condition: 1
   range: 0
   baseCooldown: 10
-  actions: []
-  lastActionKey: 0
-  lastEffectKey: 0
-  bloomActions: []
+  actions:
+  - actionKey: 1
+    timing: 4
+    delay: 0
+    count: 3
+    interval: 0.16666667
+    addAwakeningHits: 1
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 0
+    radius: 0.55
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 3
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0.16666667
+    scatterRadius: 1.15
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 8051118165100312180, guid: 555fae6ac99f8a947a989a94eb2cb754,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0.41666666
+    visualOffsetY: 0
+    shakePixels: 2.5
+    effects:
+    - effectKey: 1
+      kind: 0
+      value: 100
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      slowVisual: 0
+      actions: []
+  lastActionKey: 2
+  lastEffectKey: 2
+  bloomActions:
+  - actionKey: 2
+    timing: 1
+    delay: 1.84
+    count: 1
+    interval: 0
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 0
+    radius: 2.1
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 10
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0.16
+    scatterRadius: 0
+    groundAspect: 1
+    continuous: 0
+    prefab: {fileID: 8805011232618402843, guid: 56c827e58c1015741a6dce93242fe21b,
+      type: 3}
+    castPrefab: {fileID: 2310408849447642926, guid: bf85ebf866f0aa7409978ceb558296c7,
+      type: 3}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0.75
+    visualOffsetY: 0
+    shakePixels: 8
+    effects:
+    - effectKey: 2
+      kind: 0
+      value: 1000
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      slowVisual: 0
+      actions: []
   growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
   awakeningHitPeriod: 4
   awakeningHitIncrease: 1
@@ -49,9 +126,9 @@ MonoBehaviour:
   castingPrefab: {fileID: 0}
   secondaryPrefab: {fileID: 0}
   bloomName: "\uCC9C\uBC8C"
-  bloomDescription: "\uB1CC\uC6B4\uC744 \uBAA8\uC544 \uD070 \uBC94\uC704\uC5D0 \uAC70\uB300\uD55C
-    \uBCBC\uB77D\uC744 \uB0B4\uB9BD\uB2C8\uB2E4. \uD53C\uD574 1000% \xB7 \uC900\uBE44
-    2\uCD08 \xB7 \uC7AC\uC0AC\uC6A9 \uB300\uAE30\uC2DC\uAC04 2\uBC30."
+  bloomDescription: "\uB1CC\uC6B4\uC744 \uBAA8\uC544 \uB113\uC740 \uBC94\uC704\uC5D0
+    \uBCBC\uB77D\uC744 \uB0B4\uB9BD\uB2C8\uB2E4. \uD53C\uD574 {value:2:2}% \xB7 \uC900\uBE44
+    {contact:2}\uCD08 \xB7 \uC7AC\uC0AC\uC6A9 {cooldown}\uCD08"
   bloomCooldownMultiplier: 2
   bloomPowerMultiplier: 10
   bloomAreaPowerMultiplier: 0.5

@@ -141,6 +141,18 @@ namespace KingdomIdle.Combat
             item.SourceKind == EffectSource.PartyAura ||
             item.SourceKind == EffectSource.Passive && item.EffectKey > 0 && item.SkillId is >= 1000 and < 2000;
 
+        private static bool SameContribution(StatusEffectInstance current, StatusEffectDefinition next, EffectContext source)
+        {
+            var old = current.Definition;
+            if (current.SourceId != source.SourceId || current.Strength != source.Strength ||
+                old.SourceKind != next.SourceKind || old.SkillId != next.SkillId || old.EffectKey != next.EffectKey ||
+                old.StatusGuid != next.StatusGuid || old.Policy != next.Policy || old.Status != next.Status ||
+                old.Actions.Count != next.Actions.Count) return false;
+            for (int i = 0; i < old.Actions.Count; i++)
+                if (!old.Actions[i].Equals(next.Actions[i])) return false;
+            return true;
+        }
+
         public static void Refresh()
         {
             var members = UserManager.Instance?.GetPlayers();
@@ -190,9 +202,7 @@ namespace KingdomIdle.Combat
             {
                 var item = active[i];
                 if (item.Removed || !Managed(item)) continue;
-                int match = pending.FindIndex(p => p.context.SourceId == item.SourceId &&
-                    p.effect.SourceKind == item.SourceKind && p.effect.SkillId == item.SkillId &&
-                    p.effect.EffectKey == item.EffectKey && p.effect.StatusGuid == item.Definition.StatusGuid);
+                int match = pending.FindIndex(p => SameContribution(item, p.effect, p.context));
                 if (match >= 0) pending.RemoveAt(match);
                 else (removed ??= new List<long>()).Add(item.InstanceId);
             }

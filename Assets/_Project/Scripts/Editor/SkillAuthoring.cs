@@ -16,7 +16,8 @@ namespace KingdomIdle.EditorTools
         {
             foreach (string path in imported)
             {
-                if (!path.StartsWith("Assets/_Project/", StringComparison.Ordinal) || !path.EndsWith(".asset", StringComparison.Ordinal) ||
+                if (!path.EndsWith(".asset", StringComparison.Ordinal) ||
+                    !SkillAuthoring.Roots.Any(root => path.StartsWith(root + "/", StringComparison.Ordinal)) ||
                     AssetDatabase.GetMainAssetTypeAtPath(path) != typeof(StatusEffectSO)) continue;
                 var status = AssetDatabase.LoadAssetAtPath<StatusEffectSO>(path);
                 if (status.Guid == AssetDatabase.AssetPathToGUID(path)) continue;
@@ -28,8 +29,9 @@ namespace KingdomIdle.EditorTools
 
     public static class SkillAuthoring
     {
+        internal static readonly string[] Roots = { "Assets/_Project", "Assets/MageTower" };
         public static IEnumerable<T> Assets<T>() where T : ScriptableObject =>
-            AssetDatabase.FindAssets("t:" + typeof(T).Name, new[] { "Assets/_Project", "Assets/MageTower" })
+            AssetDatabase.FindAssets("t:" + typeof(T).Name, Roots)
                 .Select(guid => AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid)))
                 .Where(asset => asset != null);
 
@@ -101,7 +103,14 @@ namespace KingdomIdle.EditorTools
 
         public static void SeparateBloomEffect(MageTowerSkillSO skill, Effect effect)
         {
+            int old = effect.effectKey;
+            var owner = skill.bloomActions.Single(a => a.effects.Contains(effect));
             effect.effectKey = skill.NewEffectKey();
+            string text = string.IsNullOrWhiteSpace(skill.bloomDescription) ? skill.description : skill.bloomDescription;
+            text ??= "";
+            string from = $":{owner.actionKey}:{old}";
+            string to = $":{owner.actionKey}:{effect.effectKey}";
+            skill.bloomDescription = text.Replace(from + "}", to + "}").Replace(from + ":", to + ":");
             EditorUtility.SetDirty(skill);
         }
 

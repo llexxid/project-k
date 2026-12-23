@@ -105,6 +105,7 @@ namespace KingdomIdle.Balance
 
         public static int MageHits(int basis, int awaken, int period, int increase)
         {
+            if (increase == 0) return basis;
             if (period <= 0 || increase < 0) throw new ArgumentOutOfRangeException(period <= 0 ? nameof(period) : nameof(increase));
             return checked(basis + Clamp(awaken, 0, 10) / period * increase);
         }

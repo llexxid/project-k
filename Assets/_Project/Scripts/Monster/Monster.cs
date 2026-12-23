@@ -76,7 +76,7 @@ namespace Scripts.Monster
 		public IDamageable Target { get; private set; }
 		public Vector3 attackerPos => FootPosition;
 		public Vector3 targetPos => FootPosition;
-		public float AttackRadius => _attackRadius;
+		public float AttackRadius => _basicSkill != null ? _basicSkill.range : _attackRadius;
 		public float DectectRadius => _detectRadius;
 		public int FacingDir => _facingDir;
 		public AnimatorComponent<eMonsterAction> AnimationComponent => _animatorComponent;		
@@ -212,7 +212,8 @@ namespace Scripts.Monster
 				Defense = combat.Defense,
 				Attack = numbers.Attack,
 				MoveSpeed = combat.MoveSpeed > 0 ? combat.MoveSpeed : mimic ? 1.2f : 1.5f,
-				AttackInterval = combat.AttackIntervalSec > 0 ? combat.AttackIntervalSec : IsBalanceBoss || mimic ? 1.5f : 1f
+				AttackInterval = _basicSkill != null ? _basicSkill.baseCooldown :
+					combat.AttackIntervalSec > 0 ? combat.AttackIntervalSec : IsBalanceBoss || mimic ? 1.5f : 1f
 			});
 		}
 
@@ -395,7 +396,7 @@ namespace Scripts.Monster
 			Gizmos.color = Color.red;
 
 			// 적의 위치에 구체를 그립니다.
-			Gizmos.DrawWireSphere(transform.position, _attackRadius);
+			Gizmos.DrawWireSphere(transform.position, AttackRadius);
 		}
 
 		public ulong GetTypeId()

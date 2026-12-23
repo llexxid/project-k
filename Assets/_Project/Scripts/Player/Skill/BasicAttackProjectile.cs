@@ -16,6 +16,8 @@ public sealed class BasicAttackProjectile : ActiveSkill
     private readonly float _damageMultiplier;
     private readonly Queue<MageProjectile> _pool = new Queue<MageProjectile>();
     private bool _released;
+    private readonly SkillAction _action;
+    private readonly int _skillId;
 
     private const float PROJECTILE_LIFETIME = 10f;
 
@@ -30,6 +32,13 @@ public sealed class BasicAttackProjectile : ActiveSkill
         _aoeRadius = aoeRadius;
         _projectileSpeed = projectileSpeed;
         _damageMultiplier = damageMultiplier;
+    }
+
+    internal BasicAttackProjectile(Player player, PlayerSkillSO skill, SkillAction action)
+        : this(player, skill.range, action.radius, action.speed)
+    {
+        _action = action;
+        _skillId = skill.SkillId;
     }
 
     public override bool CanExecute()
@@ -50,7 +59,7 @@ public sealed class BasicAttackProjectile : ActiveSkill
         return timing.AnimationDuration;
     }
 
-    internal void OnProjectileRelease(Monster target, in AttackSnapshot attack, in CombatSet set)
+    internal void OnProjectileRelease(Monster target, in AttackSnapshot attack, in CombatSet set, long maxHP = 0)
     {
         MageProjectile projectile = GetProjectile();
 
@@ -65,7 +74,7 @@ public sealed class BasicAttackProjectile : ActiveSkill
             _projectileSpeed,
             attack, set,
             _aoeRadius,
-            PROJECTILE_LIFETIME);
+            PROJECTILE_LIFETIME, _action, _skillId, _player, maxHP);
 
         KingdomIdle.Combat.CombatAudio.PlayerImpact(_player, true);
 
@@ -84,7 +93,7 @@ public sealed class BasicAttackProjectile : ActiveSkill
             }
         }
 
-        var prefab = _player.MageProjectilePrefab;
+        var prefab = _action?.prefab != null ? _action.prefab.GetComponent<MageProjectile>() : _player.MageProjectilePrefab;
         if (prefab == null)
         {
             Debug.LogWarning("[BasicAttackProjectile] MageProjectile 프리팹이 Player에 할당되지 않았습니다.");

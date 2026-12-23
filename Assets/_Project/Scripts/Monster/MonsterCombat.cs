@@ -5,6 +5,40 @@ using UnityEngine;
 
 namespace Scripts.Monster
 {
+    // 발사 뒤 다음 공격이나 풀 재사용으로 시전자의 공격 수치가 바뀌어도 이 값은 변하지 않는다.
+    internal readonly struct MonsterAttackCast
+    {
+        internal readonly MonsterSkillSO Skill;
+        internal readonly SkillAction Action;
+        private readonly AttackSnapshot _attack;
+        private readonly int _caster, _generation;
+        private readonly long _maxHP;
+
+        internal MonsterAttackCast(Monster caster, MonsterSkillSO skill)
+        {
+            Skill = skill;
+            Action = skill != null ? skill.actions[0] : null;
+            _attack = caster.Combatant.CaptureAttack(1m);
+            _caster = caster.GetInstanceID();
+            _generation = caster.AllocGen;
+            _maxHP = caster.Combatant.Stats.Final.MaxHP;
+        }
+
+        internal void Apply(Monster owner, Player target, int targetLife, CombatSet set)
+        {
+            if (Action == null) { target.TakeHit(_attack, out _); return; }
+            foreach (var effect in Action.effects)
+            {
+                // 앞선 효과의 콜백이 전투 세트나 생명을 바꿀 수 있다. 토템만 회수 후에도 남는다.
+                if (!set.IsCurrent || !owner || owner.AllocGen != _generation ||
+                    (Action.delivery != Delivery.Area && !owner.isActiveAndEnabled) ||
+                    !target || !target.isActiveAndEnabled || target.LifeGeneration != targetLife || target.Combatant.Health.IsDead) break;
+                SkillExecution.Apply(effect, target.Combatant, _attack, EffectSource.MonsterSkill,
+                    _caster, _generation, Skill.SkillId, _maxHP);
+            }
+        }
+    }
+
     public partial class Monster
     {
         [SerializeField] private MonsterSkillSO _basicSkill;
@@ -24,7 +58,7 @@ namespace Scripts.Monster
         private Player _attackTarget;
         private Player _tauntSubscription; // 효과가 제거된 뒤에도 사망 알림을 해제할 때 필요하다.
         private int _attackTargetGeneration;
-        private AttackSnapshot _attack;
+        private MonsterAttackCast _attack;
         private CombatSet _attackSet;
         private float _impactAt, _attackEnds, _attackInterval;
         private long _nextAttackUs;
@@ -33,7 +67,12 @@ namespace Scripts.Monster
         private MonsterAttackState _attackState;
         private MonsterIdleState _idleState;
         private SpriteRenderer _bodyRenderer;
-        public bool IsRangedAttack => _usesTongueAttack || _projectilePrefab != null || _totemPrefab != null;
+        public MonsterSkillSO BasicSkill => _basicSkill;
+        private bool UsesTongueAttack => _basicSkill != null ? _basicSkill.tongue : _usesTongueAttack;
+        public bool IsRangedAttack => UsesTongueAttack || (_basicSkill != null
+            ? _basicSkill.actions is { Length: > 0 } && _basicSkill.actions[0] != null &&
+                _basicSkill.actions[0].delivery != Delivery.Direct
+            : _projectilePrefab != null || _totemPrefab != null);
         public bool IsRetreating => _retreatAfterAttack && Time.time < _retreatUntil;
         private float TongueLane => Mathf.Max(CombatMotion.MeleeImpactLane, _bodyHeight * .45f);
         public float BodyRadius => Mathf.Clamp(_bodyHeight * .34f, .19f, .5f);
@@ -94,8 +133,9 @@ namespace Scripts.Monster
             return IsValidTarget(target) && target.LifeGeneration == generation;
         }
 
-        public bool TryTaunt(Player knight)
+        public bool TryTaunt(Player knight, StatusEffectDefinition definition = null)
         {
+            if (definition != null && definition.Status != StatusType.Taunt) return false;
             if (!IsValidTarget(knight) || !CombatMotion.IsValidMonster(this)) return false;
             var set = CombatSet.Capture();
             int life = AllocGen, ownerLife = knight.LifeGeneration, sourceId = knight.PlayerIndex;
@@ -112,7 +152,7 @@ namespace Scripts.Monster
             long id;
             try
             {
-                id = effects.Apply(IronWill.Taunt, new EffectContext(sourceId, ownerLife));
+                id = effects.Apply(definition ?? IronWill.Taunt, new EffectContext(sourceId, ownerLife));
             }
             finally
             {
@@ -199,7 +239,7 @@ namespace Scripts.Monster
             if (Target is not Player player || player.Combatant.Health.IsDead) return false;
             Vector2 delta = player.VfxFootPosition - FootPosition;
             // The tongue can strike an adjacent body; melee's .52 minimum and narrow lane do not apply.
-            if (_usesTongueAttack) return Mathf.Abs(delta.x) <= AttackRadius && Mathf.Abs(delta.y) <= TongueLane;
+            if (UsesTongueAttack) return Mathf.Abs(delta.x) <= AttackRadius && Mathf.Abs(delta.y) <= TongueLane;
             if (IsRangedAttack) return delta.sqrMagnitude <= AttackRadius * AttackRadius;
             return CombatMotion.InFront(FootPosition, player.VfxFootPosition, delta.x < 0 ? -1 : 1,
                 AttackRadius, CombatMotion.MeleeLane + (IsBalanceBoss ? .12f : 0));
@@ -227,7 +267,7 @@ namespace Scripts.Monster
                     if (away.sqrMagnitude < .001f) away = FacingDir > 0 ? Vector2.left : Vector2.right;
                     // Align the tongue horizontally; thrown bombs approach only to a comfortable casting distance.
                     float side = Mathf.Abs(away.x) < .06f ? -FacingDir : Mathf.Sign(away.x);
-                    if (_usesTongueAttack)
+                    if (UsesTongueAttack)
                     {
                         destination = target + new Vector2(side * AttackRadius * .7f, 0);
                         // A wall can remove the chosen attack lane; approach from the other side instead of crowding it.
@@ -260,8 +300,9 @@ namespace Scripts.Monster
             if (!AdvanceTarget(target, targetLife) || !ReferenceEquals(Target, target) || life != AllocGen ||
                 !CombatMotion.IsValidMonster(this) || _monAI.IsAbort || !set.IsCurrent) return false;
             float interval = Combatant.Stats.Final.AttackInterval;
+            if (_basicSkill != null && !_basicSkill.SupportsBasicAttack()) return false;
             _attackSet = set;
-            _attack = Combatant.CaptureAttack(1m);
+            _attack = new MonsterAttackCast(this, _basicSkill);
             _attackTarget = target;
             _attackTargetGeneration = targetLife;
             SetFlip(_attackTarget.transform.position.x - transform.position.x);
@@ -320,13 +361,19 @@ namespace Scripts.Monster
                 life != AllocGen || !isActiveAndEnabled || Combatant.Health.IsDead || _monAI.IsAbort ||
                 !ReferenceEquals(_attackTarget, target)) return;
             float interval = _attackInterval;
-            if (_totemPrefab != null)
+            var cast = _attack;
+            var action = cast.Action;
+            var totem = action == null ? _totemPrefab :
+                action.delivery == Delivery.Area ? action.prefab.GetComponent<ShamanTotemStrike>() : null;
+            var projectile = action == null ? _projectilePrefab :
+                action.delivery == Delivery.Projectile ? action.prefab : null;
+            if (totem != null)
             {
-                ShamanTotemStrike.Launch(_totemPrefab, this, _attackTarget, _attack, set);
+                ShamanTotemStrike.Launch(totem, this, _attackTarget, _attack, set);
                 CombatDiagnostics.Record("monster-summon", this, _attackTarget, interval);
                 CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
             }
-            else if (_usesTongueAttack)
+            else if (UsesTongueAttack)
             {
                 Vector2 delta = _attackTarget.VfxFootPosition - FootPosition;
                 bool hit = delta.x * FacingDir >= -.1f && Mathf.Abs(delta.x) <= AttackRadius + .1f && Mathf.Abs(delta.y) <= TongueLane + .08f;
@@ -334,13 +381,15 @@ namespace Scripts.Monster
                 if (hit)
                 {
                     CombatAudio.Play(_attackSound, KingdomIdle.UGUI.SoundChannel.Monsters, transform.position);
-                    _attackTarget.TakeHit(_attack, out _);
+                    cast.Apply(this, target, _attackTargetGeneration, set);
                 }
             }
-            else if (_projectilePrefab != null)
+            else if (projectile != null)
             {
                 Vector3 muzzle = transform.position + new Vector3(FacingDir * .25f, Mathf.Max(.3f, _bodyHeight * .6f), 0);
-                MonsterProjectile.Launch(_projectilePrefab, this, _attackTarget, muzzle, _projectileSpeed, _projectileArc, _projectileAngle, _attack, set);
+                MonsterProjectile.Launch(projectile, this, _attackTarget, muzzle, action?.speed ?? _projectileSpeed,
+                    _attack.Skill != null ? _attack.Skill.projectileArc : _projectileArc,
+                    _attack.Skill != null ? _attack.Skill.projectileAngle : _projectileAngle, _attack, set);
                 CombatDiagnostics.Record("monster-release",this,_attackTarget,interval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
             }
@@ -349,7 +398,7 @@ namespace Scripts.Monster
             {
                 CombatDiagnostics.Record("monster-melee-hit",this,_attackTarget,interval);
                 CombatAudio.Play(_attackSound,KingdomIdle.UGUI.SoundChannel.Monsters,transform.position);
-                _attackTarget.TakeHit(_attack, out _);
+                cast.Apply(this, target, _attackTargetGeneration, set);
             }
             else CombatDiagnostics.Record("monster-melee-miss",this,_attackTarget,interval);
         }
@@ -362,13 +411,13 @@ namespace Scripts.Monster
             _retreatUntil = 0;
         }
 
-        private Vector2 ClampCombatPosition(Vector2 point) => _retreatAfterAttack || _usesTongueAttack ?
+        private Vector2 ClampCombatPosition(Vector2 point) => _retreatAfterAttack || UsesTongueAttack ?
             CombatMotion.ClampActor(point, BodyRadius, Mathf.Abs(HeadPosition.y - FootPosition.y)) : CombatMotion.Clamp(point);
 
         private void CancelAttack()
         {
             EndRetreat();
-            _pendingImpact = false; _attackTarget = null; _attackSet = default; _attackEnds = 0;
+            _pendingImpact = false; _attack = default; _attackTarget = null; _attackSet = default; _attackEnds = 0;
             if (_am != null) _am.speed = 1;
         }
 
@@ -387,7 +436,7 @@ namespace Scripts.Monster
                 Vector2 feet = FootPosition;
                 Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(this, feet, BodyRadius, .8f);
                 // Opt-in ranged actors keep their entire body on screen, including during an attack.
-                if (!IsAttackLocked || _retreatAfterAttack || _usesTongueAttack)
+                if (!IsAttackLocked || _retreatAfterAttack || UsesTongueAttack)
                 {
                     Vector2 delta = ClampCombatPosition(feet + separation) - feet;
                     transform.position += new Vector3(delta.x, delta.y, 0);

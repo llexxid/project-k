@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using KingdomIdle.KingdomArmy;
 using KingdomIdle.MageTower;
 namespace KingdomIdle.UGUI
@@ -19,18 +20,33 @@ namespace KingdomIdle.UGUI
         private static decimal CharacterDps(string jobName, long attack)
         {
             var data = KingdomArmyManager.Instance?.JobDB?.jobs.Find(x => x != null && x.jobName == jobName);
-            decimal interval = data != null ? (decimal)data.basicAttack.cooldown : 1.2m;
-            decimal multiplier = data != null ? (decimal)data.basicAttack.damageMultiplier : jobName == "Spearman" ? 1.2m : 1m;
-            decimal uptime = jobName == "Elite_Archer" ? .92m : jobName == "Elite_Mage" ? .93m : 1m;
-            decimal special = jobName == "Elite_Archer" ? attack * 3m / 10m : 0m;
-            if (jobName == "Elite_Mage")
-            {
-                var pulse = data?.specialSkills?.Find(skill => skill != null && skill.kind == SpecialSkillKind.EnergyPulse);
-                if (pulse != null)
-                    special = BalanceMath.Damage(attack, (decimal)pulse.damageMultiplier) / Math.Max(.01m, (decimal)pulse.cooldown);
-            }
-            return BalanceMath.Damage(attack,multiplier) / Math.Max(.01m,interval) * uptime + special;
+            return data != null ? CharacterDps(data, attack) : UnassignedDps(jobName, attack);
         }
+
+        // 미배정 직업과 DB 로드 전 호출에 한해 종전 비교값을 사용한다.
+        static decimal UnassignedDps(string jobName, long attack)
+        {
+            if (jobName == "Elite_Archer") return BalanceMath.Damage(attack, 1m) * .92m + attack * 3m / 10m;
+            if (jobName == "Archer") return BalanceMath.Damage(attack, 1m);
+            return BalanceMath.Damage(attack, jobName == "Spearman" ? 1.2m : 1m) / 1.2m;
+        }
+
+        public static decimal CharacterDps(JobData data, long attack)
+        {
+            if (data.basicSkill == null) return UnassignedDps(data.jobName, attack);
+            decimal uptime = data.jobName == "Elite_Mage" ? .93m : 1m;
+            decimal dps = SkillDps(data.basicSkill, attack) * uptime;
+            foreach (var skill in data.skills)
+                dps += SkillDps(skill, attack);
+            return dps;
+        }
+
+        static decimal SkillDps(PlayerSkillSO skill, long attack)
+        {
+            decimal units = SkillPower.Units(skill);
+            return units > 0 ? BalanceMath.Damage(attack, units) / Math.Max(.01m, (decimal)skill.baseCooldown) : 0;
+        }
+
         public static long CalculateCharacterPowerV1(Player player) => player?.playerStatus == null ? 0 :
             CalculateCharacterPowerV1(player.playerStatus.JobName, player.Combatant.Stats.Profile.Attack, player.Combatant.Stats.Profile.MaxHP);
         public static long CalculateCharacterPowerV1(string jobName, long attack, long maxHp) =>

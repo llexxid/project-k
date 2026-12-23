@@ -61,6 +61,15 @@ namespace KingdomIdle.EditorTools
                 var duplicate = Reload(AssetDatabase.LoadAssetAtPath<StatusEffectSO>(duplicatePath));
                 Check(duplicate.Guid != status.Guid && duplicate.Guid == AssetDatabase.AssetPathToGUID(duplicatePath),
                     "복제한 상태가 원본과 같은 GUID를 사용합니다.");
+                string otherRoot = "Assets/MageTower/" + name + ".asset";
+                Check(AssetDatabase.CopyAsset(duplicatePath, otherRoot), "마탑 폴더로 상태 복제");
+                try
+                {
+                    var other = Reload(AssetDatabase.LoadAssetAtPath<StatusEffectSO>(otherRoot));
+                    Check(other.Guid != duplicate.Guid && other.Guid == AssetDatabase.AssetPathToGUID(otherRoot),
+                        "폴더 간 복제 후 상태 GUID");
+                }
+                finally { Check(AssetDatabase.DeleteAsset(otherRoot), "마탑 폴더 시험 사본 정리"); }
 
                 var player = CheckPlayer(root, status);
                 CheckSnapshots(player, status);
@@ -204,6 +213,11 @@ namespace KingdomIdle.EditorTools
             passive = Reload(passive);
             var job = ScriptableObject.CreateInstance<JobData>();
             AssetDatabase.CreateAsset(job, root + "/Job.asset");
+            job.jobName = "Elite_Knight";
+            CombatPreparation.PrepareLegacyJob(job, 1.04f, 1.75f, 1.6f);
+            Check(job.movSpeed == 1.7f && job.basicAttack.range == 1.04f && job.basicAttack.cooldown == 1.75f &&
+                job.basicAttack.damageMultiplier == 1.6f && job.basicAttack.halfWidth == .52f && job.basicAttack.halfHeight == .28f,
+                "미배정 직업의 기존 생성값");
             job.basicAttack.cooldown = 2.5f;
             AssignBasic(job, player);
             Reject(() => AssignBasic(job, passive), "패시브 기본 공격 허용");
@@ -212,6 +226,14 @@ namespace KingdomIdle.EditorTools
             Undo.ClearUndo(job);
             job = Reload(job);
             Check(job.basicSkill == player && job.skills.Single() == passive && job.basicAttack.cooldown == 2.5f, "직업 배정과 기존 값 보존");
+
+            string originalJob = EditorJsonUtility.ToJson(job);
+            string originalAttack = EditorJsonUtility.ToJson(player);
+            string originalAura = EditorJsonUtility.ToJson(passive);
+            CombatPreparation.PrepareLegacyJob(job, 4, 5, 6);
+            Check(!EditorUtility.IsDirty(job) && EditorJsonUtility.ToJson(job) == originalJob &&
+                EditorJsonUtility.ToJson(player) == originalAttack && EditorJsonUtility.ToJson(passive) == originalAura,
+                "전투 재준비 시 배정된 직업과 기본 공격·오라 보존");
 
             var self = (MonsterSkillSO)Create(typeof(MonsterSkillSO), root + "/Self.asset", "자신");
             self.use = SkillUse.SelfPassive;

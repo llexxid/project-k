@@ -10,6 +10,7 @@ namespace KingdomIdle.Combat
     public enum Delivery { Direct, Projectile, Fall, Area }
     public enum SkillTarget { Self, Ally, Enemy, Enemies, Allies, RandomPoint, Front }
     public enum Retarget { Fixed, OnDeath, EachTime }
+    public enum InitialTargets { Any, Single, Multiple }
     public enum SkillEffectKind { Damage, Heal, Status, Push, Pull }
 
     [Serializable]
@@ -23,11 +24,18 @@ namespace KingdomIdle.Combat
         public bool addAwakeningHits;
         public SkillTarget target = SkillTarget.Enemy;
         public Retarget retarget;
+        public InitialTargets initialTargets;
         public Delivery delivery;
         public float radius, duration, speed;
         public float halfWidth, halfHeight;
         public int maxTargets;
+        [Min(1)] public int salvoSize = 1;
+        public float flightTime, contactDelay, scatterRadius;
+        public float groundAspect = 1;
+        public bool continuous;
         public GameObject prefab;
+        public GameObject castPrefab, impactPrefab;
+        public float visualLifetime, visualOffsetY, shakePixels;
         public Effect[] effects = Array.Empty<Effect>();
     }
 
@@ -39,6 +47,7 @@ namespace KingdomIdle.Combat
         public float value = 100;
         public StatusEffectSO status;
         public float duration, priority;
+        public bool endWithArea;
         public SlowVisualKind slowVisual;
         public StatusAction[] actions = Array.Empty<StatusAction>();
     }

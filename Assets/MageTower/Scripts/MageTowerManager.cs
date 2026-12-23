@@ -445,11 +445,13 @@ namespace KingdomIdle.MageTower
             if (slotIndex < 0 || slotIndex >= SlotCount || StageManager.Instance?.CurrentRunState != eStageRunState.Running || IsOnCooldown(slotIndex) || _casting[slotIndex]) return false;
             int skillId = _equipped[slotIndex];
             var skill = GetSkillById(skillId);
-            if (skill == null || skill.prefab == null || !IsOwned(skillId)) return false;
+            if (skill == null || !IsOwned(skillId)) return false;
             var set = CombatSet.Capture();
             string battle = LocalProgression.State.ActiveBattleId;
             if (!AdvanceParty(set)) return false;
             bool bloom = IsBloomEnabled(skillId);
+            var actions = skill.ActionsFor(bloom);
+            if (actions.Length == 0 || position.HasValue && !skill.CanAimWithBloom(bloom)) return false;
             Scripts.Monster.Monster target = null;
             if (skill.IsHealing)
             {
@@ -459,7 +461,7 @@ namespace KingdomIdle.MageTower
                     position = healPoint;
                 }
             }
-            else if (skill.spellKind == MageSpellKind.ArcaneVolley && !bloom)
+            else if (actions[0].target == SkillTarget.RandomPoint)
             {
                 if (!MageTowerSpellCast.TryFindTarget(out _)) return false;
                 position = MageTowerTargeting.BattleCenter();

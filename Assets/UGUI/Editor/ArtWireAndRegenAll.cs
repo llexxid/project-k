@@ -15,7 +15,7 @@ namespace KingdomIdle.UGUI.Editor
         {
             // 1. 카드 SO 재생성 (concept 필드 반영) + 생성 아트 배선
             JobPortraitWire.WireAll();
-            MageTower.EditorTools.MageTowerArtWire.WireAll();
+            // 마탑 아이콘은 제작 창에서 배정한 참조를 유지한다.
 
             // 2. UGUI 프리팹 전체 재생성 (+카탈로그)
             UguiGenMenu.GenerateAll();

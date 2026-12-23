@@ -272,7 +272,20 @@ namespace KingdomIdle.UGUI
             private static string SkillName(EffectSource source, int skill)
             {
                 if (source == EffectSource.MageTower)
-                    return MageTowerManager.Instance?.GetSkillById(skill)?.nameKor ?? $"마탑 스킬 {skill}";
+                    return MageTowerManager.Instance?.GetSkillById(skill >= MageTowerSkillSO.IdOffset ?
+                        skill - MageTowerSkillSO.IdOffset : skill)?.nameKor ?? $"마탑 스킬 {skill}";
+                if (skill is >= 1000 and < 2000)
+                {
+                    var jobs = KingdomIdle.KingdomArmy.KingdomArmyManager.Instance?.JobDB?.jobs;
+                    if (jobs != null)
+                        foreach (var job in jobs)
+                        {
+                            if (job == null) continue;
+                            if (job.basicSkill != null && job.basicSkill.SkillId == skill) return job.basicSkill.nameKor;
+                            foreach (var so in job.skills)
+                                if (so != null && so.SkillId == skill) return so.nameKor;
+                        }
+                }
                 if (source == EffectSource.MonsterSkill) return $"몬스터 스킬 {skill}";
                 if (source == EffectSource.PartyAura) return $"파티 오라 {skill}";
                 if (source == EffectSource.Passive) return $"패시브 {skill}";

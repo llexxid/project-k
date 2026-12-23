@@ -77,6 +77,8 @@ namespace KingdomIdle.EditorTools
 
                 var pulse = new SkillAction { count = 5, addAwakeningHits = true };
                 var end = new SkillAction { count = 1, timing = ActionTiming.End };
+                skill.awakeningHitPeriod = skill.awakeningHitIncrease = 0;
+                Check(MageSkillRules.HitCount(skill, pulse, 10) == 5, "추가 타격 비활성 시 숨긴 주기 무시");
                 foreach (var rule in new[] { (4, 1), (4, 2), (3, 3), (3, 0) })
                 {
                     (skill.awakeningHitPeriod, skill.awakeningHitIncrease) = rule;

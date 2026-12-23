@@ -11,6 +11,39 @@ namespace KingdomIdle.Combat
 
         public static float TimeAt(SkillAction action, int index) => action.delay + action.interval * index;
 
+        public static bool Matches(SkillAction action, int enemiesAtStart) => action.initialTargets switch
+        {
+            InitialTargets.Single => enemiesAtStart == 1,
+            InitialTargets.Multiple => enemiesAtStart > 1,
+            _ => true
+        };
+
+        // 착지·종료에 이어지는 행동은 선행 행동의 각성 포함 일정에 맞춘다.
+        public readonly struct Schedule
+        {
+            public readonly float Impact, End;
+
+            public Schedule(MageTowerSkillSO skill, bool bloom, int awakening, int enemiesAtStart)
+            {
+                Impact = End = 0;
+                foreach (var action in skill.ActionsFor(bloom))
+                {
+                    if (!Matches(action, enemiesAtStart) || action.timing is ActionTiming.End or ActionTiming.Impact ||
+                        action.continuous) continue;
+                    if (action.delivery == Delivery.Fall)
+                        Impact = Math.Max(Impact, action.delay + action.flightTime);
+                    End = Math.Max(End, TimeAt(action, Count(action, skill, awakening)) + action.flightTime);
+                }
+            }
+
+            public float Origin(SkillAction action) => action.timing switch
+            {
+                ActionTiming.Impact => Impact,
+                ActionTiming.End => End,
+                _ => 0
+            };
+        }
+
         public static AttackSnapshot Scale(in AttackSnapshot attack, float percent) =>
             new(attack.Power, attack.Coefficient * (decimal)percent / 100m, attack.CriticalChance,
                 attack.CriticalDamage, attack.IsMonster);

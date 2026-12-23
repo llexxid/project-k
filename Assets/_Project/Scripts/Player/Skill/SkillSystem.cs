@@ -22,6 +22,9 @@ public class SkillSystem
     public struct DisplaySlot
     {
         public string Name;
+        public PlayerSkillSO Source;
+        internal ActiveSkill Cast;
+        public float ReservedCooldown => Cast is PlayerSkillCast cast ? cast.ReservedCooldown : 0;
         public bool IsPassive;
         public bool Active;
     }
@@ -48,10 +51,27 @@ public class SkillSystem
         _busyUntil = 0f;
         AttackRange = 2f;
         IsRanged = false;
-        for (int i = 0; i < 3; i++) _slots[i] = default;
 
         if (data == null || !JobData.IsAvailable(data.jobName)) return;
 
+        if (data.basicSkill != null)
+        {
+            var basic = new PlayerSkillCast(_player, data.basicSkill, true);
+            _basicAttack = basic;
+            AttackRange = data.basicSkill.range;
+            IsRanged = basic.Ranged;
+            SetSlot(0, basic.DisplayName, false, data.basicSkill, basic);
+            foreach (var source in data.skills)
+            {
+                if (source == null || source.Use != SkillUse.Active) continue;
+                var skill = new PlayerSkillCast(_player, source, false);
+                _specials.Add(skill);
+                if (_specials.Count <= 2) SetSlot(_specials.Count, skill.DisplayName, false, source, skill);
+            }
+            return;
+        }
+
+        // 이관 전 직업만 기존 설정을 읽는다.
         // ── 기본공격 ──
         if (data.basicAttack != null)
         {
@@ -97,6 +117,8 @@ public class SkillSystem
         foreach (var skill in _specials) skill.CancelCast();
     }
 
+    internal void CancelBasic() => _basicAttack?.CancelCast();
+
     internal void HandleProjectileRelease(Monster target, in AttackSnapshot attack, in CombatSet set)
     {
         if (_basicAttack is BasicAttackProjectile projectileSkill)
@@ -110,6 +132,7 @@ public class SkillSystem
         foreach (var skill in _specials) skill.ReleaseResources();
         _basicAttack = null;
         _specials.Clear();
+        System.Array.Clear(_slots, 0, _slots.Length);
     }
     private ActiveSkill CreateBasicAttack(BasicAttackConfig cfg)
     {
@@ -191,7 +214,7 @@ public class SkillSystem
         }
 
         // 스페셜 스킬이 활성 상태(애니메이션 재생 중)이면 기본공격 차단
-        if (HasActiveSpecial) return false;
+        if (HasActiveSpecial || _basicAttack?.IsActive == true) return false;
 
         // 기본공격
         if ((restricted & ControlRestriction.Attack) == 0 && _basicAttack != null && _basicAttack.IsReady && _basicAttack.CanExecute())
@@ -220,7 +243,7 @@ public class SkillSystem
             if (_player == null || _player.Combatant.Health.IsDead || !_player.isActiveAndEnabled || life != _player.LifeGeneration ||
                 i >= _specials.Count || _specials[i] != skill) return;
 
-            if (!skill.IsSelfTriggered || !skill.IsReady || Time.time < _busyUntil ||
+            if (!skill.IsSelfTriggered || !skill.IsReady || Time.time < _busyUntil || _basicAttack?.IsActive == true || HasActiveSpecial ||
                 (_player.Combatant.Effects.Restrictions & ControlRestriction.Skill) != 0) continue;
             var set = CombatSet.Capture();
             if (set.IsCurrent && skill.CanExecute() && set.IsCurrent &&
@@ -250,15 +273,15 @@ public class SkillSystem
         // slot 0 = 기본공격
         if (index == 0 && _basicAttack != null) return _basicAttack.CooldownRemaining;
 
-        // slot 2 = 첫 번째 스페셜 스킬
+        if (_slots[index].Cast != null) return _slots[index].Cast.CooldownRemaining;
         if (index == 2 && _specials.Count > 0) return _specials[0].CooldownRemaining;
 
         return 0f;
     }
 
-    private void SetSlot(int index, string name, bool isPassive)
+    private void SetSlot(int index, string name, bool isPassive, PlayerSkillSO source = null, ActiveSkill cast = null)
     {
-        _slots[index] = new DisplaySlot { Name = name, IsPassive = isPassive, Active = true };
+        _slots[index] = new DisplaySlot { Name = name, Source = source, Cast = cast, IsPassive = isPassive, Active = true };
     }
 
     // ── 직업별 스킬 정보 (UI 표시용) ──
@@ -267,19 +290,34 @@ public class SkillSystem
         public string Name;
         public bool IsPassive;
         public string Description;
+        public PlayerSkillSO Source;
 
         public string DisplayName(JobData job)
         {
             if (IsPassive || job == null) return Name;
-            float cooldown = Name == "기본 공격" ? job.basicAttack?.cooldown ?? 0f
+            float cooldown = Source != null ? Source.baseCooldown : Name == "기본 공격" ? job.basicAttack?.cooldown ?? 0f
                 : job.specialSkills != null && job.specialSkills.Count > 0 ? job.specialSkills[0]?.cooldown ?? 0f : 0f;
             return cooldown > 0f ? $"{Name}  ·  재사용 {ActiveSkill.ScaledCooldown(cooldown):0.##}초" : Name;
         }
     }
 
     /// <summary>해당 직업이 보유한 스킬 목록을 반환 (UI 패널용).</summary>
-    public static SkillInfo[] GetJobSkillInfo(string jobName)
+    public static SkillInfo[] GetJobSkillInfo(string jobName, JobData job = null)
     {
+        if (job != null && job.basicSkill != null)
+        {
+            var rows = new List<SkillInfo>(1 + job.skills.Length);
+            void Append(PlayerSkillSO skill)
+            {
+                if (skill == null) return;
+                rows.Add(new SkillInfo { Source = skill, Name = skill.nameKor, IsPassive = skill.Use != SkillUse.Active,
+                    Description = SkillDescription.Format(skill) });
+            }
+            Append(job.basicSkill);
+            foreach (var skill in job.skills) Append(skill);
+            return rows.ToArray();
+        }
+        // 아직 SO를 배정하지 않은 전직과 기존 에디터 미리보기.
         switch (jobName)
         {
             case "Spearman":

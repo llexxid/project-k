@@ -108,11 +108,17 @@ namespace KingdomIdle.EditorTools
                 foreach (string name in new[] { "GOBLIN", "HERESY_MIMIC", "GOBLIN_BOMBER", "ORC_HUNTER" })
                 {
                     GameObject actor = null, shotTemplate = null;
+                    MonsterSkillSO isolated = null;
                     try
                     {
                         var spec = roster.Single(s => s.type.ToString() == name);
                         actor = Object.Instantiate(spec.prefab, root.transform);
                         var monster = actor.GetComponent<Monster>();
+                        if (monster.BasicSkill != null)
+                        {
+                            isolated = Object.Instantiate(monster.BasicSkill);
+                            Set(monster, "_basicSkill", isolated);
+                        }
                         int life = Life(monster);
                         monster.OnAlloc();
                         long placed = CombatMotion.NowUs;
@@ -138,14 +144,22 @@ namespace KingdomIdle.EditorTools
                             Mathf.Abs(monster.Combatant.Stats.Final.AttackInterval - spec.interval) < .001f && monster.Combatant.Stats.Final.Attack == 1,
                             name + " playback speed, catalog interval and damage preserved");
 
-                        var sourceProjectile = Get<GameObject>(monster, "_projectilePrefab");
+                        var sourceProjectile = isolated == null ? Get<GameObject>(monster, "_projectilePrefab") :
+                            isolated.actions[0].delivery == Delivery.Projectile ? isolated.actions[0].prefab : null;
                         if (sourceProjectile != null)
                         {
                             shotTemplate = Object.Instantiate(sourceProjectile, root.transform);
                             shotTemplate.name = sourceProjectile.name; shotTemplate.SetActive(false);
-                            Set(monster, "_projectilePrefab", shotTemplate);
+                            if (isolated != null) isolated.actions[0].prefab = shotTemplate;
+                            else Set(monster, "_projectilePrefab", shotTemplate);
                         }
                         long before = target.Combatant.Health.ShieldHP;
+                        var initial = monster.Combatant.Stats.Input;
+                        var boosted = initial;
+                        boosted.Attack = 7;
+                        monster.Combatant.SetInput(boosted);
+                        report.Check(monster.Combatant.Stats.Final.Attack == 7,
+                            name + " change power after windup, expect original damage at impact");
                         monster.Animator.Update(0);
                         monster.Animator.Update(impact + .002f);
                         report.Check(!Get<bool>(monster, "_pendingImpact"), name + " authored AnimationEvent resolves pending impact");
@@ -162,7 +176,7 @@ namespace KingdomIdle.EditorTools
                             var shot = OwnedShots(shotTemplate).Single();
                             float flight = Get<float>(shot, "_duration");
                             float minimum = name == "GOBLIN_BOMBER" ? .45f : .12f;
-                            float speed = Get<float>(monster, "_projectileSpeed");
+                            float speed = isolated != null ? isolated.actions[0].speed : Get<float>(monster, "_projectileSpeed");
                             float distance = Vector3.Distance(Get<Vector3>(shot, "_start"), Get<Vector3>(shot, "_destination"));
                             report.Check(Mathf.Abs(flight - Mathf.Max(minimum, distance / Mathf.Max(1, speed))) < .001f,
                                 name + " existing speed and minimum flight time preserved");
@@ -174,18 +188,21 @@ namespace KingdomIdle.EditorTools
                             report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " completed flight and duplicate event cannot double-hit");
                         }
 
+                        monster.Combatant.SetInput(initial);
                         monster.InterruptBehaviourTree();
                         monster.RestartBehaviourTree();
                         report.Check(!monster.TryBeginAttack(), name + " completed motion cannot bypass start interval");
                         await WaitForAttack(monster, beganUs + CombatMotion.DurationUs(spec.interval));
+                        if (isolated != null && shotTemplate == null) isolated.actions[0].effects[0].value = 200;
                         report.Check(monster.TryBeginAttack(), name + " catalog interval permits the next attack");
                         if (shotTemplate == null)
                         {
                             before = target.Combatant.Health.ShieldHP;
                             Set(monster, "_impactAt", Time.time - .041f); Tick(monster);
-                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " absent event uses the fallback exactly once");
+                            long expected = isolated != null ? 2 : 1;
+                            report.Check(target.Combatant.Health.ShieldHP == before - expected, name + " absent event uses the current damage coefficient exactly once");
                             monster.GetComponentInChildren<MonsterAttackCue>().CombatImpact(); Tick(monster);
-                            report.Check(target.Combatant.Health.ShieldHP == before - 1, name + " event after fallback cannot double-hit");
+                            report.Check(target.Combatant.Health.ShieldHP == before - expected, name + " event after fallback cannot double-hit");
                         }
                         before = target.Combatant.Health.ShieldHP;
                         actor.SetActive(false); monster.ResolveAttackImpact();
@@ -203,6 +220,7 @@ namespace KingdomIdle.EditorTools
                             Object.DestroyImmediate(shotTemplate);
                         }
                         if (actor != null) Object.DestroyImmediate(actor);
+                        if (isolated != null) Object.DestroyImmediate(isolated);
                     }
                 }
             }
