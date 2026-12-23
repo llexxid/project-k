@@ -327,7 +327,7 @@ namespace KingdomIdle.Balance
             bool mage = kind == EconomyCommandKind.MageEnhance;
             bool awakening = kind == EconomyCommandKind.MageAwakening;
             if ((mage || awakening) && (!(mage ? SupportsMageEnhance : QuestClaimsAvailable) || !skillId.HasValue ||
-                !LocalProgression.State.MageSkills.ContainsKey(skillId.Value)))
+                !MageSkillRules.IsAvailable(skillId.Value) || !LocalProgression.State.MageSkills.ContainsKey(skillId.Value)))
                 return EconomyInputStatus.NotReady;
             bool gear = kind == EconomyCommandKind.EquipmentEnhance;
             if (gear && (!SupportsEquipmentEnhance || gearId == null)) return EconomyInputStatus.NotReady;

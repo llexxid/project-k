@@ -26,7 +26,7 @@ namespace KingdomIdle.MageTower
         private readonly MageTowerSpellCast[] _activeSpells = new MageTowerSpellCast[SlotCount];
 
         private int[] _equipped => LocalProgression.State.MageSlots;
-        private MageSave Saved(int id) => LocalProgression.State.MageSkills.TryGetValue(id, out var value) ? value : null;
+        private MageSave Saved(int id) => MageSkillRules.IsStoredId(id) && LocalProgression.State.MageSkills.TryGetValue(id, out var value) ? value : null;
         public void NotifyCommitted()
         {
             if (OnStateChanged == null) return;
@@ -36,8 +36,11 @@ namespace KingdomIdle.MageTower
 
         private readonly float[] _cooldowns = new float[SlotCount];
         private readonly float[] _cooldownTimers = new float[SlotCount];
-        private readonly float[] _skillCooldowns = new float[MageSkillRules.IdCapacity];
-        private readonly float[] _skillCooldownTimers = new float[MageSkillRules.IdCapacity];
+        private sealed class SkillCooldown
+        {
+            public float Duration, Remaining;
+        }
+        private readonly Dictionary<int, SkillCooldown> _skillCooldowns = new();
         private bool _autoEnabled;
 
         public event Action OnStateChanged;
@@ -73,6 +76,7 @@ namespace KingdomIdle.MageTower
                 return;
             }
 
+            if (skillRegistry != null && MageSkillRules.SkillCount == 0) MageSkillRules.Bind(skillRegistry.skills);
             Instance = this;
 
             _autoEnabled = true;
@@ -81,8 +85,12 @@ namespace KingdomIdle.MageTower
         private void Update()
         {
             bool ticked = false;
-            for (int id = 0; id < _skillCooldownTimers.Length; id++)
-                if (_skillCooldownTimers[id] > 0) { _skillCooldownTimers[id] = Mathf.Max(0, _skillCooldownTimers[id] - Time.deltaTime); ticked = true; }
+            foreach (var cooldown in _skillCooldowns.Values)
+            {
+                if (cooldown.Remaining <= 0) continue;
+                cooldown.Remaining = Mathf.Max(0, cooldown.Remaining - Time.deltaTime);
+                ticked = true;
+            }
             for (int i = 0; i < SlotCount; i++)
             {
                 if (_cooldownTimers[i] <= 0f) continue;
@@ -107,7 +115,7 @@ namespace KingdomIdle.MageTower
             bool prechecked = false;
             for (int i = 0; i < SlotCount; i++)
             {
-                if (_equipped[i] < 0) continue;
+                if (!MageSkillRules.IsAvailable(_equipped[i])) continue;
                 if (IsOnCooldown(i)) continue;
                 if (_casting[i]) continue;
 
@@ -149,7 +157,7 @@ namespace KingdomIdle.MageTower
         public bool IsAutoEnabled() => _autoEnabled;
         public void SetAutoEnabled(bool enabled) { if (_autoEnabled == enabled) return; _autoEnabled = enabled; OnStateChanged?.Invoke(); }
 
-        public bool IsOwned(int skillId) => MageSkillRules.IsAvailable(skillId) && Saved(skillId) != null;
+        public bool IsOwned(int skillId) => Saved(skillId) != null;
 
         public void Unlock(int skillId)
         {
@@ -158,25 +166,10 @@ namespace KingdomIdle.MageTower
     }
 
         // ===== 데이터 접근 =====
-        public IReadOnlyList<MageTowerSkillSO> GetAllSkills()
-        {
-            if (skillRegistry == null || skillRegistry.skills == null)
-                return Array.Empty<MageTowerSkillSO>();
-            return skillRegistry.skills;
-        }
+        public IReadOnlyList<MageTowerSkillSO> GetAllSkills() => MageSkillRules.RegisteredSkills;
+        public MageTowerSkillSO GetSkillById(int id) => MageSkillRules.Find(id);
 
-        public MageTowerSkillSO GetSkillById(int id)
-        {
-            if (!MageSkillRules.IsAvailable(id)) return null;
-            var skills = GetAllSkills();
-            for (int i = 0; i < skills.Count; i++)
-            {
-                if (skills[i] != null && skills[i].id == id)
-                    return skills[i];
-            }
-            return null;
-        }
-
+        // 미등록 장착은 저장 원본에 남기되 시전과 HUD에서는 빈 슬롯으로 취급한다.
         public int GetEquippedSkillId(int slotIndex)
         {
             if (slotIndex < 0 || slotIndex >= SlotCount) return -1;
@@ -249,6 +242,8 @@ namespace KingdomIdle.MageTower
             if (IsBusy) return MageActionResult.Busy;
             int[] loadout = (int[])_equipped.Clone();
             int previous = loadout[slotIndex];
+            // 기존 스킬을 옮길 때 미등록 스킬이 다른 슬롯에 새로 장착되지 않도록 한다.
+            if (!MageSkillRules.IsAvailable(previous)) previous = -1;
             // One atomic swap, never a transient duplicate or an intermediate empty loadout.
             for (int i = 0; i < SlotCount; i++) if (loadout[i] == skillId) loadout[i] = previous;
             loadout[slotIndex] = skillId;
@@ -281,6 +276,7 @@ namespace KingdomIdle.MageTower
 
         public bool IsEquipped(int skillId)
         {
+            if (!MageSkillRules.IsStoredId(skillId)) return false;
             for (int i = 0; i < SlotCount; i++)
             {
                 if (_equipped[i] == skillId) return true;
@@ -392,14 +388,14 @@ namespace KingdomIdle.MageTower
         {
             if (slotIndex < 0 || slotIndex >= SlotCount) return false;
             int id = _equipped[slotIndex];
-            return _cooldownTimers[slotIndex] > 0f || (id >= 0 && _skillCooldownTimers[id] > 0f);
+            return _cooldownTimers[slotIndex] > 0f || (_skillCooldowns.TryGetValue(id, out var timer) && timer.Remaining > 0f);
         }
 
         public float GetCooldownRemaining(int slot)
         {
             if (slot < 0 || slot >= SlotCount) return 0;
             int id = GetEquippedSkillId(slot);
-            return Mathf.Max(_cooldownTimers[slot], id >= 0 ? _skillCooldownTimers[id] : 0);
+            return Mathf.Max(_cooldownTimers[slot], _skillCooldowns.TryGetValue(id, out var timer) ? timer.Remaining : 0);
         }
 
         public float GetCooldownRatio(int slotIndex)
@@ -407,7 +403,7 @@ namespace KingdomIdle.MageTower
             if (slotIndex < 0 || slotIndex >= SlotCount) return 0f;
             int id = _equipped[slotIndex];
             float slot = _cooldowns[slotIndex] > 0 ? _cooldownTimers[slotIndex] / _cooldowns[slotIndex] : 0;
-            float skill = id >= 0 && _skillCooldowns[id] > 0 ? _skillCooldownTimers[id] / _skillCooldowns[id] : 0;
+            float skill = _skillCooldowns.TryGetValue(id, out var timer) && timer.Duration > 0 ? timer.Remaining / timer.Duration : 0;
             return Mathf.Clamp01(Mathf.Max(slot,skill));
         }
 
@@ -470,14 +466,16 @@ namespace KingdomIdle.MageTower
             // 후보의 만료 피해로 세트가 끝났거나 같은 슬롯을 먼저 사용했으면 기록도 남기지 않는다.
             if (!set.IsCurrent || StageManager.Instance?.CurrentRunState != eStageRunState.Running ||
                 LocalProgression.State.ActiveBattleId != battle || _equipped[slotIndex] != skillId ||
-                IsOnCooldown(slotIndex) || _casting[slotIndex] || !IsOwned(skillId) || bloom != IsBloomEnabled(skillId)) return false;
+                IsOnCooldown(slotIndex) || _casting[slotIndex] || GetSkillById(skillId) != skill || !IsOwned(skillId) || bloom != IsBloomEnabled(skillId)) return false;
             int awakening = GetAwakeningLevel(skillId);
             long power = Power(skill, awakening, SumPartyAttack(true));
             // 기간 경계 저장이 거절되면 미집계 시전이나 쿨다운 소비 없이 다시 시도할 수 있다.
             if (!LocalProgression.RecordSkillCast(skillId)) return false;
             _casting[slotIndex] = true;
             _cooldowns[slotIndex] = _cooldownTimers[slotIndex] = GetEffectiveCooldown(skillId);
-            _skillCooldowns[skillId] = _skillCooldownTimers[skillId] = _cooldownTimers[slotIndex];
+            if (!_skillCooldowns.TryGetValue(skillId, out var timer))
+                _skillCooldowns.Add(skillId, timer = new SkillCooldown());
+            timer.Duration = timer.Remaining = _cooldownTimers[slotIndex];
             var cast = new MageTowerSpellCast(this, skill, power, awakening, bloom, set, target, position);
             _activeSpells[slotIndex] = cast;
             OnCastingChanged?.Invoke(slotIndex, true);
@@ -537,7 +535,7 @@ namespace KingdomIdle.MageTower
             return Power(skill, awakening, permanentPartyAttack) * MageSkillRules.SingleTargetPowerUnits(skill, awakening, IsBloomEnabled(id)) / (decimal)GetEffectiveCooldown(id);
         }
 
-        public bool CanReset(int id) => IsOwned(id) && GetEnhanceLevel(id) > 0;
+        public bool CanReset(int id) => MageSkillRules.IsAvailable(id) && IsOwned(id) && GetEnhanceLevel(id) > 0;
         public long GetResetRefund(int id) => BalanceMath.Floor(GetTotalAKSpent(id) * .8m);
         /// <summary>강화 초기화·환급(실제 지출의 80%)은 서버(OnResetSkillEnhancement)가 확정하고 응답의 MageTowerState·CurrentArcaneKnowledge를 저장한다. GetResetRefund는 표시용이다.</summary>
         public bool ResetEnhance(int id) => TryResetEx(id) == MageActionResult.Pending;
@@ -660,7 +658,9 @@ namespace KingdomIdle.MageTower
         public long PackSkill(int id) => MageTowerSkillCode.Pack(id, GetAwakeningLevel(id), GetEnhanceLevel(id), GetFragments(id), IsOwned(id) ? 1 : 0);
         public long[] PackAllSkills()
         {
-            var result = new List<long>(); foreach (var skill in GetAllSkills()) if (IsOwned(skill.id)) result.Add(PackSkill(skill.id)); return result.ToArray();
+            var ids = new List<int>(LocalProgression.State.MageSkills.Keys);
+            ids.Sort();
+            return ids.ConvertAll(PackSkill).ToArray();
         }
         public void UnpackAllSkills(long[] packed)
         {
@@ -669,7 +669,8 @@ namespace KingdomIdle.MageTower
                 foreach (long code in packed)
                 {
                     int id = MageTowerSkillCode.UnpackSkillId(code);
-                    if (id == 8 ? s.Modules.ContainsKey(MageCatalogMigration.MeteorArchive) : GetSkillById(id) == null) continue;
+                    if (!MageSkillRules.IsStoredId(id) || s.MageSkills.ContainsKey(id) ||
+                        id == 8 && s.Modules.ContainsKey(MageCatalogMigration.MeteorArchive)) continue;
                     s.MageSkills[id] = new MageSave { Enhance = BalanceMath.Clamp(MageTowerSkillCode.UnpackEnhanceLevel(code), 0, 100),
                         Awaken = BalanceMath.Clamp(MageTowerSkillCode.UnpackAwakeningLevel(code), 0, 10), Fragments = MageTowerSkillCode.UnpackQuantity(code) };
                     // No inferred historical spend: imported levels cannot manufacture reset refunds.

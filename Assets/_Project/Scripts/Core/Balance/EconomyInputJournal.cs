@@ -119,6 +119,7 @@ namespace KingdomIdle.Balance
             if (c.QuestClaim != null) return false;
             if (c.Kind == EconomyCommandKind.EquipmentEnhance) return EconomyBatchProtocol.ValidEquipmentCommand(c);
             if (c.EquipmentInstanceId.HasValue) return false;
+            // 이미 영속화된 명령은 등록 변경 뒤에도 같은 ID와 원문으로 결과를 확인한다.
             if (c.Kind == EconomyCommandKind.MageEnhance) return EconomyBatchProtocol.ValidMageCommand(c);
             if (c.Kind == EconomyCommandKind.MageAwakening) return EconomyBatchProtocol.ValidAwakeningCommand(c);
             if (c.SkillId.HasValue) return false;

@@ -961,13 +961,13 @@ namespace Scripts.Core.Manager
             var owned = new HashSet<int>();
             foreach (var skill in state.Skills)
             {
-                if (skill == null || skill.SkillId < 0 || skill.SkillId >= MageSkillRules.IdCapacity || !owned.Add(skill.SkillId) ||
+                if (skill == null || !MageSkillRules.IsStoredId(skill.SkillId) || !owned.Add(skill.SkillId) ||
                     skill.EnhancementLevel < 0 || skill.EnhancementLevel > KingdomIdle.Balance.BalanceMath.MageCap ||
                     skill.AwakeningLevel < 0 || skill.AwakeningLevel > MageSkillRules.BloomAwakening || skill.Fragments < 0 || skill.KnowledgeSpent < 0)
                     throw new JsonSerializationException("Invalid mage skill.");
             }
             foreach (int id in state.EquippedSkillIds)
-                if (id != -1 && (!MageSkillRules.IsAvailable(id) || !owned.Remove(id)))
+                if (id != -1 && !owned.Remove(id))
                     throw new JsonSerializationException("Invalid equipped mage skill.");
         }
 

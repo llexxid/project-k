@@ -199,6 +199,7 @@ namespace KingdomIdle.Balance
             state.Economy.Server.RewardEpochs[0].GoldLevel = 1;
             Check(EconomyProjectionMath.Calculate(state, new[] { Hunt(1), Hunt(2) }, _ => stage).Gold == 21, "fractional income carries across cumulative commands");
             CheckQuestAwakeningProjection(Check);
+            CheckSparseMageProjection(Check);
 
             state = Fixture(); state.Economy.Hunts.Add(Hunt(3));
             var changed = NextMetadata(state);
@@ -826,6 +827,38 @@ namespace KingdomIdle.Balance
                 EconomyBatchProgression.InputCompleted -= Completed;
                 Call("ResetAccount"); NetworkManager.Instance = previousNetwork; UnityEngine.Object.DestroyImmediate(owner);
                 foreach (string file in new[] { path, path + ".tmp", path + ".bak" }) if (File.Exists(file)) File.Delete(file);
+            }
+        }
+
+        private static void CheckSparseMageProjection(Action<bool, string> check)
+        {
+            var state = Fixture();
+            var tower = new MageTowerStateDTO { Skills = new(), EquippedSkillIds = new[] { 0, 32, -1, 10, 999 } };
+            foreach (int id in new[] { 0, 6, 8, 10, 32, 999 })
+                tower.Skills.Add(new() { SkillId = id, Fragments = 100000 + id, KnowledgeSpent = id });
+            NetworkManager.ValidateMageTower(tower);
+            UserManager.ApplyMageTower(state, tower);
+            check(state.MageSlots.SequenceEqual(tower.EquippedSkillIds) && state.MageSkills.Count == 6 &&
+                tower.Skills.All(x => state.MageSkills[x.SkillId].Spent == x.KnowledgeSpent &&
+                    state.MageSkills[x.SkillId].Fragments == x.Fragments), "stored IDs and empty slots survive account import");
+            state.Wallet[eCurrency.ArcaneKnowledge] = 30;
+            var enhance = EconomyCommandKind.MageEnhance;
+            var awaken = EconomyCommandKind.MageAwakening;
+            var preview = EconomyProjectionMath.Calculate(state, new EconomyCommandDTO[]
+            {
+                new() { Kind = enhance, SkillId = 32, Mode = 1, CountLimit = 1, SpendLimit = 10 },
+                new() { Kind = awaken, SkillId = 999, Mode = 1, CountLimit = 1, SpendLimit = 1 }
+            });
+            check(preview.Valid && preview.Level(enhance, 0) == 0 && preview.Level(enhance, 32) == 1 &&
+                preview.Level(awaken, 999) == 1 && preview.Fragments(999) == 100998 && preview.ArcaneKnowledge == 20 &&
+                state.MageSkills[999].Fragments == 100999 && state.MageSkills[32].Enhance == 0,
+                "saved sparse commands project independently without mutating confirmed ownership");
+            foreach (int id in new[] { -1, 6, 8, 10, 32, 999, 1000 })
+            {
+                bool available = (id is 10 or 32 or 999) && KingdomIdle.MageTower.MageSkillRules.IsAvailable(id);
+                check((EconomyProjectionMath.Quote(preview, enhance, 1, id) != null) == available &&
+                    (EconomyProjectionMath.Quote(preview, awaken, 1, id) != null) == available,
+                    "new quotes require registration and ownership " + id);
             }
         }
 

@@ -128,7 +128,7 @@ namespace KingdomIdle.Balance
             (long)command.Stage == 0 && command.MainRunId == null && command.BattleId == null && command.RewardEpoch == 0 && command.TotalKills == null;
 
         internal static bool ValidMageCommand(EconomyCommandDTO command) =>
-            command.SkillId.HasValue && MageSkillRules.IsAvailable(command.SkillId.Value) &&
+            command.SkillId.HasValue && MageSkillRules.IsStoredId(command.SkillId.Value) &&
             command.Mode == 1 && command.CountLimit == 1 && command.ExpectedLevel >= 0 && command.ExpectedLevel < BalanceMath.MageCap &&
             command.SpendLimit > 0 && (long)command.Stage == 0 && command.MainRunId == null && command.BattleId == null &&
             command.RewardEpoch == 0 && command.TotalKills == null;
@@ -243,13 +243,13 @@ namespace KingdomIdle.Balance
                         {
                             RewardKind.Currency => !g.CurrencyType.HasValue || !Enum.IsDefined(typeof(Protocol.Message.Data.eCurrency), g.CurrencyType.Value) || g.DefinitionId.HasValue,
                             RewardKind.Equipment => g.CurrencyType.HasValue || g.DefinitionId.GetValueOrDefault() <= 0,
-                            RewardKind.Skill => g.CurrencyType.HasValue || !g.DefinitionId.HasValue || !MageSkillRules.IsAvailable(g.DefinitionId.Value),
+                            RewardKind.Skill => g.CurrencyType.HasValue || !g.DefinitionId.HasValue || !MageSkillRules.IsStoredId(g.DefinitionId.Value),
                             _ => true
                         })))
                         Invalid("Invalid main wave rewards.");
                 }
                 else if (result.IsFirstClear || result.GrantedRewards != null) Invalid("Unexpected main wave rewards.");
-                if (awaken ? !result.SkillId.HasValue || !MageSkillRules.IsAvailable(result.SkillId.Value) :
+                if (awaken ? !result.SkillId.HasValue || !MageSkillRules.IsStoredId(result.SkillId.Value) :
                     result.SkillId.HasValue || result.AwakeningLevel.HasValue || result.SpentFragments.HasValue)
                     Invalid("Invalid awakening result target.");
                 if (!quest && result.QuestClaimResults != null) Invalid("Unexpected quest target results.");
