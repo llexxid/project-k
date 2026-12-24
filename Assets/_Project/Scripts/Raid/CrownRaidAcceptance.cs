@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using KingdomIdle.Balance;
+using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 using UnityEditor;
 using UnityEngine;
@@ -19,9 +20,9 @@ namespace KingdomIdle.Raid
         {
             var data = Asset<MageTowerSkillSO>("Assets/MageTower/SO/" + id + "/MageTowerSkill_" + id + ".asset");
             if (bloom) awaken = MageSkillRules.BloomAwakening;
-            var period = (float)BalanceMath.MageInterval((decimal)data.baseCooldown, awaken);
-            long power = awaken == 0 ? (long)data.BaseDamage : BalanceMath.MageDamage((long)data.BaseDamage, 0, awaken, 354);
-            return new RaidLineup.Spell(data, period * (bloom ? data.bloomCooldownMultiplier : 1), awaken, power, bloom);
+            var period = MageSkillRules.Cooldown(data, awaken, bloom && data.SupportsBloom);
+            long power = MageSkillRules.Power(data, 0, awaken, awaken == 0 ? 0 : 354);
+            return new RaidLineup.Spell(data, period, awaken, power, bloom);
         }
 
         internal static RaidLineup Preview(bool bloom = false, string spellId = null)
@@ -46,8 +47,8 @@ namespace KingdomIdle.Raid
                 lineup.Spells.Add(Skill("ArcaneVolley"));
                 lineup.Spells.Add(Skill("Sanctuary"));
             }
-            lineup.Missile = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/Mage/MagicMissile.prefab");
-            lineup.Pulse = Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/EliteMage/EnergyPulseVFX.prefab");
+            lineup.Missile = lineup.Party[2].Projectile.prefab;
+            lineup.Pulse = lineup.Party[2].Pulse.prefab;
             return lineup;
         }
 
@@ -64,11 +65,6 @@ namespace KingdomIdle.Raid
 
         public static object Run()
         {
-            foreach (string job in new[] { "Spearman", "Knight", "Mage", "Elite_Knight", "Elite_Mage" })
-            {
-                var unit = new RaidRun.Soldier(0, new RaidLineup.Member(Role(job), 100, 10, 0, 0, 0));
-                Debug.Log($"[Raid timing] {job} cooldown={unit.Cooldown} swing={unit.Swing} impact={unit.Contact}");
-            }
             int checks = 0;
             void Check(bool ok, string message)
             {
@@ -76,7 +72,30 @@ namespace KingdomIdle.Raid
                 checks++;
             }
 
+            foreach (var (job, damage, cooldown, ranged) in new[]
+            {
+                ("Spearman", 120, 72, false), ("Knight", 150, 99, false), ("Mage", 115, 96, true),
+                ("Elite_Knight", 160, 105, false), ("Elite_Mage", 120, 99, true)
+            })
+            {
+                var unit = new RaidRun.Soldier(0, new RaidLineup.Member(Role(job), 100, 100, 0, 0, 0));
+                Debug.Log($"[Raid timing] {job} cooldown={unit.Cooldown} swing={unit.Swing} impact={unit.Contact}");
+                Check(unit.BasicDamage == damage && unit.Cooldown == cooldown && unit.Ranged == ranged,
+                    job + " replay attack and cooldown");
+                if (ranged) Check(unit.Member.Projectile.speed == 4 && unit.Member.Projectile.prefab != null, job + " projectile");
+            }
+            var formation = new[] { Role("Spearman"), Role("Elite_Knight"), Role("Elite_Mage") };
+            var input = new CombatStatInput { Attack = 100, MaxHP = 100, Relics = (.10m, .20m, 0m) };
+            var profile = PartyPassiveEffectController.Preview(null, input, formation, 0);
+            Check(profile.Attack == 115 && profile.MaxHP == 135, "independent raid auras stack with preset relics once");
+
             var setup = Preview();
+            Check(setup.Missile == Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/Mage/MagicMissile.prefab") &&
+                setup.Pulse == Asset<GameObject>("Assets/_Project/Prefabs/VFX/RoyalGuard/EliteMage/EnergyPulseVFX.prefab"),
+                "raid projectile and pulse come from equipped skills");
+            var protection = setup.Party[1].Protection;
+            Check(protection.duration == 5 && protection.actions[0].value == 20 && setup.Party[2].Pulse.delay == .2f,
+                "replay shield and pulse timing");
             var run = new RaidRun(setup);
             bool fired = false, retreated = false;
             int launches = 0;

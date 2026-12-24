@@ -150,6 +150,7 @@ namespace Scripts.Core.SO
         [SerializeField] private int _dailyTickets = 2;
         [SerializeField] private StageEndlessRules _endless;
         public string CatalogHash => _catalogHash;
+        public IReadOnlyList<StageDatabaseRecord> Stages => _stages;
         public IReadOnlyList<StageEnvironmentPreset> EnvironmentPresets => _environmentPresets;
         public IReadOnlyList<CatalogMonsterInfo> CatalogMonsters => _catalogMonsters;
         public int DailyTickets => _dailyTickets;

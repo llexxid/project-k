@@ -150,11 +150,17 @@ namespace KingdomIdle.UGUI
             Label(root,"마탑 스킬",.01f,.714f,.42f,.05f,32,ActionGold,TextAlignmentOptions.Left);
             Label(root,_raid ? "자동 시전  ·  최대 3개" : "1-5에 2칸  ·  3-5부터 한 칸씩 추가",.36f,.714f,.63f,.05f,26,NavMuted,TextAlignmentOptions.Right);
             Slots(Draft.Skills,.769f,false);
-            ButtonAt(root,"저장",0,.901f,.355f,.091f,()=>Save(null),false,_edited[_slot] || Saved[_slot]==null);
+            bool CanUseDraft()
+            {
+                if (RealmProgression.ValidPreset(Draft, _raid)) return true;
+                UIManager.Instance.ShowToast("사용할 수 없는 마탑 스킬을 교체하거나 빼 주세요.");
+                return false;
+            }
+            ButtonAt(root,"저장",0,.901f,.355f,.091f,()=>{ if (CanUseDraft()) Save(null); },false,_edited[_slot] || Saved[_slot]==null);
             ButtonAt(root,_raid ? "레이드 시작" : _edited[_slot] || Saved[_slot] == null ? "저장 후 적용" :
                 r.ReturnPreset==_slot ? "다시 적용" : "자동 적용",.373f,.901f,.627f,.091f,()=>
             {
-                if (_busy) return;
+                if (_busy || !CanUseDraft()) return;
                 if (_raid) CrownRaidPanel.Enter(_panel,Draft.Copy());
                 else if (_edited[_slot] || Saved[_slot]==null) Save(()=>Select(_slot));
                 else Select(_slot);
@@ -195,7 +201,7 @@ namespace KingdomIdle.UGUI
                     bool bloom=tower!=null && tower.IsBloomEnabled(id);
                     if (i>=open) IconAt(slot,spell?.DisplayIcon(bloom),.345f,.04f,.625f,.59f);
                     else IconAt(slot,spell?.DisplayIcon(bloom),.05f,.04f,.9f,.60f);
-                    name=spell?.DisplayName(bloom) ?? $"스킬 {id}";
+                    name=spell?.DisplayName(bloom) ?? "사용 불가";
                 }
                 if (id<0) Label(slot,name,0,0,1,1,45,NavMuted);
                 else Label(Box(slot,"Name",0,.656f,1,.344f,warning ? RusticSurface : RusticPanelDeep),
@@ -334,12 +340,13 @@ namespace KingdomIdle.UGUI
             string Badge(int id)
             {
                 int other=Array.IndexOf(ids,id);
-                return other<0 ? null : ids[slot]<0 ? $"{other+1}번에서 이동" : $"{other+1}번과 교환";
+                return other<0 ? null : !CanSwap() ? $"{other+1}번에서 이동" : $"{other+1}번과 교환";
             }
+            bool CanSwap() => ids[slot] >= 0 && (relic || MageSkillRules.IsAvailable(ids[slot]));
             void Pick(int id)
             {
                 int other=Array.IndexOf(ids,id);
-                if(other>=0) ids[other]=ids[slot];
+                if(other>=0) ids[other]=CanSwap() ? ids[slot] : -1;
                 ids[slot]=id;
             }
             if (relic)

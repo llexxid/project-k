@@ -543,6 +543,7 @@ namespace KingdomIdle.UGUI.Editor
             private readonly bool _previousWalletSubscription;
             private readonly Dictionary<eCurrency, long> _previousPublished;
             private IDisposable _account;
+            private MageSkillAcceptance.RegistryScope _registry;
             private GameObject _owner, _canvas, _activeNetwork;
             private UIManager _ui;
             private DevelopmentPanelView _panel;
@@ -566,6 +567,7 @@ namespace KingdomIdle.UGUI.Editor
                 {
                     PluginManager.SetPlugin(Transport, PluginContract.PlayFab_Transport);
                     typeof(EconomyBatchProgression).GetField("_clientId", Static).SetValue(null, clientId ?? Guid.NewGuid().ToString("N"));
+                    _registry = new MageSkillAcceptance.RegistryScope();
                     _account = LocalProgression.BeginTestSession();
                     LocalProgression.OpenTestAccount("economy-rapid-ui-" + Guid.NewGuid().ToString("N"));
                     _owner = new GameObject("EconomyRapidTapAcceptance_Managers"); _owner.SetActive(false);
@@ -574,7 +576,7 @@ namespace KingdomIdle.UGUI.Editor
                     if (!activeNetwork) { NetworkManager.Instance = network; Invoke(network, "Init"); }
                     Set(network, "_sessionGUID", "economy-rapid-ui-fixture");
                     Set(network, "_context", new PlayFabAuthenticationContext { EntityToken = "economy-rapid-ui-fixture" });
-                    typeof(NetworkManager).GetProperty("LoginState").SetValue(network, GameLoginState.Ready);
+                    network.CompleteLogin();
                     var users = _owner.AddComponent<UserManager>(); UserManager.Instance = users; Invoke(users, "Init");
                     Enhance = _owner.AddComponent<StatEnhanceManager>(); Invoke(Enhance, "Awake");
                     if (throttle)
@@ -627,7 +629,7 @@ namespace KingdomIdle.UGUI.Editor
                     return true;
                 }), "Owned skills and capability are saved in the isolated account");
                 _mage = _owner.AddComponent<MageTowerManager>();
-                Set(_mage, "skillRegistry", AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset"));
+                _mage.SetReviewRegistry(AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(MageTowerSkillRegistrySO.RegistryPath));
                 Invoke(_mage, "Awake");
                 MageTowerDetailPopupController.Show(0);
                 return _canvas.GetComponentInChildren<MageTowerDetailPopupView>();
@@ -879,6 +881,18 @@ namespace KingdomIdle.UGUI.Editor
                     state.Jobs[0] == UserManager.JobName(4) && state.Equipment.Single().ServerInstanceId == plan.Equipment[0] &&
                     state.Equipment.Single().Player == 0 && state.Realm.EquippedRelics.SequenceEqual(plan.Relics) &&
                     state.Realm.RaidPresets[0].Skills.SequenceEqual(new[] { 7, 3, -1 }), "v3 resolves separate return and raid parties");
+                foreach (bool raid in new[] { false, true })
+                {
+                    var stored = (raid ? state.Realm.RaidPresets[0] : plan).Copy();
+                    int absent = Enumerable.Range(10, MageSkillRules.IdCapacity - 10).First(id => !MageSkillRules.IsAvailable(id));
+                    stored.Skills[0] = absent;
+                    Check(RealmProgression.StoredPreset(stored, raid) && !RealmProgression.ValidPreset(stored, raid)
+                        && stored.Skills[0] == absent, "Unregistered skill survives preset loading but cannot be used " + raid);
+                    stored.Skills[1] = absent;
+                    Check(!RealmProgression.StoredPreset(stored, raid), "Reject duplicate preset skills " + raid);
+                    stored.Skills[1] = MageSkillRules.IdCapacity;
+                    Check(!RealmProgression.StoredPreset(stored, raid), "Reject out-of-range preset skills " + raid);
+                }
                 var preview = RealmProgression.Preview(state);
                 var reset = Response<OnReincarnationResponseDTO>("11.Rebirth");
                 bool Reset() => (bool)rebirth.Invoke(null, new object[] { state, reset });
@@ -1071,7 +1085,8 @@ namespace KingdomIdle.UGUI.Editor
                     Set(totem,"_target",target);
                     Set(totem,"_targetGeneration",target.LifeGeneration);
                     Set(totem,"_point",(Vector2)target.VfxFootPosition);
-                    Set(totem,"_attack",new KingdomIdle.Combat.AttackSnapshot(100, 1m - RealmProgression.Relic(11), 0m, 100m, true));
+                    shaman.Combatant.Initialize(new KingdomIdle.Combat.CombatStatInput { MaxHP = 100, Attack = 100, IsMonster = true });
+                    Set(totem,"_attack",new Scripts.Monster.MonsterAttackCast(shaman, null));
                     var set = typeof(KingdomIdle.Combat.AttackSnapshot).Assembly.GetType("KingdomIdle.Combat.CombatSet");
                     Set(totem,"_set",set.GetMethod("Capture").Invoke(null,null));
                     Set(totem,"_elapsed",.25f);
@@ -1081,15 +1096,25 @@ namespace KingdomIdle.UGUI.Editor
                     Check(hp-target.Combatant.Health.CurrentHP==99,"Shaman totem applies horn defense at impact");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(soldier); }
+                foreach (var id in new[]{"ArcaneVolley","IceSpike"})
+                {
+                    var so = AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>($"Assets/MageTower/SO/{id}/MageTowerSkill_{id}.asset");
+                    var effects = MageSkillPresentation.AwakeningEffects(so, 10, true);
+                    Check(!effects.Contains("\n공격 ") &&
+                        MageSkillPresentation.AwakeningEffects(so, 10, false).Contains("\n공격 "),
+                        id + " separates fixed bloom hits and status refreshes from awakening hits");
+                }
                 foreach (var id in new[]{"Lightning","Sanctuary"})
                 {
                     var so = AssetDatabase.LoadAssetAtPath<MageTowerSkillSO>($"Assets/MageTower/SO/{id}/MageTowerSkill_{id}.asset");
-                    long raw = BalanceMath.MageDamage((long)so.BaseDamage,2,1,300);
+                    long raw = MageSkillRules.Power(so, 2, 1, 300);
                     Check(MageTowerManager.EffectivePower(so,2,1,300)==BalanceMath.Round(raw*(id=="Sanctuary"?1.03m:1.02m)),
                         id+" includes the correct relic in the next awakening");
                     if (so.IsHealing)
                     {
                         long cast = MageTowerManager.CastPower(so, 0, 10, 300);
+                        Check(MageSkillPresentation.AwakeningEffects(so, 10, true).Contains($"\n회복 {MageSkillRules.HitCount(so, 10, true)}회"),
+                            "Dawn sanctuary shows the actual number of healing pulses");
                         Check(cast == 110 && MageSkillPresentation.PowerSummary(so, cast, true) == "1회 회복 125" &&
                             MageSkillPresentation.EffectivePower(so, cast, true) == "주 대상 회복 125\n추가 회복 63",
                             "Dawn sanctuary rounds each target before applying the silver bell");
@@ -1146,7 +1171,7 @@ namespace KingdomIdle.UGUI.Editor
                 Invoke(gacha,"OnDestroy");
                 menu.gameObject.SetActive(false);
                 _mage = _owner.AddComponent<MageTowerManager>();
-                Set(_mage,"skillRegistry",AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset"));
+                _mage.SetReviewRegistry(AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(MageTowerSkillRegistrySO.RegistryPath));
                 Invoke(_mage,"Awake");
                 foreach (var skill in _mage.GetAllSkills())
                 {
@@ -1329,7 +1354,7 @@ namespace KingdomIdle.UGUI.Editor
                     return true;
                 }),"V3 loadout fixture");
                 var army=new GameObject("QA soldiers").AddComponent<KingdomArmyManager>();
-                Set(army,"jobDatabase",AssetDatabase.LoadAssetAtPath<JobDatabase>("Assets/_Project/Scripts/Player/Job/SO/JobDatabase.asset"));
+                army.SetReviewDatabase(AssetDatabase.LoadAssetAtPath<JobDatabase>("Assets/_Project/Scripts/Player/Job/SO/JobDatabase.asset"));
                 try
                 {
                     Check(RealmProgression.Relic(0)>0 && RealmProgression.Relic(2)==0 &&
@@ -2267,6 +2292,7 @@ namespace KingdomIdle.UGUI.Editor
                 var publish = (Action)Delegate.CreateDelegate(typeof(Action), _walletType.GetMethod("Publish", Static));
                 LocalProgression.Changed -= publish;
                 _walletType.GetField("_subscribed", Static).SetValue(null, _previousWalletSubscription);
+                _registry?.Dispose();
                 _account?.Dispose();
                 if (_previousWalletSubscription) LocalProgression.Changed += publish;
                 var published = (Dictionary<eCurrency, long>)_walletType.GetField("Published", Static).GetValue(null);

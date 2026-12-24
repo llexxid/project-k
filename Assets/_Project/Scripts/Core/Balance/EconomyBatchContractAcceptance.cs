@@ -252,6 +252,39 @@ namespace KingdomIdle.Balance
             response.EconomyRevision++;
             EconomyBatchProtocol.MatchRequest(response, frozen);
             check(true, "later replay can return a manually disabled bloom");
+            foreach (int id in new[] { 6, 8, 10, 32, 999 })
+            {
+                frozen.Commands[2].SkillId = id;
+                response.Receipt.PayloadHash = EconomyInputJournal.Hash(frozen);
+                response.Receipt.Results[2].SkillId = id;
+                response.CurrentState.MageTowerState.Skills[0].SkillId = id;
+                response.CurrentState.MageTowerState.EquippedSkillIds[0] = id;
+                EconomyBatchProtocol.MatchRequest(response, frozen);
+                check(read(JObject.FromObject(response)) && EconomyInputJournal.ValidCommand(frozen.Commands[2]) &&
+                    EconomyCopies.Copy(response.Receipt).Results[2].SkillId == id,
+                    "past awakening and its stored loadout survive registry changes " + id);
+                if (id == 10)
+                {
+                    var tower = response.CurrentState.MageTowerState;
+                    tower.EquippedSkillIds[0] = -1;
+                    EconomyBatchProtocol.MatchRequest(response, frozen);
+                    check(read(JObject.FromObject(response)), "unequipping a retired skill preserves its pending awakening receipt");
+                }
+            }
+            response.Receipt.Results[2].SkillId = 1000;
+            check(!read(JObject.FromObject(response)), "out-of-range awakening receipt is invalid");
+            response.Receipt.Results = new()
+            {
+                new() { Index = 0, Kind = awake.Kind, SkillId = 999, Status = EconomyCommandStatus.Rejected,
+                    ErrorCode = eErrorCode.eNotExistSkillCodeInput },
+                new() { Index = 1, Kind = awake.Kind, SkillId = 999, Status = EconomyCommandStatus.Unprocessed },
+                new() { Index = 2, Kind = awake.Kind, SkillId = 32, Status = EconomyCommandStatus.Applied,
+                    AwakeningLevel = 1, SpentFragments = 1, AppliedCount = 1 }
+            };
+            EconomyBatchProtocol.ValidateReceipt(response.Receipt);
+            response.Receipt.Results[1].SkillId = 32;
+            check(rejected(() => EconomyBatchProtocol.ValidateReceipt(response.Receipt)),
+                "rejected sparse IDs block only their own dependent awakening");
         }
 
         private static void CheckMageContract(OnEconomyBatchRequestDTO request, Action<bool, string> check,
@@ -263,7 +296,22 @@ namespace KingdomIdle.Balance
             request.Commands = new() { first };
             check(EconomyInputJournal.Hash(request) == "F58A2E6473AB9E5E6B3CADF29EA940FCEB7FBD955B5638B6F39498C56C785AAD",
                 "skill zero is present after TotalKills in the canonical mage hash");
-            foreach (var id in new int?[] { null, -1, 6, 8, 10 })
+            // 과거 요청은 폐기·미등록 ID도 재조회할 수 있다. 신규 소비 자격은 Quote에서 검사한다.
+            foreach (int id in new[] { 6, 8, 10, 32, 999 })
+            {
+                first.SkillId = id;
+                EconomyBatchProtocol.ValidateRequest(request);
+                var restored = EconomyInputJournal.Clone(request);
+                EconomyInputJournal.Validate(new EconomyJournalData
+                {
+                    Account = "mage-test", Generation = restored.Generation, NextInputSequence = 2,
+                    InFlight = restored, InFlightInputs = new() { new() { Sequence = 1, Command = first } }
+                }, "mage-test");
+                check(EconomyInputJournal.ValidCommand(first) && restored.RequestId == request.RequestId &&
+                    restored.Commands[0].SkillId == id && EconomyInputJournal.Hash(restored) == EconomyInputJournal.Hash(request),
+                    "journal preserves the stored mage target and request identity " + id);
+            }
+            foreach (var id in new int?[] { null, -1, 1000 })
             {
                 first.SkillId = id;
                 check(!EconomyInputJournal.ValidCommand(first) && rejected(() => EconomyBatchProtocol.ValidateRequest(request)),

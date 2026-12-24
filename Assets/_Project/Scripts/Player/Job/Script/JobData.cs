@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using KingdomIdle.Combat;
 using UnityEngine;
 
 /// <summary>
@@ -42,10 +43,12 @@ public class JobData : ScriptableObject
     public float criticalDamage = 150f;
 
     [Header("기본공격")]
-    public BasicAttackConfig basicAttack = new BasicAttackConfig();
+    public PlayerSkillSO basicSkill;
+    public PlayerSkillSO[] skills = Array.Empty<PlayerSkillSO>();
 
-    [Header("스페셜 스킬")]
-    public List<SpecialSkillConfig> specialSkills = new List<SpecialSkillConfig>();
+    // 기존 직업 에셋의 직렬화 값만 보존한다.
+    [HideInInspector] public BasicAttackConfig basicAttack = new BasicAttackConfig();
+    [HideInInspector] public List<SpecialSkillConfig> specialSkills = new List<SpecialSkillConfig>();
 }
 
 /// <summary>기본공격의 타입.</summary>

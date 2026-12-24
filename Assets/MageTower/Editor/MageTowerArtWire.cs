@@ -14,7 +14,7 @@ namespace KingdomIdle.MageTower.EditorTools
         private const string GenRoot = "Assets/_Project/Art/Icons/MageTower";
         private const string SoDir = "Assets/MageTower/SO";
 
-        [MenuItem("KingdomIdle/MageTower/Wire Generated Icons")]
+        [MenuItem("KingdomIdle/MageTower/Wire Missing Generated Icons")]
         public static void WireAll()
         {
             var skills = LoadAllSkills();
@@ -28,6 +28,7 @@ namespace KingdomIdle.MageTower.EditorTools
 
             foreach (var skill in skills)
             {
+                if (skill.icon != null) { skipped++; continue; }
                 string key = (string.IsNullOrEmpty(skill.nameEng) ? skill.name : skill.nameEng).Replace(" ", "");
                 var icon = AssetDatabase.LoadAssetAtPath<Sprite>($"{GenRoot}/{key}.png");
                 if (icon == null)
@@ -36,16 +37,15 @@ namespace KingdomIdle.MageTower.EditorTools
                     continue;
                 }
 
-                var so = new SerializedObject(skill);
+                using var so = new SerializedObject(skill);
                 so.FindProperty("icon").objectReferenceValue = icon;
                 so.ApplyModifiedPropertiesWithoutUndo();
-                EditorUtility.SetDirty(skill);
+                AssetDatabase.SaveAssetIfDirty(skill);
                 wired++;
                 Debug.Log($"[MageTower] {skill.name}: icon O ({key})");
             }
 
-            AssetDatabase.SaveAssets();
-            Debug.Log($"[MageTower] 아이콘 배선 완료 — 배선 {wired}종 / 아이콘 없음 {skipped}종.");
+            Debug.Log($"[MageTower] 아이콘 배선 완료 — 배선 {wired}종 / 건너뜀 {skipped}종.");
         }
 
         private static List<MageTowerSkillSO> LoadAllSkills()

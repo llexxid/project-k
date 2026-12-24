@@ -58,7 +58,6 @@ namespace Scripts.Core
         public string SpawnPointGroupId => _spawnPointGroupId;
         public float SpawnDelaySec => _spawnDelaySec;
         public StageEnemyData Combat => _combat;
-        public bool IsRanged => string.Equals(_spawnPointGroupId, "Ranged", StringComparison.Ordinal);
         public bool IsBoss => string.Equals(_spawnPointGroupId, "Boss", StringComparison.Ordinal);
         
         // eMonsterType은 ulong 기반 enum이다. Unity는 64비트 enum을 직접 직렬화하지 못하므로 원시값을 저장한다.

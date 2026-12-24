@@ -13,55 +13,198 @@ MonoBehaviour:
   m_Name: MageTowerSkill_ArcaneVolley
   m_EditorClassIdentifier: Assembly-CSharp::KingdomIdle.MageTower.MageTowerSkillSO
   id: 3
-  nameEng: ArcaneVolley
   nameKor: "\uC720\uC131\uC6B0"
+  description: "\uBD89\uC740 \uBCC4\uC774 \uBC94\uC704 \uC548\uC5D0 \uBB34\uC791\uC704\uB85C
+    {count:1}\uBC88 \uB5A8\uC5B4\uC9D1\uB2C8\uB2E4. \uCC29\uD0C4 \uC9C0\uC810 \uC8FC\uBCC0\uC5D0
+    \uB9E4\uBC88 {value:1:1}% \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4."
   icon: {fileID: 21300000, guid: aad68599eed8daa4a9df0ab47ce54055, type: 3}
-  bloomIcon: {fileID: 21300000, guid: 59df4eb19a669c34bab5f987a6e9c448, type: 3}
+  condition: 1
+  range: 0
   baseCooldown: 10
+  actions:
+  - actionKey: 1
+    timing: 4
+    delay: 0
+    count: 18
+    interval: 0.12
+    addAwakeningHits: 1
+    target: 5
+    retarget: 0
+    initialTargets: 0
+    delivery: 2
+    radius: 0.55
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 6
+    salvoSize: 1
+    flightTime: 0.48
+    contactDelay: 0
+    scatterRadius: 3
+    groundAspect: 0.65
+    continuous: 0
+    prefab: {fileID: 5343176750941398234, guid: 09785b71e2920824db9c23e1174502f5,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 7098385533617748080, guid: e729df0b3ae5fde4caf6cdda34599d33,
+      type: 3}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 1
+      kind: 0
+      value: 100
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  lastActionKey: 4
+  lastEffectKey: 4
+  bloomActions:
+  - actionKey: 2
+    timing: 0
+    delay: 0
+    count: 1
+    interval: 0
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 2
+    radius: 1.75
+    duration: 0
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 10
+    salvoSize: 1
+    flightTime: 1.5
+    contactDelay: 0.09
+    scatterRadius: 0
+    groundAspect: 0.65
+    continuous: 0
+    prefab: {fileID: 2268734243505057030, guid: 16d6431c20379774aaa223df4773b0cf,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 9
+    effects:
+    - effectKey: 2
+      kind: 0
+      value: 2000
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  - actionKey: 3
+    timing: 3
+    delay: 0.09
+    count: 7
+    interval: 0.5
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 3
+    radius: 1.25
+    duration: 3.5
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 10
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 0.42
+    continuous: 0
+    prefab: {fileID: 2099301324405595776, guid: c79d685a284eb9848ac9d78e5c81a695,
+      type: 3}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 3
+      kind: 0
+      value: 200
+      status: {fileID: 0}
+      duration: 0
+      priority: 0
+      endWithArea: 0
+      slowVisual: 0
+      actions: []
+  - actionKey: 4
+    timing: 3
+    delay: 0.09
+    count: 35
+    interval: 0.1
+    addAwakeningHits: 0
+    target: 3
+    retarget: 0
+    initialTargets: 0
+    delivery: 3
+    radius: 1.25
+    duration: 3.5
+    speed: 0
+    halfWidth: 0
+    halfHeight: 0
+    maxTargets: 0
+    salvoSize: 1
+    flightTime: 0
+    contactDelay: 0
+    scatterRadius: 0
+    groundAspect: 0.42
+    continuous: 0
+    prefab: {fileID: 0}
+    castPrefab: {fileID: 0}
+    impactPrefab: {fileID: 0}
+    visualLifetime: 0
+    visualOffsetY: 0
+    shakePixels: 0
+    effects:
+    - effectKey: 4
+      kind: 2
+      value: 0
+      status: {fileID: 11400000, guid: 765037399e36fff4e9e9d4f7d31cbb96, type: 2}
+      duration: 0.2
+      priority: 0
+      endWithArea: 1
+      slowVisual: 3
+      actions:
+      - kind: 0
+        stat: 5
+        operation: 2
+        restrictions: 0
+        value: -60.000004
+        interval: 0
+  growth: {fileID: 11400000, guid: 7e0b4122fb535b848b05d553f7d4687f, type: 2}
+  awakeningHitPeriod: 4
+  awakeningHitIncrease: 1
+  nameEng: ArcaneVolley
+  bloomIcon: {fileID: 21300000, guid: 59df4eb19a669c34bab5f987a6e9c448, type: 3}
   maxEnhanceLevel: 100
   maxAwakeningLevel: 10
-  prefab: {fileID: 5343176750941398234, guid: 09785b71e2920824db9c23e1174502f5, type: 3}
-  spellKind: 3
-  description: "지정한 범위 안에 붉은 별이 무작위로 떨어집니다. 별이 떨어질 때마다 착탄 지점 주변의 적에게 피해를 줍니다."
   basePower: 28
   criticalChance: 10
   bloomCriticalChance: 20
   criticalDamage: 150
-  baseHits: 18
-  radius: 0.55
-  duration: 2.1599998
-  tickInterval: 0.12
-  controlDuration: 0
-  slowFraction: 0
-  secondaryPowerRatio: 0
-  maxTargets: 6
-  castingPrefab: {fileID: 0}
-  secondaryPrefab: {fileID: 7098385533617748080, guid: e729df0b3ae5fde4caf6cdda34599d33,
-    type: 3}
   bloomName: "\uBA54\uD14C\uC624"
-  bloomDescription: "\uAC70\uB300\uD55C \uC6B4\uC11D\uC774 1.5\uCD08 \uB3D9\uC548
-    \uB099\uD558\uD574 \uD53C\uD574 2000%\uB97C \uC90D\uB2C8\uB2E4.\n\uBD89\uC740
-    \uADE0\uC5F4 \uC7A5\uD310\uC774 3.5\uCD08 \uB3D9\uC548 0.5\uCD08\uB9C8\uB2E4
-    \uD53C\uD574 200%\uB97C \uC8FC\uACE0, \uC7A5\uD310 \uC548\uC758 \uC801\uC744
-    60% \uAC10\uC18D\uD569\uB2C8\uB2E4.\n\uC7AC\uC0AC\uC6A9 \uB300\uAE30\uC2DC\uAC04
-    1.6\uBC30 \xB7 \uB4DC\uB798\uADF8\uB85C \uCC29\uD0C4 \uC9C0\uC810 \uC9C0\uC815
-    \uAC00\uB2A5."
+  bloomDescription: "\uC6B4\uC11D\uC774 {flight:2}\uCD08 \uB3D9\uC548 \uB099\uD558\uD574
+    {value:2:2}% \uD53C\uD574\uB97C \uC90D\uB2C8\uB2E4. \uBD89\uC740 \uADE0\uC5F4\uC740
+    {duration:3}\uCD08 \uB3D9\uC548 {interval:3}\uCD08\uB9C8\uB2E4 {value:3:3}% \uD53C\uD574\uB97C
+    \uC90D\uB2C8\uB2E4.\n\uC774\uB3D9 \uC18D\uB3C4 {stat:4:4:MoveSpeed:PercentMultiply}%
+    \xB7 \uC7AC\uC0AC\uC6A9 {cooldown}\uCD08 \xB7 \uB4DC\uB798\uADF8\uB85C \uC9C0\uC810
+    \uC9C0\uC815 \uAC00\uB2A5"
   bloomCooldownMultiplier: 1.6
-  bloomPowerMultiplier: 20
-  bloomAreaPowerMultiplier: 2
-  bloomControlDuration: 0
-  bloomMaxTargets: 10
-  bloomRadius: 1.75
-  scatterRadius: 3
-  bloomDuration: 3.5
-  bloomGroundRadius: 1.25
-  bloomTickInterval: 0.5
-  bloomSlowFraction: 0.6
-  bloomPrefab: {fileID: 2268734243505057030, guid: 16d6431c20379774aaa223df4773b0cf,
-    type: 3}
-  bloomCastingPrefab: {fileID: 0}
-  bloomSecondaryPrefab: {fileID: 2099301324405595776, guid: c79d685a284eb9848ac9d78e5c81a695,
-    type: 3}
   sfxName: Charge_Shot_SFX
   sfxLoopName: 
-  effects: []

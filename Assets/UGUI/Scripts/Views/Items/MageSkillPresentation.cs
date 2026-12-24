@@ -1,4 +1,5 @@
 using UnityEngine;
+using KingdomIdle.Combat;
 using KingdomIdle.MageTower;
 using KingdomIdle.Balance;
 using Scripts.Core;
@@ -10,84 +11,95 @@ namespace KingdomIdle.UGUI
         internal static (long attack, decimal damage, decimal healing) PowerInputs(MageTowerManager manager) =>
             (manager.PermanentPartyAttack, RealmProgression.Relic(4), RealmProgression.Relic(5));
 
-        private static long PerTarget(MageTowerSkillSO skill, long castPower, bool bloom, bool secondary = false)
-        {
-            long amount = bloom ? BalanceMath.Damage(castPower,
-                (decimal)(secondary ? skill.bloomAreaPowerMultiplier : skill.bloomPowerMultiplier)) : castPower;
-            return skill.IsHealing ? MageTowerManager.ReceivedHealing(amount) : amount;
-        }
+        public static string PowerSummary(MageTowerSkillSO skill, long castPower, bool bloom) =>
+            HitValues(skill, castPower, bloom, true, true, out _);
 
-        public static string PowerSummary(MageTowerSkillSO skill, long castPower, bool bloom)
-        {
-            long effective = PerTarget(skill, castPower, bloom);
-            string label = bloom && skill.spellKind == MageSpellKind.ArcaneVolley ? "충돌" :
-                bloom && skill.spellKind == MageSpellKind.IceSpike ? "단일" : skill.IsHealing ? "1회 회복" : "1회 피해";
-            return $"{label} {NumberNotation.Format(effective)}";
-        }
+        public static string EffectivePower(MageTowerSkillSO skill, long castPower, bool bloom, bool owned = true) =>
+            HitValues(skill, castPower, bloom, false, owned, out _);
 
-        public static string Description(MageTowerSkillSO skill, bool bloom)
+        private static string HitValues(MageTowerSkillSO skill, long power, bool bloom, bool firstOnly, bool owned, out long first)
         {
-            if (!bloom) return skill.description;
-            return skill.spellKind switch
+            var attack = new AttackSnapshot(power, skill.Coefficient(bloom), 0, 100);
+            first = power;
+            string result = "";
+            foreach (var action in skill.ActionsFor(bloom))
+            foreach (var effect in action.effects)
             {
-                MageSpellKind.Lightning => "뇌운을 모아 넓은 범위에 거대한 벼락을 내립니다.",
-                MageSpellKind.IceSpike => "적이 하나면 거대한 빙정으로 타격하고, 여러 적이면 얼음 송곳을 두 차례 생성합니다.",
-                MageSpellKind.ArcaneVolley => "거대한 운석으로 타격한 뒤 붉은 균열 장판으로 지속 피해를 주고 적을 감속합니다.",
-                MageSpellKind.Sanctuary => "성역 안에서 체력 비율이 낮은 두 명을 회복합니다.",
-                _ => skill.description
-            };
+                if (effect.kind is not (SkillEffectKind.Damage or SkillEffectKind.Heal)) continue;
+                var hit = SkillExecution.Scale(attack, effect.value);
+                bool heal = effect.kind == SkillEffectKind.Heal;
+                long amount = heal ? BalanceMath.Round(power * hit.Coefficient) : BalanceMath.Damage(power, hit.Coefficient);
+                if (heal && owned) amount = MageTowerManager.ReceivedHealing(amount);
+                string label = action.initialTargets switch
+                {
+                    InitialTargets.Single => "단일 적",
+                    InitialTargets.Multiple => "다수 적 1회",
+                    _ when heal && bloom && action.maxTargets == 2 && !firstOnly => result.Length == 0 ? "주 대상" : "추가",
+                    _ when heal => "1회",
+                    _ when action.timing == ActionTiming.End => "종료",
+                    _ => action.delivery switch
+                    {
+                        Delivery.Area => "장판 1회",
+                        Delivery.Fall => "착탄",
+                        _ => "1회"
+                    }
+                };
+                if (result.Length == 0) first = amount;
+                else result += "\n";
+                result += $"{label} {(heal ? "회복" : "피해")} {NumberNotation.Format(amount)}";
+                if (firstOnly) return result;
+            }
+            return result.Length > 0 ? result : $"위력 {NumberNotation.Format(power)}";
         }
 
-        public static string EffectivePower(MageTowerSkillSO skill, long castPower, bool bloom)
-        {
-            string unit=skill.IsHealing ? "회복" : "피해";
-            if (skill.spellKind == MageSpellKind.VoidRift)
-                return $"지속 피해 {NumberNotation.Format(castPower)}\n붕괴 피해 {NumberNotation.Format(BalanceMath.Damage(castPower, (decimal)skill.secondaryPowerRatio))}";
-            string primary = NumberNotation.Format(PerTarget(skill, castPower, bloom));
-            if (!bloom) return $"1회 {unit} {primary}";
-            string Secondary() => NumberNotation.Format(PerTarget(skill, castPower, true, true));
-            if (skill.spellKind==MageSpellKind.ArcaneVolley)
-                return $"충돌 피해: {primary}\n0.5초마다 {Secondary()}";
-            if (skill.spellKind==MageSpellKind.IceSpike)
-                return $"적 한 명 {primary}\n송곳 하나당 {Secondary()}";
-            if (skill.spellKind==MageSpellKind.Sanctuary)
-                return $"주 대상 회복 {primary}\n추가 회복 {Secondary()}";
-            return $"1회 {unit} {primary}";
-        }
+        // 조건별 고정 타격과 감속 갱신은 각성으로 늘어나는 공격 횟수가 아니다.
+        private static bool HasAwakeningHits(SkillAction action) =>
+            action.addAwakeningHits && !action.continuous &&
+            System.Array.Exists(action.effects, effect => effect.kind is SkillEffectKind.Damage or SkillEffectKind.Heal);
 
         public static string AwakeningEffects(MageTowerSkillSO skill, int awakening, bool bloom)
         {
-            string unit = skill.IsHealing ? "회복" : "공격";
-            int hits = MageSkillRules.HitCount(skill, awakening, bloom);
-            string count = bloom ? skill.spellKind switch
+            var rates = skill.GrowthRates;
+            string unit = skill.IsHealing ? "회복량" : "피해";
+            string text = $"각성마다 기본 {unit} +{rates.awakeningPowerPercent}% · 공격력 반영 비율 +{rates.awakeningAttackPercent}% · 쿨타임 -{rates.awakeningCooldownPercent}%";
+            foreach (var action in skill.ActionsFor(bloom))
             {
-                MageSpellKind.Lightning => "벼락 1회 · 준비 시간 2초",
-                MageSpellKind.IceSpike => "빙정 1개 또는 얼음 송곳 8개씩 2회",
-                MageSpellKind.ArcaneVolley => "운석 1회 · 균열 3.5초",
-                MageSpellKind.Sanctuary => $"회복 {hits}회 · {skill.tickInterval:0.#}초마다",
-                _ => $"{unit} {hits}회"
-            } : $"{unit} {hits}회";
-            if (!bloom && skill.spellKind is MageSpellKind.FireTornado or MageSpellKind.VenomMist or MageSpellKind.Sanctuary or MageSpellKind.VoidRift)
-                count += $" · {skill.tickInterval:0.##}초마다";
-            if (skill.spellKind == MageSpellKind.VoidRift) count += " · 마지막에 붕괴";
-            string unlock = skill.SupportsBloom && awakening < MageSkillRules.BloomAwakening ? "\n10각성 시 개화" : "";
-            return $"각성마다 기본 {(skill.IsHealing ? "회복량" : "피해")} +5% · 공격력 반영 비율 +2.5% · 쿨타임 -2%\n{count}{unlock}";
+                if (!HasAwakeningHits(action)) continue;
+                int count = SkillExecution.Count(action, skill, awakening);
+                text += $"\n{(skill.IsHealing ? "회복" : "공격")} {count}회";
+                if (action.interval > 0) text += $" · {action.interval:0.##}초마다";
+            }
+            if (skill.SupportsBloom && awakening < MageSkillRules.BloomAwakening)
+                text += $"\n{MageSkillRules.BloomAwakening}각성 시 개화";
+            return text;
         }
-        public static string NextAwakening(MageTowerSkillSO skill, int enhance, int awakening, bool bloom, long partyAttack)
+
+        public static string NextAwakening(MageTowerSkillSO skill, int enhance, int awakening, bool bloom, long partyAttack, bool owned = true)
         {
             if (awakening >= skill.maxAwakeningLevel) return "";
             int next = awakening + 1;
             bool activates = skill.SupportsBloom && next == MageSkillRules.BloomAwakening;
-            long before = PerTarget(skill, MageTowerManager.CastPower(skill, enhance, awakening, partyAttack), bloom);
-            long after = PerTarget(skill, MageTowerManager.CastPower(skill, enhance, next, partyAttack), bloom || activates);
-            float factor = bloom ? skill.bloomCooldownMultiplier : 1;
-            float beforeCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, awakening) * factor;
-            float afterCd = (float)BalanceMath.MageInterval((decimal)skill.baseCooldown, next) * (activates ? skill.bloomCooldownMultiplier : factor);
+            long Preview(int level, bool active)
+            {
+                long cast = owned ? MageTowerManager.CastPower(skill, enhance, level, partyAttack) :
+                    MageSkillRules.Power(skill, enhance, level, partyAttack);
+                HitValues(skill, cast, active, true, owned, out var first);
+                return first;
+            }
+            long before = Preview(awakening, bloom);
+            long after = Preview(next, bloom || activates);
+            float beforeCd = MageSkillRules.Cooldown(skill, awakening, bloom);
+            float afterCd = MageSkillRules.Cooldown(skill, next, bloom || activates);
             string extra = "";
-            if (!activates && skill.spellKind != MageSpellKind.Meteor && MageSkillRules.HitCount(skill, next) != MageSkillRules.HitCount(skill, awakening))
-                extra = $"\n횟수 {MageSkillRules.HitCount(skill, awakening)} → {MageSkillRules.HitCount(skill, next)}회";
             if (activates) extra = "\n10각성 시 개화가 자동으로 켜집니다.";
-            return $"다음 {next}각성\n{(skill.IsHealing ? "주 대상 회복" : activates && skill.spellKind == MageSpellKind.IceSpike ? "단일 적 피해" : activates && skill.spellKind == MageSpellKind.ArcaneVolley ? "충돌 피해" : "1회 피해")} {NumberNotation.Format(before)} → {NumberNotation.Format(after)}\n쿨타임 {beforeCd:0.0} → {afterCd:0.0}초{extra}";
+            else foreach (var action in skill.ActionsFor(bloom))
+            {
+                if (!HasAwakeningHits(action)) continue;
+                int from = SkillExecution.Count(action, skill, awakening);
+                int to = SkillExecution.Count(action, skill, next);
+                if (from != to) extra += $"\n횟수 {from} → {to}회";
+            }
+            return $"다음 {next}각성\n{(skill.IsHealing ? "주 대상 회복" : "첫 타격 피해")} {NumberNotation.Format(before)} → {NumberNotation.Format(after)}\n쿨타임 {beforeCd:0.##} → {afterCd:0.##}초{extra}";
         }
 
         public static readonly Color Accent = new Color(.56f, .67f, .75f);

@@ -14,6 +14,12 @@ namespace KingdomIdle.EditorTools
 {
     public static class CombatPreparation
     {
+        [MenuItem("KingdomIdle/Combat/Run Combat Validation")]
+        public static void RunCombatValidation()
+        {
+            Debug.Log(CombatCoreAcceptance.Run());
+        }
+
         public static void BuildDevice()
         {
             var importMode=EditorSettings.refreshImportMode;
@@ -35,13 +41,13 @@ namespace KingdomIdle.EditorTools
         [MenuItem("KingdomIdle/Combat/Prepare Combat Assets")]
         public static void Prepare()
         {
-            Job("Spearman", 1.12f, 1.2f, 1.2f);
-            Job("Knight", .94f, 1.65f, 1.5f);
-            Job("Elite_Knight", 1.04f, 1.75f, 1.6f);
-            Job("Mage", 3.2f, 1.6f, 1.15f);
-            Job("Elite_Mage", 3.3f, 1.65f, 1.2f);
-            PrepareBomb();
-            PrepareAimedSpear();
+            Job("Spearman");
+            Job("Knight");
+            Job("Elite_Knight");
+            Job("Mage");
+            Job("Elite_Mage");
+            if (!HasAuthoredAttack("Assets/_Project/Prefabs/Monster/Goblins/GoblinBomber.prefab")) PrepareBomb();
+            if (!HasAuthoredAttack("Assets/_Project/Prefabs/Monster/Orcs/OrcHunter.prefab")) PrepareAimedSpear();
             PrepareShamanTotem("Goblins", "GoblinShaman", "Goblin Shaman Sprite Sheet");
             PrepareShamanTotem("Orcs", "OrcShaman", "Orc Shaman Sprite Sheet");
             PrepareAttackClips();
@@ -60,16 +66,18 @@ namespace KingdomIdle.EditorTools
             Debug.Log("[CombatPreparation] Jobs, footprints, attack cues and projectile references prepared.");
         }
 
-        private static void Job(string name, float range, float interval, float multiplier)
+        private static void Job(string name)
         {
             var data = AssetDatabase.LoadAssetAtPath<JobData>($"Assets/_Project/Scripts/Player/Job/SO/{name}.asset");
             if (data == null || data.jobName != name)
                 throw new InvalidDataException($"전직 원본이 없거나 이름이 다릅니다. {name}");
-            // 방어력과 치명타는 각 JobData의 입력을 유지한다. 모션을 다시 생성해도 덮어쓰지 않는다.
-            data.movSpeed = name == "Elite_Knight" ? 1.7f : 2f;
-            data.basicAttack.range = range; data.basicAttack.cooldown = interval; data.basicAttack.damageMultiplier = multiplier;
-            data.basicAttack.halfWidth = range * .5f; data.basicAttack.halfHeight = .28f;
-            EditorUtility.SetDirty(data);
+            CheckJob(data);
+        }
+
+        internal static void CheckJob(JobData data)
+        {
+            if (data.basicSkill == null || data.basicSkill.Use != SkillUse.Active)
+                throw new InvalidDataException($"기본 공격 SO를 확인하세요. {data.jobName}");
         }
 
         private static void PrepareAttackClips()
@@ -153,8 +161,16 @@ namespace KingdomIdle.EditorTools
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
+        private static bool HasAuthoredAttack(string path)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            return prefab && prefab.TryGetComponent<Monster>(out var monster) && monster.BasicSkill;
+        }
+
         private static void PrepareMonster(string path)
         {
+            // 이관 뒤에는 편집한 모션 이벤트와 투사체·토템 참조를 초기값으로 덮어쓰지 않는다.
+            if (HasAuthoredAttack(path)) return;
             if (path.EndsWith("/HeresyMimic.prefab", StringComparison.Ordinal))
             {
                 MimicPalettePreparation.PrepareTextures();
@@ -253,6 +269,7 @@ namespace KingdomIdle.EditorTools
 
         private static void PrepareShamanTotem(string race, string name, string sheet)
         {
+            if (HasAuthoredAttack($"Assets/_Project/Prefabs/Monster/{race}/{name}.prefab")) return;
             var sprites = AssetDatabase.LoadAllAssetsAtPath($"Assets/_Project/Art/Sprites/{race}/{name}/{sheet}.png").OfType<Sprite>().ToArray();
             var root = new GameObject("TotemStrike", typeof(SpriteRenderer), typeof(ShamanTotemStrike));
             try

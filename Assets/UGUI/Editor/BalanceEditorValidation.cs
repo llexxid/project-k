@@ -61,7 +61,7 @@ public static class BalanceEditorValidation
                 }
             }
             report["monsterAddresses"]=usedMonsters.ToArray();
-            report["jobs"]=jobs.Select(x=>new{x.jobName,x.atk,x.maxHP,interval=x.basicAttack.cooldown}).ToArray();report["stageCount"]=rows.arraySize;report["equipmentCount"]=weapons.Length;report["serializedReferencesChecked"]=references;report["missingReferences"]=errors;
+            report["jobs"]=jobs.Select(x=>new{x.jobName,x.atk,x.maxHP,interval=x.basicSkill != null ? x.basicSkill.baseCooldown : 0f}).ToArray();report["stageCount"]=rows.arraySize;report["equipmentCount"]=weapons.Length;report["serializedReferencesChecked"]=references;report["missingReferences"]=errors;
             File.WriteAllText(output+"/validation.json",JsonConvert.SerializeObject(report,Formatting.Indented));
             if(errors.Count>0)throw new Exception("Missing serialized references: "+errors.Count);
             if(File.Exists(output+"/failure.txt"))File.Delete(output+"/failure.txt");

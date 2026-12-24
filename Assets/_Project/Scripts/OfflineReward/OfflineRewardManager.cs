@@ -62,7 +62,7 @@ namespace KingdomIdle.OfflineRewards
         private void OnApplicationPause(bool paused)
         {
             // 복귀 뒤 사냥을 다시 보고하기 전에 정산한다. 서버는 마지막 사냥 수락 시각을 기준으로 쓴다.
-            if (_ready && !paused) Claim(null);
+            if (_ready && !paused && !NetworkManager.ContentStopped) Claim(null);
         }
 
         private void Claim(Action onCompleted)

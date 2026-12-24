@@ -5,6 +5,7 @@ using KingdomIdle.Combat;
 public class PlayerStatus
 {
     private readonly Combatant _combatant;
+    internal JobData AppliedJob { get; private set; }
     public string JobName { get; private set; } = "Spearman";
     public event Action<string> OnJobChanged;
 
@@ -26,7 +27,7 @@ public class PlayerStatus
         input.CriticalChance = (decimal)data.criticalChance;
         input.CriticalDamage = (decimal)data.criticalDamage;
         input.MoveSpeed = data.movSpeed;
-        input.AttackInterval = data.basicAttack?.cooldown ?? 0f;
+        input.AttackInterval = data.basicSkill != null ? data.basicSkill.baseCooldown : 0f;
     }
 
     // ChangeJob이 이전 편성의 효과를 처리하고 예약을 정리한 뒤 호출한다.
@@ -34,6 +35,7 @@ public class PlayerStatus
     {
         var input = _combatant.Stats.Input;
         SetJobInput(ref input, data);
+        AppliedJob = data;
         JobName = data.jobName;
         PartyPassiveEffectController.ApplyInput(_combatant, input);
         if (OnJobChanged != null)

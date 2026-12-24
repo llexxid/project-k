@@ -71,6 +71,12 @@ namespace KingdomIdle.UGUI
                 _next=Time.unscaledTime+2f;
                 int expected=reached;
                 int preset=state.Realm.ReturnPreset;
+                if (!RealmProgression.ValidPreset(state.Realm.ReturnPresets[preset],false))
+                {
+                    _apply=false;
+                    ui.ShowToast($"귀환 프리셋 {preset+1}번에 사용할 수 없는 마탑 스킬이 있습니다.");
+                    return;
+                }
                 if (!RealmProgression.Begin(RealmProgression.SelectReturn,preset,0,(r,error)=>
                 {
                     if (this==null) return;

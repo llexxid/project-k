@@ -411,7 +411,7 @@ public class EquipmentManager : MonoBehaviour
         var status = player.playerStatus;
         string serverJob = UserManager.Instance?.GetServerJobName(playerIndex);
         var stats = player.Combatant.Stats;
-        long bestScore = RecommendationScore(criterion, status.JobName, stats.Permanent.Attack, stats.Permanent.MaxHP);
+        long bestScore = RecommendationScore(criterion, status.JobName, stats.Profile.Attack, stats.Profile.MaxHP);
         int otherAttack = stats.Input.EquipmentAttack - (equipped?.GetFinalAtk() ?? 0);
         int otherHealth = stats.Input.EquipmentHealth - (equipped?.GetFinalMaxHP() ?? 0);
         long now = LocalProgression.UtcNow;

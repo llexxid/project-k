@@ -399,7 +399,7 @@ namespace KingdomIdle.UGUI.Editor
                         .Select(d => d.DisplayName).Distinct().ToArray();
                     Items = Enumerable.Range(0, 3).Select(r => database.equipmentList.First(d => d != null && (int)d.rarity == r && d.icon != null && d.CanBeRewarded)).ToArray();
                     var mage = _managers.AddComponent<MageTowerManager>();
-                    var registry = Load<MageTowerSkillRegistrySO>(); Set(mage, "skillRegistry", registry);
+                    var registry = Load<MageTowerSkillRegistrySO>(); mage.SetReviewRegistry(registry);
                     typeof(MageTowerManager).GetField("<Instance>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, mage);
                     Skill = registry.skills.First(s => s != null && s.icon != null && s.id != 6 && s.id != 8);
                     _canvas = new GameObject("LootFeedAcceptance_Canvas", typeof(RectTransform), typeof(Canvas));

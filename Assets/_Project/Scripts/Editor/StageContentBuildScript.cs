@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using KingdomIdle.MageTower;
+using Newtonsoft.Json;
+using KingdomIdle.EditorTools;
 using Scripts.Core;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
@@ -18,10 +23,48 @@ namespace Scripts.Core.Parser
     {
         public override string Name => "Project-K Packed Build";
 
+        public static void SyncSkillAddresses()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("플레이를 종료하세요.");
+            var settings = AddressableAssetSettingsDefaultObject.Settings;
+            StageContentBuildValidation.Validate(settings, true);
+        }
+
         protected override TResult BuildDataImplementation<TResult>(AddressablesDataBuilderInput builderInput)
         {
-            StageContentBuildValidation.Validate(builderInput.AddressableSettings);
-            return base.BuildDataImplementation<TResult>(builderInput);
+            var settings = builderInput.AddressableSettings;
+            StageContentBuildValidation.Validate(settings);
+            string directory = settings.RemoteCatalogBuildPath.GetValue(settings);
+            if (!settings.BuildRemoteCatalog || string.IsNullOrWhiteSpace(directory))
+                throw new BuildFailedException("원격 카탈로그 빌드 경로를 확인하세요.");
+            string path = Path.Combine(directory, ContentVersion.FileName);
+            var list = AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>(SharedSkillUpdate.RegistryPath);
+            var ids = list.skills.Select(s => s.id).ToArray();
+            var roster = MageExport.Validate(SharedSkillUpdate.TestBuild);
+            if (!ids.SequenceEqual(roster.skills.Select(s => s.id)))
+                throw new BuildFailedException("채널 등록 순서와 빌드 목록이 다릅니다.");
+            string version = Guid.NewGuid().ToString("N");
+
+            var result = base.BuildDataImplementation<TResult>(builderInput);
+            if (!string.IsNullOrEmpty(result.Error)) return result;
+            string catalog = Path.Combine(directory, settings.profileSettings.EvaluateString(settings.activeProfileId,
+                "catalog_" + builderInput.PlayerVersion));
+            string hash = File.ReadAllText(catalog + ".hash").Trim();
+            string catalogFile = catalog + (settings.EnableJsonCatalog ? ".json" : ".bin");
+            byte[] bytes = File.ReadAllBytes(catalogFile);
+            using var sha = SHA256.Create();
+            string json = JsonConvert.SerializeObject(new
+            {
+                contentVersion = version, catalogFile = Path.GetFileName(catalogFile), catalogHash = hash, mageIds = ids,
+                roster.unregisteredMageIds,
+                catalogSha256 = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant()
+            }, Formatting.Indented);
+            ContentVersion.Read(json, hash, ids);
+            File.WriteAllText(path + ".tmp", json);
+            if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+            else File.Move(path + ".tmp", path);
+            Debug.Log($"[RemoteContent] {path} version={version} hash={hash}");
+            return result;
         }
     }
 
@@ -35,7 +78,7 @@ namespace Scripts.Core.Parser
                 Validate(AddressableAssetSettingsDefaultObject.Settings);
         }
 
-        internal static void Validate(AddressableAssetSettings settings)
+        internal static void Validate(AddressableAssetSettings settings, bool syncSkills = false)
         {
             if (settings == null) throw new BuildFailedException("Addressables 설정을 찾을 수 없습니다.");
 
@@ -67,6 +110,8 @@ namespace Scripts.Core.Parser
             foreach (string key in required)
                 if (!found.ContainsKey(key))
                     throw new BuildFailedException($"빌드에 포함된 Addressables 그룹에 전투 주소 '{key}'가 없습니다.");
+
+            SkillContentBuildValidation.Validate(entries, catalogLabels, found.Values, syncSkills ? settings : null);
         }
 
         private static HashSet<string> GetStageKeys()

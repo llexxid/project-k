@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using KingdomIdle.Combat;
-using KingdomIdle.MageTower;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.U2D.Sprites;
@@ -81,8 +80,8 @@ namespace KingdomIdle.UGUI.Editor
         public static void Validate()
         {
             Directory.CreateDirectory(Output);
-            var rows=AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset").skills
-                .SelectMany(s=>new[]{s.prefab,s.secondaryPrefab,s.castingPrefab,s.bloomPrefab,s.bloomCastingPrefab}).Where(p=>p!=null).Distinct()
+            var rows=MageSkillAssetPreparation.ReadRegistry().skills
+                .SelectMany(MageSkillAssetPreparation.Visuals).Distinct()
                 .SelectMany(p=>p.GetComponentsInChildren<SpriteRenderer>(true).Select((r,i)=>new{prefab=p.name,child=r.name,layer=r.sortingLayerName,order=r.sortingOrder,ground=CombatVfxOrder.IsGround(p.name,i)})).ToArray();
             if(rows.Any(r=>r.ground?(r.layer!="Default"||r.order>=2):(r.layer!="CombatVFX"||r.order<CombatVfxOrder.Impact)))throw new Exception("Spell layering invalid");
             var art=AssetDatabase.LoadAssetAtPath<CombatStatusArt>("Assets/_Project/Resources/CombatStatusArt.asset");

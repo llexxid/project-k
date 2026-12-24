@@ -56,7 +56,7 @@ namespace KingdomIdle.EditorTools.Optimization
             }
             if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
 
-            var atlases = new[] { "Atlas_MageVFX", "Atlas_UIPixel" }
+            var atlases = new[] { "Atlas_MageVFX", "Atlas_UIPixel", "Atlas_CombatFeedback" }
                 .Select(n => AssetDatabase.LoadAssetAtPath<SpriteAtlas>(AtlasRoot + n + ".spriteatlasv2")).ToArray();
             int removedPoints = 0, changed = 0;
             foreach (var path in dependencies.Where(p => p.EndsWith(".png") && p.StartsWith("Assets/_Project/Art/")).OrderBy(p => p))

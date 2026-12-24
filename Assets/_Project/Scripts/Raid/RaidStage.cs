@@ -511,7 +511,7 @@ namespace KingdomIdle.Raid
             card.Life.fillAmount = (float)(unit.Hp / max);
             card.White.fillAmount = (float)(unit.Shield / max);
             card.White.rectTransform.anchoredPosition = new Vector2(16 + 305 * card.Life.fillAmount, -121);
-            int cooldown = unit.Special != null ? RaidRun.Ticks(unit.Special.cooldown) : unit.Cooldown;
+            int cooldown = unit.Special != null ? RaidRun.Ticks(unit.Special.baseCooldown) : unit.Cooldown;
             int ready = unit.Special != null ? unit.SkillAt : unit.AttackAt;
             card.Ability.fillAmount = unit.Alive ? 1f - (ready - run.Clock) / (float)cooldown : 0;
         }

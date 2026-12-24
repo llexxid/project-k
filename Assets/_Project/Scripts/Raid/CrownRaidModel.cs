@@ -24,15 +24,38 @@ namespace KingdomIdle.Raid
     // Practice is independent of the main-stage battle, wallet and encounter RNG.
     internal sealed class RaidLineup
     {
+        // 서버 재현에서 지원하는 두 전직 스킬. 수치와 연출은 배정된 스킬에서 읽는다.
+        internal const int IronWill = 1020, EnergyPulse = 1021;
+
         internal readonly struct Member
         {
             public readonly JobData Job;
+            public readonly SkillAction Projectile, Pulse;
+            public readonly Effect Protection;
+            public readonly PlayerSkillSO Special;
             public readonly long Health, Attack;
             public readonly decimal Direct, Basic, Reduction;
 
             public Member(JobData job, long health, long attack, decimal direct, decimal basic, decimal reduction)
             {
                 Job = job;
+                Projectile = Array.Find(job.basicSkill.actions, a => a.delivery == Delivery.Projectile);
+                Special = Array.Find(job.skills, s => s != null && s.SkillId is IronWill or EnergyPulse);
+                Pulse = null;
+                Protection = null;
+                if (Special != null)
+                {
+                    // 편집기에서 행동과 효과를 재정렬해도 같은 보호막과 파동을 사용한다.
+                    foreach (var action in Special.actions)
+                    foreach (var effect in action.effects)
+                    {
+                        if (Special.SkillId == EnergyPulse && effect.kind == SkillEffectKind.Damage) Pulse = action;
+                        if (Special.SkillId == IronWill && effect.kind == SkillEffectKind.Status &&
+                            effect.status.status == StatusType.Shield) Protection = effect;
+                    }
+                    if (Special.SkillId == IronWill ? Protection == null : Pulse == null)
+                        throw new InvalidOperationException("레이드 전직 스킬의 효과를 확인해 주세요.");
+                }
                 Health = health;
                 Attack = attack;
                 Direct = direct;
@@ -73,27 +96,20 @@ namespace KingdomIdle.Raid
             var setup = new RaidLineup();
             decimal Relic(int id) => preset == null ? RealmProgression.Relic(id) :
                 RealmProgression.Relic(state.Realm, id, preset.Relics);
-            decimal atkAura = Relic(0), hpAura = Relic(1);
-            if (preset != null)
-                foreach (int code in preset.Jobs)
-                {
-                    var aura = PartyPassiveEffectController.Aura(UserManager.JobName((ulong)code));
-                    atkAura += aura.attack;
-                    hpAura += aura.health;
-                }
-            long partyAttack = 0;
-            for (int i = 0; i < setup.Party.Length; i++)
+            var formation = new JobData[setup.Party.Length];
+            for (int i = 0; i < formation.Length; i++)
             {
                 if (players[i] == null) throw new InvalidOperationException("왕국군 정보가 없습니다.");
                 var name = preset == null ? players[i].playerStatus.JobName : UserManager.JobName((ulong)preset.Jobs[i]);
-                var job = jobs.GetJob(name);
-                if (!JobData.IsAvailable(name) || job == null) throw new InvalidOperationException("직업 정보를 확인해 주세요.");
-                if (setup.Missile == null && players[i].MageProjectilePrefab != null)
-                    setup.Missile = players[i].MageProjectilePrefab.gameObject;
-                if (setup.Pulse == null && players[i].EnergyPulseVFXPrefab != null)
-                    setup.Pulse = players[i].EnergyPulseVFXPrefab.gameObject;
-                var stats = players[i].Combatant.Stats.Permanent;
-                long hp = stats.MaxHP, atk = stats.Attack;
+                formation[i] = jobs.GetJob(name);
+                if (!JobData.IsAvailable(name) || formation[i] == null || formation[i].basicSkill == null)
+                    throw new InvalidOperationException("직업 정보를 확인해 주세요.");
+            }
+            long partyAttack = 0;
+            for (int i = 0; i < formation.Length; i++)
+            {
+                var job = formation[i];
+                var stats = players[i].Combatant.Stats.Profile;
                 if (preset != null)
                 {
                     EquipmentInstance weapon = null;
@@ -101,15 +117,25 @@ namespace KingdomIdle.Raid
                     var item = instances ? (preset.Equipment[i] == 0 ? null : state.Equipment.Find(e => e.ServerInstanceId == preset.Equipment[i]))
                         : state.Equipment.Find(e => e.Player == i);
                     var data = item == null ? null : army.EquipDB?.GetEquipmentByCode(item.Code);
-                    if (data != null && data.IsAllowedForJob(name))
+                    if (data != null && data.IsAllowedForJob(job.jobName))
                         weapon = new EquipmentInstance(data, item.Id) { enhancementLevel = item.Level };
                     else if (instances && preset.Equipment[i] > 0)
                         throw new InvalidOperationException("무기 장착 조건을 확인해 주세요.");
-                    hp = BalanceMath.Stat(job.maxHP, weapon?.GetFinalMaxHP() ?? 0, 0, state.HealthLevel, hpAura, state.AccountLevel, state.ReincarnationLevel);
-                    atk = BalanceMath.Stat(job.atk, weapon?.GetFinalAtk() ?? 0, 0, state.AttackLevel, atkAura, state.AccountLevel, state.ReincarnationLevel);
+                    var input = new CombatStatInput
+                    {
+                        EquipmentAttack = weapon?.GetFinalAtk() ?? 0, EquipmentHealth = weapon?.GetFinalMaxHP() ?? 0,
+                        HealthLevel = state.HealthLevel, AttackLevel = state.AttackLevel,
+                        AccountLevel = state.AccountLevel, ReincarnationLevel = state.ReincarnationLevel,
+                        Relics = (Relic(0), Relic(1), Relic(5))
+                    };
+                    PlayerStatus.SetJobInput(ref input, job);
+                    stats = PartyPassiveEffectController.Preview(null, input, formation, i);
                 }
-                partyAttack += atk;
-                setup.Party[i] = new Member(job, hp, atk, Relic(2), 0m, Relic(10));
+                partyAttack += stats.Attack;
+                var member = new Member(job, stats.MaxHP, stats.Attack, Relic(2), 0m, Relic(10));
+                setup.Party[i] = member;
+                if (member.Projectile != null) setup.Missile = member.Projectile.prefab;
+                if (member.Pulse != null) setup.Pulse = member.Pulse.prefab;
             }
             var tower = MageTowerManager.Instance;
             if (tower == null) return setup;
@@ -120,7 +146,7 @@ namespace KingdomIdle.Raid
                 var skill = tower.GetSkillById(id);
                 if (skill == null) continue;
                 int awaken = tower.GetAwakeningLevel(id);
-                long power = BalanceMath.MageDamage((long)skill.BaseDamage, tower.GetEnhanceLevel(id), awaken, partyAttack);
+                long power = MageSkillRules.Power(skill, tower.GetEnhanceLevel(id), awaken, partyAttack);
                 power = BalanceMath.Round(power * (1m + Relic(skill.IsHealing ? 5 : 4)));
                 setup.Spells.Add(new Spell(skill, tower.GetEffectiveCooldown(id), awaken, power, tower.IsBloomEnabled(id)));
             }
@@ -157,7 +183,7 @@ namespace KingdomIdle.Raid
             public readonly int Index, Cooldown, Swing, Contact;
             public readonly bool Ranged;
             public readonly float Range, Step;
-            public readonly SpecialSkillConfig Special;
+            public PlayerSkillSO Special => Member.Special;
             public readonly long BasicDamage;
             public long Hp, Shield;
             public int AttackAt, SkillAt, AbsorbUntil, FlashUntil, StrikeAt = -1, MissileAt = -1;
@@ -173,15 +199,14 @@ namespace KingdomIdle.Raid
                 Index = index;
                 Hp = member.Health;
                 var job = member.Job;
-                var basic = job.basicAttack;
-                Ranged = basic.type == BasicAttackType.Projectile;
+                var basic = job.basicSkill;
+                Ranged = member.Projectile != null;
                 Range = basic.range * Unit;
                 Step = job.movSpeed * Unit / Rate;
                 Position = new Vector2(24 + index * 7, LaneY + (index - 1) * 44);
                 Preferred = new Vector2(ContactX - Range * (Ranged ? .82f : .72f), LaneY + (index - 1) * (Ranged ? 43 : 34));
                 Safe = Preferred;
-                Special = job.specialSkills?.Find(s => s != null && s.kind is SpecialSkillKind.IronWill or SpecialSkillKind.EnergyPulse);
-                BasicDamage = BalanceMath.Damage(BalanceMath.Damage(member.Attack, (decimal)basic.damageMultiplier),
+                BasicDamage = BalanceMath.Damage(BalanceMath.Damage(member.Attack, SkillPower.Units(basic)),
                     1m + member.Direct + member.Basic);
                 float length = .75f;
                 float contact = .56f;
@@ -197,11 +222,10 @@ namespace KingdomIdle.Raid
                         break;
                     }
                 }
-                // Player.PlayBasicSkillAnimation scales the authored attack, including its hit/release marker.
-                float motion = Mathf.Clamp(basic.cooldown * .62f, .48f, 1.05f);
-                Swing = Ticks(length / Mathf.Clamp(length / motion, .35f, 3f));
+                var timing = Player.CalculateSkillTiming(basic.baseCooldown, length);
+                Swing = Ticks(timing.AnimationDuration);
                 Contact = Mathf.Clamp(Mathf.RoundToInt(Swing * contact), 1, Swing);
-                Cooldown = Mathf.Max(Swing, Ticks(basic.cooldown));
+                Cooldown = Ticks(timing.EffectiveInterval);
             }
 
             public static float DistanceFrom(Vector2 point)
@@ -446,14 +470,14 @@ namespace KingdomIdle.Raid
                 unit.StrikeAt = -1;
                 if (unit.Motion == RaidMove.Pulse)
                 {
-                    if (unit.Distance <= unit.Special.triggerRange * Unit)
-                        Deal(unit.Index, BalanceMath.Damage(BalanceMath.Damage(unit.Member.Attack, (decimal)unit.Special.damageMultiplier),
+                    if (unit.Distance <= unit.Special.range * Unit)
+                        Deal(unit.Index, BalanceMath.Damage(BalanceMath.Damage(unit.Member.Attack, SkillPower.Units(unit.Special)),
                             1m + unit.Member.Direct), RaidCue.Pulse, unit.Position);
                 }
                 else if (unit.Ranged)
                 {
                     Vector2 start = unit.Position + new Vector2(11, -25);
-                    int travel = Ticks(Vector2.Distance(start, Chest) / (Unit * unit.Member.Job.basicAttack.projectileSpeed));
+                    int travel = Ticks(Vector2.Distance(start, Chest) / (Unit * unit.Member.Projectile.speed));
                     unit.MissileAt = Clock + travel;
                     Missiles++;
                     Cue(RaidCue.Launch, unit.Index, start, travel);
@@ -479,23 +503,24 @@ namespace KingdomIdle.Raid
             if (dodging || (moving && unit.Distance > unit.Range) || Clock < unit.BackUntil) return;
 
             var special = unit.Special;
-            if (special != null && Clock >= unit.SkillAt)
+            if (special != null && Clock >= unit.SkillAt && unit.Distance <= special.range * Unit)
             {
-                if (special.kind == SpecialSkillKind.IronWill && unit.Distance <= 2.2f * Unit)
+                if (special.SkillId == RaidLineup.IronWill)
                 {
-                    unit.Pose(RaidMove.Protect, Clock, Ticks(.65f));
-                    unit.SkillAt = Clock + Ticks(special.cooldown);
-                    unit.Shield = BalanceMath.Floor(unit.Member.Health * (decimal)(special.healPercent * special.duration));
-                    unit.AbsorbUntil = Clock + Ticks(special.duration);
+                    var shield = unit.Member.Protection;
+                    unit.Pose(RaidMove.Protect, Clock, Ticks(special.animationDuration));
+                    unit.SkillAt = Clock + Ticks(special.baseCooldown);
+                    unit.Shield = BalanceMath.Floor(unit.Member.Health * (decimal)shield.actions[0].value / 100m);
+                    unit.AbsorbUntil = Clock + Ticks(shield.duration);
                     if (Taunt < 0) Taunt = unit.Index;
                     Cue(RaidCue.Shield, unit.Index, unit.Position, 35);
                     return;
                 }
-                if (special.kind == SpecialSkillKind.EnergyPulse && unit.Distance <= special.triggerRange * Unit)
+                if (special.SkillId == RaidLineup.EnergyPulse)
                 {
-                    unit.SkillAt = Clock + Ticks(special.cooldown);
-                    unit.Pose(RaidMove.Pulse, Clock, Ticks(.7f));
-                    unit.StrikeAt = Clock + Ticks(.2f);
+                    unit.SkillAt = Clock + Ticks(special.baseCooldown);
+                    unit.Pose(RaidMove.Pulse, Clock, Ticks(special.animationDuration));
+                    unit.StrikeAt = Clock + Ticks(unit.Member.Pulse.delay);
                     return;
                 }
             }

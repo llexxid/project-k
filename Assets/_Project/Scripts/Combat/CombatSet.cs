@@ -28,6 +28,7 @@ namespace KingdomIdle.Combat
         {
             get
             {
+                if (NetworkManager.ContentStopped) return false;
                 var manager = StageManager.Instance;
                 if (_session == null) return _generation == -1 && manager == null;
                 if (manager == null || _session != manager.CurrentSession) return false;

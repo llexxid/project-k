@@ -17,7 +17,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     //Public Property
     public User User => _user;
-    public Combatant Combatant { get; } = new(CombatMotion.RollCritical);
+    public Combatant Combatant { get; } = new();
     public ePlayerAction CurrentAction => _currentAction; 
     public ulong damage => (ulong)Combatant.Stats.Final.Attack;
     public Vector3 targetPos => VfxFootPosition;
@@ -26,8 +26,6 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     public int PlayerIndex { get; private set; }
     /// <summary>현재 공격 애니메이션의 재생 여부를 반환</summary>
     public bool IsInAttackAnimation => Time.time < _attackAnimEndTime;
-    public MageProjectile MageProjectilePrefab => _mageProjectilePrefab;
-    public EnergyPulseVFX EnergyPulseVFXPrefab => _energyPulseVFXPrefab;
    
     //Public Variables
     public PlayerOrder playerOrder;
@@ -43,9 +41,9 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private EquipmentDatabase _equipmentDatabase;
     [SerializeField]
     private EquipmentDropTableSO _equipmentDropTable;
-    [SerializeField]
+    [SerializeField, HideInInspector]
     private MageProjectile _mageProjectilePrefab;
-    [SerializeField]
+    [SerializeField, HideInInspector]
     private EnergyPulseVFX _energyPulseVFXPrefab; 
     
     //Data
@@ -62,14 +60,24 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     private static readonly int AttackAnimationSpeedHash = Animator.StringToHash("AttackAnimSpeed");
     
     //Skill
-    private readonly List<(Monster target, int generation)> _pendingSkillTargets = new(3);
-    private AttackSnapshot _pendingAttack;
     private CombatSet _pendingSet;
     private int _pendingLife;
     private bool _pendingBasic;
+    private PlayerSkillCast _pendingMotion;
+    private bool RangedCue => _pendingMotion?.Ranged ?? skillSystem.IsRanged;
     private AnimationClip _pendingClip, _attackClip;
     private float _meleeCue, _projectileCue;
-    private float AttackClipLength => _attackClip != null ? _attackClip.length : .4f;
+    private float AttackClipLength => ClipLength(_attackClip);
+    internal static float ClipLength(AnimationClip clip) => clip != null ? clip.length : .4f;
+
+    internal static AnimationClip FindAttackClip(RuntimeAnimatorController controller)
+    {
+        if (controller == null) return null;
+        foreach (var clip in controller.animationClips)
+            if (clip != null && string.Equals(clip.name, "Attack_Anim", StringComparison.OrdinalIgnoreCase))
+                return clip;
+        return null;
+    }
     
     //SpawnPos
     private Vector3 _initialSpawnPos;
@@ -108,7 +116,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     
     void Update()
     {
-        if (Combatant.Health.IsDead) return;
+        if (Scripts.Core.Manager.NetworkManager.ContentStopped || Combatant.Health.IsDead) return;
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);
         if (this == null || !isActiveAndEnabled || Combatant.Health.IsDead || life != LifeGeneration) return;
@@ -148,40 +156,29 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         }
     }
     
-    public AttackAnimationTiming PlayBasicSkillAnimation(
-        float requestedInterval, decimal coefficient)
+    public static AttackAnimationTiming CalculateSkillTiming(float requestedInterval, float clipLength)
     {
-        float clipLength = AttackClipLength;
-
-        float safeInterval = Mathf.Max(
-            requestedInterval,
-            MIN_SKILL_INTERVAL);
-
-        // 간격보다 클립이 길 때만 애니메이션을 빠르게 한다.
+        float safeInterval = Mathf.Max(requestedInterval, MIN_SKILL_INTERVAL);
         float requestedMotion = Mathf.Clamp(safeInterval * .62f, .48f, 1.05f);
-        float requiredSpeed = clipLength / requestedMotion;
-        float playbackSpeed = Mathf.Clamp(
-            requiredSpeed,
-            .35f,
-            MAX_ATTACK_ANIMATION_SPEED);
+        float playbackSpeed = Mathf.Clamp(clipLength / requestedMotion, .35f, MAX_ATTACK_ANIMATION_SPEED);
+        float duration = clipLength / playbackSpeed;
+        return new AttackAnimationTiming(duration, Mathf.Max(safeInterval, duration), playbackSpeed);
+    }
 
-        float animationDuration = clipLength / playbackSpeed;
-
-        // 3배속으로도 모션을 완료할 수 없는 간격이면 실제 스킬 발동 간격도 애니메이션 완료 시간으로 제한
-        float effectiveInterval = Mathf.Max(
-            safeInterval,
-            animationDuration);
-
+    internal AttackAnimationTiming PlaySkillMotion(PlayerSkillCast skill)
+    {
+        _pendingMotion = skill;
+        var timing = CalculateSkillTiming(skill.Cooldown, AttackClipLength);
+        float animationDuration = timing.AnimationDuration;
         _pendingAnimRecovery = false;
         _attackAnimEndTime = Time.time + animationDuration;
         _pendingLife = LifeGeneration;
         _pendingSet = CombatSet.Capture();
-        _pendingAttack = Combatant.CaptureAttack(coefficient);
         _pendingBasic = true;
         _pendingClip = _attackClip;
-        _pendingImpactAt = Time.time + animationDuration * (skillSystem.IsRanged ? _projectileCue : _meleeCue) + .04f;
+        _pendingImpactAt = Time.time + animationDuration * (RangedCue ? _projectileCue : _meleeCue) + .04f;
         BasicAttackSerial++;
-        KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,CurrentTarget,effectiveInterval);
+        KingdomIdle.Combat.CombatDiagnostics.Record("player-windup",this,CurrentTarget,timing.EffectiveInterval);
 
         if (_currentAction == ePlayerAction.Idle ||
             _currentAction == ePlayerAction.Walk)
@@ -189,17 +186,14 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
             _animatorComponent.TrySetBool(_currentAction, false);
         }
 
-        _am.SetFloat(AttackAnimationSpeedHash, playbackSpeed);
+        _am.SetFloat(AttackAnimationSpeedHash, timing.PlaybackSpeed);
 
         // 바로 전 공격 상태가 아직 남아 있어도 항상 처음부터 재생
         _am.Play(AttackStateHash, 0, 0f);
 
         _currentAction = ePlayerAction.Attack;
 
-        return new AttackAnimationTiming(
-            animationDuration,
-            effectiveInterval,
-            playbackSpeed);
+        return timing;
     }
     
     private IEnumerator PauseAfterDeadAnimation()
@@ -248,20 +242,14 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
         _animatorComponent = new AnimatorComponent<ePlayerAction>(_am, dic);
 
-        _attackClip = null;
+        _attackClip = FindAttackClip(_am != null ? _am.runtimeAnimatorController : null);
         _meleeCue = _projectileCue = .55f;
-        if (_am == null || _am.runtimeAnimatorController == null) return;
-        foreach (var clip in _am.runtimeAnimatorController.animationClips)
+        if (_attackClip == null) return;
+        foreach (var cue in _attackClip.events)
         {
-            if (!string.Equals(clip.name, "Attack_Anim", StringComparison.OrdinalIgnoreCase)) continue;
-            _attackClip = clip;
-            foreach (var cue in clip.events)
-            {
-                float at = Mathf.Clamp01(cue.time / Mathf.Max(.01f, clip.length));
-                if (cue.functionName == "OnAttackHit" || cue.functionName == "OnSkillHit") _meleeCue = at;
-                else if (cue.functionName == "OnProjectileRelease") _projectileCue = at;
-            }
-            break;
+            float at = Mathf.Clamp01(cue.time / Mathf.Max(.01f, _attackClip.length));
+            if (cue.functionName == "OnAttackHit" || cue.functionName == "OnSkillHit") _meleeCue = at;
+            else if (cue.functionName == "OnProjectileRelease") _projectileCue = at;
         }
     }
 
@@ -415,33 +403,19 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     public void Revive()
     {
-        // 사망 구간에 예정된 상시 효과는 이전 생명에서 넘긴다.
-        if (Combatant.Health.IsDead) Combatant.Tick(CombatMotion.NowUs);
         CancelCombat();
-        Combatant.Revive();
+        Combatant.Revive(CombatMotion.NowUs);
 
         if (_initialSpawnPosCaptured)
             transform.position = _initialSpawnPos;
 
         gameObject.SetActive(true);
+        // 비활성화되기 전에 부활하면 종료 전이가 없는 사망 모션이나 대기 중인 트리거가 남는다.
+        if (_currentAction == ePlayerAction.Dead && _am != null) _am.Rebind();
         SetAnimation(ePlayerAction.Idle);
         playerOrder?.Init(this);
         playerOrder?.RecoveryBT();
         GameManager.Instance?.ReportPlayerRevived();
-    }
-
-    internal void SetPendingProjectile(Monster target)
-    {
-        _pendingSkillTargets.Clear();
-        _pendingSkillTargets.Add((target, TargetGeneration));
-    }
-
-    public void SetPendingSkillDamage(List<Monster> targets)
-    {
-        _pendingSkillTargets.Clear();
-        foreach (var target in targets)
-            if (target != null && !_pendingSkillTargets.Contains((target, target.AllocGen)))
-                _pendingSkillTargets.Add((target, target.AllocGen));
     }
 
     // 실제 재생 중인 공격 클립의 이벤트와 예비 타이머가 같은 예약을 한 번만 소비한다.
@@ -451,7 +425,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
 
     private void HandleBasicCue(AnimationEvent cue, bool ranged)
     {
-        if (!_pendingBasic || cue == null || !cue.isFiredByAnimator || ranged != skillSystem.IsRanged ||
+        if (!_pendingBasic || cue == null || !cue.isFiredByAnimator || ranged != RangedCue ||
             cue.animatorClipInfo.clip != _pendingClip || Time.time + Time.deltaTime < _pendingImpactAt - .04f) return;
         ResolveBasicAttack(true);
     }
@@ -466,48 +440,11 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
         _pendingBasic = false;
         _pendingSet = default;
         _pendingClip = null;
-        if (_pendingLife != LifeGeneration || !set.IsCurrent)
-        {
-            _pendingSkillTargets.Clear();
-            return;
-        }
+        var skill = _pendingMotion;
+        _pendingMotion = null;
+        if (_pendingLife != LifeGeneration || !set.IsCurrent || skill == null) return;
         CombatDiagnostics.Record(fromAnimation ? "player-animation-cue" : "player-fallback", this, null);
-        if (skillSystem.IsRanged)
-        {
-            if (_pendingSkillTargets.Count == 0) return;
-            var (target, generation) = _pendingSkillTargets[0];
-            if (target != null && target.AllocGen == generation) target.Combatant.Tick(CombatMotion.NowUs);
-            if (serial != BasicAttackSerial || _pendingSkillTargets.Count == 0) return;
-            _pendingSkillTargets.Clear();
-            if (this != null && !Combatant.Health.IsDead && _pendingLife == LifeGeneration && set.IsCurrent &&
-                target != null && target.isActiveAndEnabled && !target.Combatant.Health.IsDead && target.AllocGen == generation)
-                skillSystem.HandleProjectileRelease(target, _pendingAttack, set);
-            return;
-        }
-
-        bool sounded = false;
-        for (int i = 0; i < _pendingSkillTargets.Count; i++)
-        {
-            if (!set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial) break;
-            var (monster, generation) = _pendingSkillTargets[i];
-            if (monster == null || !monster.isActiveAndEnabled || monster.Combatant.Health.IsDead ||
-                monster.AllocGen != generation) continue;
-            monster.Combatant.Tick(CombatMotion.NowUs);
-            if (this == null || !set.IsCurrent || _pendingLife != LifeGeneration || serial != BasicAttackSerial ||
-                i >= _pendingSkillTargets.Count) break;
-            if (monster == null || !monster.isActiveAndEnabled || monster.Combatant.Health.IsDead ||
-                monster.AllocGen != generation) continue;
-            if (!IsInMeleeReach(monster.targetPos, skillSystem.AttackRange + .1f, CombatMotion.MeleeImpactLane))
-            {
-                CombatDiagnostics.Record("player-melee-miss",this,monster);
-                continue;
-            }
-            CombatDiagnostics.Record("player-melee-hit",this,monster,skillSystem.GetSlotCooldown(0));
-            if (!sounded) { CombatAudio.PlayerImpact(this); sounded = true; }
-            if (!monster.TakeHit(_pendingAttack, out _) && serial == BasicAttackSerial && !Combatant.Health.IsDead)
-                SetAnimation(ePlayerAction.Idle);
-        }
-        if (serial == BasicAttackSerial) _pendingSkillTargets.Clear();
+        skill.OnMotion();
     }
 
     #endregion

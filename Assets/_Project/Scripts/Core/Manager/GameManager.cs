@@ -1,4 +1,4 @@
-﻿using Cysharp.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using KingdomIdle.OfflineRewards;
 using KingdomIdle.Balance;
 using KingdomIdle.CheckIn;
@@ -79,14 +79,14 @@ namespace Scripts.Core
             KingdomIdle.Balance.LocalProgression.AccountChanged -= ScheduleRewardSync;
             EconomyBatchProgression.SpendingFailed -= ShowGrowthFailure;
         }
-        private void ScheduleRewardSync() { _nextRewardSync = 0; Mailbox?.CheckAccount(); CheckIn?.CheckAccount(); }
+        private void ScheduleRewardSync() { if (NetworkManager.ContentStopped) return; _nextRewardSync = 0; Mailbox?.CheckAccount(); CheckIn?.CheckAccount(); }
         private void ShowGrowthFailure() => KingdomIdle.UGUI.UIManager.Instance?.ShowToast(EconomyBatchProgression.FailureMessage);
         private void OnApplicationPause(bool paused) { _rewardsPaused = paused; ScheduleRewardSync(); }
         // 출석은 포커스와 무관하게 확인하고 일시정지 중에만 쉰다. 우편 목록은 열린 패널에서만 갱신한다.
         private void OnApplicationFocus(bool focused) { ScheduleRewardSync(); }
         private void Update()
         {
-            if (_rewardsPaused || Time.unscaledTime < _nextRewardSync) return;
+            if (NetworkManager.ContentStopped || _rewardsPaused || Time.unscaledTime < _nextRewardSync) return;
             _nextRewardSync = Time.unscaledTime + 1f;
             var ui = KingdomIdle.UGUI.UIManager.Instance;
             var network = NetworkManager.Instance;
@@ -161,7 +161,7 @@ namespace Scripts.Core
             {
                 // 1프레임 대기해서 Start()까지 다 끝난 뒤 실행을 보장
                 await UniTask.NextFrame();
-                if (LoadManager.Instance == null)
+                if (NetworkManager.ContentStopped || LoadManager.Instance == null)
                     return;
                 if (scene.name == LoadManager.Instance.GetSceneName(eSceneType.main))
                 {

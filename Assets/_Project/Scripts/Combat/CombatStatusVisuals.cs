@@ -4,13 +4,21 @@ using UnityEngine;
 
 namespace KingdomIdle.Combat
 {
+    public enum SlowVisualKind
+    {
+        Generic = 0, // 기본 감속
+        Venom = 1,   // 독 안개
+        Void = 2,    // 공허 균열
+        Molten = 3   // 메테오 장판
+    }
+
     /// <summary>전투원이 보유한 효과만 표시하며 여기서 전투 시각을 진행시키지 않는다.</summary>
     [DefaultExecutionOrder(100), DisallowMultipleComponent]
     public sealed class CombatStatusVisuals : MonoBehaviour
     {
         Monster _monster;
         Player _player;
-        readonly SpriteRenderer[] _icons = new SpriteRenderer[4];
+        readonly SpriteRenderer[] _icons = new SpriteRenderer[5];
         public static void Ensure(Component actor)
         {
             var view = actor.GetComponent<CombatStatusVisuals>() ?? actor.gameObject.AddComponent<CombatStatusVisuals>();
@@ -27,7 +35,8 @@ namespace KingdomIdle.Combat
             var effects = _monster != null ? _monster.Combatant.Effects : _player.Combatant.Effects;
             bool stun = (effects.State & CombatState.Stun) != 0;
             var slowEffect = effects.Find(StatusType.Slow);
-            bool slow = slowEffect != null && slowEffect.Strength > 0;
+            bool slow = slowEffect != null;
+            bool poison = (effects.State & CombatState.Poison) != 0;
             bool taunt = _monster != null && _monster.HasTaunt;
             bool shield = _player != null && _player.Combatant.Health.ShieldHP > 0;
             Vector3 foot = _monster != null ? _monster.FootPosition : _player.VfxFootPosition;
@@ -41,7 +50,8 @@ namespace KingdomIdle.Combat
             Draw(1, slow, Frame(art.footRing, 12), foot + Vector3.up * .38f, slowColor, 1.1f, true);
             Draw(2, taunt, art.taunt, head + new Vector3(stun ? .32f : 0, .40f, 0), Color.white, .36f, false);
             Draw(3, shield, Frame(art.footRing, 12), foot + Vector3.up * .47f, new Color(.52f,.79f,1,.9f), 1.35f, true);
-            if (!stun && !slow && !taunt && !shield) enabled = false;
+            Draw(4, poison, Frame(art.footRing, 12), foot + Vector3.up * .28f, new Color(.55f,.93f,.24f,.9f), .85f, true);
+            if (!stun && !slow && !taunt && !shield && !poison) enabled = false;
         }
         static Sprite Frame(Sprite[] frames, float fps) => frames != null && frames.Length > 0 ? frames[(int)(Time.time * fps) % frames.Length] : null;
         void Draw(int slot, bool visible, Sprite sprite, Vector3 position, Color color, float width, bool ground)
@@ -50,7 +60,7 @@ namespace KingdomIdle.Combat
             if (!visible || sprite == null) { if (renderer != null) renderer.enabled = false; return; }
             if (renderer == null)
             {
-                var child = new GameObject(new[] { "Status_Stun", "Status_Slow", "Status_Taunt", "Status_Shield" }[slot]);
+                var child = new GameObject(new[] { "Status_Stun", "Status_Slow", "Status_Taunt", "Status_Shield", "Status_Poison" }[slot]);
                 child.transform.SetParent(transform, false);
                 renderer = _icons[slot] = child.AddComponent<SpriteRenderer>();
                 renderer.sortingLayerName = ground ? "Default" : "CombatVFX";

@@ -16,7 +16,7 @@ namespace KingdomIdle.Combat
         private Monster _owner;
         private Player _target;
         private int _ownerGeneration, _targetGeneration, _shownFrame = -1;
-        private AttackSnapshot _attack;
+        private MonsterAttackCast _attack;
         private CombatSet _set;
         private Vector2 _point;
         private float _elapsed;
@@ -26,7 +26,7 @@ namespace KingdomIdle.Combat
         private static void ResetPools() => Pools.Clear();
 
         internal static void Launch(ShamanTotemStrike prefab, Monster owner, Player target,
-            in AttackSnapshot attack, CombatSet set)
+            in MonsterAttackCast attack, CombatSet set)
         {
             if (prefab == null || owner == null || target == null || target.Combatant.Health.IsDead) return;
             if (!Pools.TryGetValue(prefab, out var pool)) Pools[prefab] = pool = new();
@@ -75,14 +75,14 @@ namespace KingdomIdle.Combat
                     _set.IsCurrent && _owner != null && _owner.AllocGen == _ownerGeneration;
                 if (valid && Vector2.Distance(_target.VfxFootPosition, _point) <= .55f)
                 {
-                    _target.TakeHit(_attack, out _);
+                    _attack.Apply(_owner, _target, _targetGeneration, _set);
                     CombatDiagnostics.Record("totem-hit", _owner, _target);
                 }
                 else if (_owner != null) CombatDiagnostics.Record("totem-miss", _owner, _target);
             }
             if (frame >= emerge.Length + idle.Length + crumble.Length)
             {
-                gameObject.SetActive(false); _owner = null; _target = null; _set = default;
+                gameObject.SetActive(false); _owner = null; _target = null; _attack = default; _set = default;
                 if (_prefab != null && Pools.TryGetValue(_prefab, out var pool)) pool.Push(this);
                 return;
             }

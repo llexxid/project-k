@@ -62,7 +62,7 @@ namespace KingdomIdle.Combat
 
         /// <summary>
         /// 이 인스턴스의 현재 스폰 세대. 외부에서 참조를 오래 들고 있다가 Release 할 때
-        /// (예: MonsterCCState 의 상태이상 연출) 이 값을 함께 캡처해 두면,
+        /// (예: 마탑 시전 종료 시 연출 정리) 이 값을 함께 캡처해 두면,
         /// 그 사이 풀에 반납→재사용된 인스턴스를 잘못 죽이는 사고를 막을 수 있다.
         /// </summary>
         public int SpawnGen => _spawnGen;

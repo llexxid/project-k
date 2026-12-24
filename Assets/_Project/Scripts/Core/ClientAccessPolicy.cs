@@ -3,14 +3,12 @@ using Newtonsoft.Json.Linq;
 
 namespace Scripts.Core
 {
-    public enum ClientAccessState { Allowed, Maintenance, UpdateRequired }
+    public enum ClientAccessState { Allowed, UpdateRequired }
 
     public sealed class ClientAccessPolicy
     {
         public const string TitleDataKey = "ClientAccessPolicy";
         public string MinimumVersion { get; private set; }
-        public bool Maintenance { get; private set; }
-        public string Message { get; private set; }
         public string UpdateUrl { get; private set; }
 
         public static ClientAccessPolicy Parse(string json)
@@ -20,24 +18,19 @@ namespace Scripts.Core
             var data = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             string minimum = ReadString(data, "minimumVersion", true);
             ParseVersion(minimum);
-            if (data["maintenance"]?.Type != JTokenType.Boolean)
-                throw new FormatException("maintenance must be a boolean.");
-            string message = ReadString(data, "message", false);
-            if (message.Length > 200) throw new FormatException("message must be at most 200 characters.");
             string url = ReadString(data, "updateUrl", false);
             if (url.Length > 0 && (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
                 uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) || !uri.IsWellFormedOriginalString()))
                 throw new FormatException("updateUrl must be an absolute HTTPS URL without credentials.");
             return new ClientAccessPolicy
             {
-                MinimumVersion = minimum, Maintenance = (bool)data["maintenance"], Message = message, UpdateUrl = url
+                MinimumVersion = minimum, UpdateUrl = url
             };
         }
 
         public ClientAccessState Evaluate(string installedVersion)
         {
             var installed = ParseVersion(installedVersion);
-            if (Maintenance) return ClientAccessState.Maintenance;
             if (installed >= ParseVersion(MinimumVersion)) return ClientAccessState.Allowed;
             if (UpdateUrl.Length == 0) throw new FormatException("An update URL is required for an outdated client.");
             return ClientAccessState.UpdateRequired;

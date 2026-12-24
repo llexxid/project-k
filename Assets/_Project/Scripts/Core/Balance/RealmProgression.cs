@@ -93,21 +93,25 @@ namespace KingdomIdle.Balance
 
         private static bool Unique(int[] ids, int empty) =>
             ids.Where(i => i != empty).Distinct().Count() == ids.Count(i => i != empty);
-        public static bool ValidPreset(RealmPresetDTO p, bool raid) =>
+        // 저장된 편성은 현재 접속한 채널의 목록이 바뀌어도 복원할 수 있어야 한다.
+        internal static bool StoredPreset(RealmPresetDTO p, bool raid) =>
             p?.Jobs?.Length == 3 && p.Jobs.All(j => j is 1 or 4 or 8 or 16 or 32) &&
             p.Equipment?.Length == 3 && p.Equipment.All(i => i >= 0) &&
             p.Equipment.Where(i => i != 0).Distinct().Count() == p.Equipment.Count(i => i != 0) &&
             p.Skills?.Length == (raid ? RaidSkillSlots : MageTowerManager.SlotCount) && Unique(p.Skills, -1) &&
-            p.Skills.All(i => i == -1 || MageSkillRules.IsAvailable(i)) &&
+            p.Skills.All(i => i == -1 || MageSkillRules.IsStoredId(i)) &&
             ValidLoadout(p.Relics);
+
+        public static bool ValidPreset(RealmPresetDTO p, bool raid) =>
+            StoredPreset(p, raid) && p.Skills.All(i => i == -1 || MageSkillRules.IsAvailable(i));
 
         private static bool ValidLoadout(int[] ids) => ids?.Length == 3 && Unique(ids, -1) && ids.All(i => i == -1 || Active(i));
         private static bool ValidModern(RealmStateDTO r)
         {
             if (!ValidLoadout(r.EquippedRelics) || r.EquippedRelics.Any(i => i >= 0 && r.Relics[i] <= 0) ||
                 r.RaidPresets?.Length != 3 || r.ReturnPresets?.Length != 3 ||
-                r.RaidPresets.Any(p => p != null && !ValidPreset(p, true)) ||
-                r.ReturnPresets.Any(p => p != null && !ValidPreset(p, false)) ||
+                r.RaidPresets.Any(p => p != null && !StoredPreset(p, true)) ||
+                r.ReturnPresets.Any(p => p != null && !StoredPreset(p, false)) ||
                 r.ReturnAppliedMilestone is < 0 or > 5 || r.ReturnPreset is < -1 or > 2 || r.ReturnPreset >= 0 && r.ReturnPresets[r.ReturnPreset] == null ||
                 r.RaidDamageTotal < 0 || r.RaidStartedUtc < 0 || r.Relics[Crown] != CrownGoals.Count(t => r.RaidDamageTotal >= t) ||
                 !Starts.Take(r.Relics[Crown] + 1).Contains(r.CycleStartStage)) return false;
@@ -228,6 +232,11 @@ namespace KingdomIdle.Balance
             if (s.PendingRealm is { } previous)
                 return previous.Kind == kind && previous.Target == target && previous.Count == count &&
                     (details == null || SamePayload(previous, details)) ? previous.Copy() : null;
+            // 원래 ID로 확인할 거래는 위에서 반환했다. 새 편성에만 현재 스킬 목록을 적용한다.
+            if (kind is SaveReturn or SaveRaid or StartRaid && !ValidPreset(details?.Preset, kind != SaveReturn))
+                return null;
+            if (kind == SelectReturn && target >= 0 && (target >= 3 || !ValidPreset(s.Realm.ReturnPresets[target], false)))
+                return null;
             var command = new RealmIntent
             {
                 Id = Guid.NewGuid().ToString("N"), Kind = kind, Target = target, Count = count,
@@ -260,7 +269,7 @@ namespace KingdomIdle.Balance
         {
             if (characters?.Count != 3 || equipment == null || tower?.Skills == null ||
                 tower.EquippedSkillIds?.Length != 5 || !Unique(tower.EquippedSkillIds, -1) ||
-                tower.EquippedSkillIds.Any(id => id != -1 && (!MageSkillRules.IsAvailable(id) ||
+                tower.EquippedSkillIds.Any(id => id != -1 && (!MageSkillRules.IsStoredId(id) ||
                     !tower.Skills.Any(skill => skill != null && skill.SkillId == id))) ||
                 characters.Any(c => c == null || c.Index is < 0 or > 2 || c.JobCode is not (1 or 4 or 8 or 16 or 32)) ||
                 characters.Select(c => c.Index).Distinct().Count() != 3) return false;

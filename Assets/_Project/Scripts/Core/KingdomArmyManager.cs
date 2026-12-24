@@ -18,7 +18,6 @@ namespace KingdomIdle.KingdomArmy
     {
         public static KingdomArmyManager Instance { get; private set; }
 
-        [SerializeField] private JobDatabase jobDatabase;
         [SerializeField] private EquipmentDatabase equipmentDatabase;
         [SerializeField] private int defaultFragmentCost = 40;
 
@@ -30,9 +29,12 @@ namespace KingdomIdle.KingdomArmy
             { "Elite_Mage",   "Mage"   },
         };
 
-        public JobDatabase JobDB => jobDatabase;
 #if UNITY_EDITOR || (REALM_DEVICE_QA && DEVELOPMENT_BUILD)
-        internal void SetReviewDatabase(JobDatabase database) => jobDatabase = database;
+        private JobDatabase _reviewDatabase;
+        internal void SetReviewDatabase(JobDatabase database) => _reviewDatabase = database;
+        public JobDatabase JobDB => _reviewDatabase != null ? _reviewDatabase : RemoteSkillContent.Jobs;
+#else
+        public JobDatabase JobDB => RemoteSkillContent.Jobs;
 #endif
         public EquipmentDatabase EquipDB => equipmentDatabase;
 
@@ -97,9 +99,9 @@ namespace KingdomIdle.KingdomArmy
         {
             if (player == null) return false;
             var changeJob = player.GetComponent<ChangeJob>();
-            if (changeJob == null || jobDatabase == null) return false;
+            if (changeJob == null || JobDB == null) return false;
 
-            int idx = jobDatabase.jobs.FindIndex(j => j.jobName == jobName);
+            int idx = JobDB.jobs.FindIndex(j => j.jobName == jobName);
             if (idx < 0) return false;
             return changeJob.IsJobUnlocked(idx);
         }

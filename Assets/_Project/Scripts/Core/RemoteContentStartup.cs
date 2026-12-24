@@ -1,12 +1,12 @@
 using System;
-using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using KingdomIdle.MageTower;
 using UnityEngine;
+using UnityEngine.Networking;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
-using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.ResourceManagement.ResourceProviders;
 
 namespace Scripts.Core
@@ -15,32 +15,32 @@ namespace Scripts.Core
     {
         private const string BadgeRoute = "/release_by_badge/";
         private const string EntryPath = "/entry_by_path/content/?path=";
-        private const string TestBadge = "latest";
-        private const string TestDeviceFile = "ccd-test-device";
         private const string RemoteLabel = "Remote";
 
         private static readonly SemaphoreSlim Preparation = new(1);
         private static ResourceLocatorInfo _catalogInfo;
-        private static string _badgeRoot;
-        private static string _badge;
+        private static string _manifestUrl;
+        internal static string LoadedChannel { get; private set; }
 
-        internal static async UniTask PrepareAsync(
+        internal static async UniTask<string> PrepareAsync(string channel,
             Func<long, UniTask> confirm, Action<long, long> progress, CancellationToken cancellationToken)
         {
-#if UNITY_EDITOR
-            if (Application.isEditor) return;
-#endif
             await Preparation.WaitAsync(cancellationToken);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                CheckChannel(LoadedChannel, channel);
                 if (_catalogInfo == null)
                 {
+                    // 로그아웃해도 Addressables의 초기화와 카탈로그는 프로세스에 남는다.
+                    LoadedChannel = channel;
+                    Addressables.InternalIdTransformFunc = location => BadgeUrl(location.InternalId, channel);
                     var locator = await Complete(Addressables.InitializeAsync(false), cancellationToken);
                     var info = Addressables.GetLocatorInfo(locator);
                     if (info == null || !info.CanUpdateContent)
                         throw new RemoteContentStartupException(true);
 
-                    ConfigureBadge(info.HashLocation.InternalId);
+                    _manifestUrl = ManifestUrl(info.HashLocation.InternalId, channel);
                     // 원격 카탈로그 해시가 없거나 비어 있으면 타이틀 화면에서 다시 시도할 수 있도록 오류를 전달한다.
                     if (info.HashLocation.Data is ProviderLoadRequestOptions options)
                         options.IgnoreFailures = false;
@@ -52,6 +52,8 @@ namespace Scripts.Core
                 {
                     bool updatingMain = updates.Contains(_catalogInfo.Locator.LocatorId);
                     string previousHash = _catalogInfo.LocalHash;
+                    // 새 카탈로그와 같은 내부 이름을 쓰는 이전 스킬 번들을 먼저 해제한다.
+                    if (updatingMain) RemoteSkillContent.Reset();
                     await Complete(Addressables.UpdateCatalogs(updates, false), cancellationToken);
                     // 갱신 도중 원격 해시가 사라지면 어드레서블이 로컬 카탈로그를 다시 사용할 수 있어 해시가 바뀌었는지 확인한다.
                     if (updatingMain && _catalogInfo.LocalHash == previousHash)
@@ -59,7 +61,7 @@ namespace Scripts.Core
                 }
 
                 long bytes = await Complete(Addressables.GetDownloadSizeAsync(RemoteLabel), cancellationToken, false);
-                Debug.Log($"[RemoteContent] badge={_badge} hash={_catalogInfo.LocalHash} downloadBytes={bytes}");
+                Debug.Log($"[RemoteContent] badge={channel} hash={_catalogInfo.LocalHash} downloadBytes={bytes}");
                 if (bytes > 0)
                 {
                     await confirm(bytes);
@@ -69,39 +71,47 @@ namespace Scripts.Core
                         throw new RemoteContentStartupException(false);
                 }
 
-                await Complete(Addressables.CleanBundleCache(), cancellationToken, false);
-                Debug.Log($"[RemoteContent] ready badge={_badge} hash={_catalogInfo.LocalHash}");
+                string hash = _catalogInfo.LocalHash;
+                await RemoteSkillContent.PrepareAsync(hash, cancellationToken);
+                if (!RemoteSkillContent.Ready) throw new RemoteContentStartupException(true);
+                using var request = UnityWebRequest.Get(_manifestUrl);
+                request.timeout = 20;
+                request.SetRequestHeader("Cache-Control", "no-cache");
+                await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken);
+                string version = ContentVersion.Read(request.downloadHandler.text, hash, MageSkillRules.RegisteredIds);
+                Debug.Log($"[RemoteContent] ready badge={channel} hash={hash} version={version}");
+                return version;
             }
             finally
             {
                 Preparation.Release();
             }
         }
-        
-        private static void ConfigureBadge(string hashUrl)
+
+        internal static void CheckChannel(string loaded, string channel)
         {
-            var endpoint = Regex.Match(hashUrl ?? string.Empty, @"\A(?<bucket>https://[^/?#]+/[^?#]+)" + BadgeRoute
-                + @"(?<badge>[^/?#]+)" + Regex.Escape(EntryPath));
-            if (!endpoint.Success || !hashUrl.EndsWith(".hash", StringComparison.Ordinal))
-                throw new RemoteContentStartupException(true);
-
-            _badge = endpoint.Groups["badge"].Value;
-            if (!File.Exists(Path.Combine(Application.persistentDataPath, TestDeviceFile))) return;
-
-            _badgeRoot = endpoint.Groups["bucket"].Value + BadgeRoute;
-            _badge = TestBadge;
-            Addressables.InternalIdTransformFunc = UseTestBadge;
+            if (channel is not ("Remote" or "Test")) throw new RemoteContentStartupException(true);
+            if (loaded != null && loaded != channel) throw new ChannelChangedException();
         }
 
-        private static string UseTestBadge(IResourceLocation location)
+        internal static string BadgeUrl(string id, string channel)
         {
-            string id = location.InternalId;
-            if (!id.StartsWith(_badgeRoot, StringComparison.Ordinal)) return id;
-            int entry = id.IndexOf(EntryPath, _badgeRoot.Length, StringComparison.Ordinal);
-            if (entry < 0) return id;
+            int route = id.IndexOf(BadgeRoute, StringComparison.Ordinal);
+            if (route < 0) return id;
+            int start = route + BadgeRoute.Length;
+            int entry = id.IndexOf(EntryPath, start, StringComparison.Ordinal);
+            if (entry <= start || !id.StartsWith("https://", StringComparison.Ordinal))
+                throw new RemoteContentStartupException(true);
+            return id.Substring(0, start) + channel + id.Substring(entry);
+        }
 
-            // 이전 카탈로그의 번들 주소에는 운영 배지가 남아 있을 수 있어 시험 배지로 바꾼다.
-            return _badgeRoot + TestBadge + id.Substring(entry);
+        internal static string ManifestUrl(string hashUrl, string channel)
+        {
+            string url = BadgeUrl(hashUrl, channel);
+            var endpoint = Regex.Match(url, @"\Ahttps://[^/?#]+/[^?#]+" + BadgeRoute + channel + Regex.Escape(EntryPath));
+            if (!endpoint.Success || !url.EndsWith(".hash", StringComparison.Ordinal))
+                throw new RemoteContentStartupException(true);
+            return endpoint.Value + ContentVersion.FileName;
         }
 
         private static async UniTask<T> Complete<T>(AsyncOperationHandle<T> handle, CancellationToken cancellationToken,
@@ -143,6 +153,8 @@ namespace Scripts.Core
             }
         }
     }
+
+    internal sealed class ChannelChangedException : Exception { }
 
     internal sealed class RemoteContentStartupException : Exception
     {

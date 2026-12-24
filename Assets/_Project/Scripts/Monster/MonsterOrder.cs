@@ -47,6 +47,9 @@ namespace Scripts.Monster
 
         public void ExecuteNode()
         {
+#if UNITY_EDITOR
+            if (SkillSandbox.Active) return;
+#endif
             if (IsAbort)
             {
                 return;

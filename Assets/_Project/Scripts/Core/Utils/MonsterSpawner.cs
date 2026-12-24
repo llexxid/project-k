@@ -88,8 +88,9 @@ namespace Scripts.Core.Utils
 		}
 
 
-		public void SpawnMonster(eMonsterType id, double ratio, Vector3 pos, Quaternion rotate, out Monster monster)
+		internal Monster AllocateMonster(eMonsterType id, Vector3 pos, Quaternion rotate, out MonsterInfo info)
 		{
+			info = default;
 			ObjectPool<Monster> pool;
 
 			// 기본 풀 존재 여부 확인
@@ -107,17 +108,20 @@ namespace Scripts.Core.Utils
 				else
 				{
 					CustomLogger.LogWarning("Requested monster was not found in the pool.");
-					monster = default;
-					return;
+					return null;
 				}
 			}
             
-			monster = pool.Alloc(pos, rotate);
-            
-            // 몬스터 태그 강제 설정 (PlayerDetection 인식 보장)
-            monster.tag = "Enemy";
+			info = GetMonsterInfo(id);
+			var monster = pool.Alloc(pos, rotate);
+			monster.tag = "Enemy";
+			return monster;
+		}
 
-			MonsterInfo info = GetMonsterInfo(id);
+		public void SpawnMonster(eMonsterType id, double ratio, Vector3 pos, Quaternion rotate, out Monster monster)
+		{
+			monster = AllocateMonster(id, pos, rotate, out var info);
+			if (monster == null) return;
 
 			// 배율을 적용해 몬스터 스탯 초기화
 			Monster.MonsterStat stat = new Monster.MonsterStat(
@@ -130,7 +134,6 @@ namespace Scripts.Core.Utils
 			monster.Exp = (long)info._exp;
 			monster.Ratio = ratio;
 			monster.Init(id, stat, info._dropTableNumber);
-			monster.gameObject.SetActive(true);
 			// 스탯 초기화가 끝난 뒤 현재 HP를 기준으로 Screen Space HP바를 연결합니다.
 			HpBarManager.Instance?.Bind(monster);
 			return;

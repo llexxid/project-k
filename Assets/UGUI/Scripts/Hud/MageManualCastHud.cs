@@ -168,8 +168,7 @@ namespace KingdomIdle.UGUI
             }
             bool bloom = manager.IsBloomEnabled(skill.id);
             float radius = skill.TargetRadius(bloom);
-            // Only the meteor impact uses an elliptical predicate; other aimable spells test world-plane circles.
-            float aspect = skill.spellKind == MageSpellKind.ArcaneVolley && bloom ? .65f : 1f;
+            float aspect = skill.ActionsFor(bloom)[0].groundAspect;
             var parent = (RectTransform)_aim.transform.parent;
             var canvas = parent.GetComponentInParent<Canvas>();
             var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;

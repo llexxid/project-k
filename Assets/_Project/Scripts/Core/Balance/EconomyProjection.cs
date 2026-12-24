@@ -19,18 +19,18 @@ namespace KingdomIdle.Balance
         public readonly bool Valid;
         internal readonly bool CycleRuby;
         private readonly Dictionary<eCurrency, long> _wallet;
-        private readonly int[] _mageLevels, _awakeningLevels, _fragments;
+        private readonly Dictionary<int, (int Enhance, int Awaken, int Fragments)> _mage;
         private readonly List<EquipmentSave> _inventory;
         private readonly Dictionary<long,int> _equipmentLevels;
         internal EquipmentSave FindEquipment(long? id) => id.HasValue ? _inventory?.Find(x => x.ServerInstanceId == id) : null;
-        public int Fragments(int skillId) => _fragments != null && MageSkillRules.IsAvailable(skillId) ? _fragments[skillId] : 0;
+        public int Fragments(int skillId) => _mage != null && _mage.TryGetValue(skillId, out var skill) ? skill.Fragments : 0;
         internal EconomyProjection(Dictionary<eCurrency, long> wallet, int attack, int health, int rubyGold, int rubyExp,
-            int[] mageLevels, int[] awakeningLevels, int[] fragments, bool valid, List<EquipmentSave> inventory, Dictionary<long,int> equipmentLevels, bool cycleRuby)
+            Dictionary<int, (int Enhance, int Awaken, int Fragments)> mage, bool valid, List<EquipmentSave> inventory, Dictionary<long,int> equipmentLevels, bool cycleRuby)
         {
             CycleRuby = cycleRuby;
             _wallet = wallet;
             AttackLevel = attack; HealthLevel = health; RubyGoldLevel = rubyGold; RubyExpLevel = rubyExp;
-            _mageLevels = mageLevels; _awakeningLevels = awakeningLevels; _fragments = fragments;
+            _mage = mage;
             Valid = valid; _inventory = inventory; _equipmentLevels = equipmentLevels;
         }
         public int Level(EconomyCommandKind kind, int? skillId = null, long? gearId = null) => kind switch
@@ -39,10 +39,9 @@ namespace KingdomIdle.Balance
             EconomyCommandKind.RubyGold => RubyGoldLevel, EconomyCommandKind.RubyExperience => RubyExpLevel,
             EconomyCommandKind.EquipmentEnhance when gearId.HasValue => _equipmentLevels != null && _equipmentLevels.TryGetValue(gearId.Value,out int level)
                 ? level : FindEquipment(gearId)?.Level ?? -1,
-            EconomyCommandKind.MageEnhance when _mageLevels != null && skillId.HasValue && MageSkillRules.IsAvailable(skillId.Value)
-                => _mageLevels[skillId.Value],
-            EconomyCommandKind.MageAwakening when _awakeningLevels != null && skillId.HasValue && MageSkillRules.IsAvailable(skillId.Value)
-                => _awakeningLevels[skillId.Value],
+            EconomyCommandKind.MageEnhance or EconomyCommandKind.MageAwakening
+                when skillId.HasValue && _mage != null && _mage.TryGetValue(skillId.Value, out var skill)
+                => kind == EconomyCommandKind.MageEnhance ? skill.Enhance : skill.Awaken,
             _ => -1
         };
     }
@@ -51,6 +50,7 @@ namespace KingdomIdle.Balance
     {
         internal static EconomyCommandDTO Quote(EconomyProjection p, EconomyCommandKind kind, int mode, int? skillId = null, long? gearId = null)
         {
+            if (skillId.HasValue && !MageSkillRules.IsAvailable(skillId.Value)) return null;
             int level = p.Level(kind, skillId, gearId);
             bool gold = kind == EconomyCommandKind.GoldAttack || kind == EconomyCommandKind.GoldHealth;
             if (!p.Valid || level < 0 || (kind == EconomyCommandKind.EquipmentEnhance) != gearId.HasValue ||
@@ -95,15 +95,12 @@ namespace KingdomIdle.Balance
         {
             var wallet = new Dictionary<eCurrency, long>(state.Wallet);
             Dictionary<long,int> equipmentLevels = null;
-            var mageLevels = new int[MageSkillRules.IdCapacity];
-            var awakenings = new int[mageLevels.Length];
-            var fragments = new int[mageLevels.Length];
-            for (int id = 0; id < mageLevels.Length; id++)
+            var mage = new Dictionary<int, (int Enhance, int Awaken, int Fragments)>(state.MageSkills.Count);
+            foreach (var pair in state.MageSkills)
             {
-                state.MageSkills.TryGetValue(id, out var skill);
-                mageLevels[id] = skill?.Enhance ?? -1;
-                awakenings[id] = skill?.Awaken ?? -1;
-                fragments[id] = skill?.Fragments ?? 0;
+                var skill = pair.Value;
+                if (skill != null && MageSkillRules.IsStoredId(pair.Key))
+                    mage.Add(pair.Key, (skill.Enhance, skill.Awaken, skill.Fragments));
             }
             int attack = state.AttackLevel, health = state.HealthLevel, rg = state.RubyGoldLevel, re = state.RubyExpLevel;
             bool valid = true;
@@ -176,7 +173,7 @@ namespace KingdomIdle.Balance
                         if (!any && !allowUnavailable) { valid = false; break; }
                         continue;
                     }
-                    var p = new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, true, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
+                    var p = new EconomyProjection(wallet, attack, health, rg, re, mage, true, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
                     int level = p.Level(command.Kind, command.SkillId, command.EquipmentInstanceId);
                     bool isGold = command.Kind == EconomyCommandKind.GoldAttack || command.Kind == EconomyCommandKind.GoldHealth;
                     if (level < 0 || level != command.ExpectedLevel ||
@@ -199,11 +196,21 @@ namespace KingdomIdle.Balance
                         case EconomyCommandKind.EquipmentEnhance:
                             (equipmentLevels ??= new Dictionary<long,int>())[command.EquipmentInstanceId.Value] = level + 1;
                             wallet[eCurrency.EquipmentStone] -= cost.Value; break;
-                        case EconomyCommandKind.MageEnhance: wallet[eCurrency.ArcaneKnowledge] -= cost.Value; mageLevels[command.SkillId.Value]++; break;
+                        case EconomyCommandKind.MageEnhance:
                         case EconomyCommandKind.MageAwakening:
                             int skillId = command.SkillId.Value;
-                            fragments[skillId] -= (int)cost.Value;
-                            awakenings[skillId]++;
+                            var projected = mage[skillId];
+                            if (command.Kind == EconomyCommandKind.MageEnhance)
+                            {
+                                wallet[eCurrency.ArcaneKnowledge] -= cost.Value;
+                                projected.Enhance++;
+                            }
+                            else
+                            {
+                                projected.Fragments -= (int)cost.Value;
+                                projected.Awaken++;
+                            }
+                            mage[skillId] = projected;
                             break;
                         default: valid = false; break;
                     }
@@ -211,7 +218,7 @@ namespace KingdomIdle.Balance
                 }
             }
             catch (OverflowException) { valid = false; }
-            return new EconomyProjection(wallet, attack, health, rg, re, mageLevels, awakenings, fragments, valid, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
+            return new EconomyProjection(wallet, attack, health, rg, re, mage, valid, state.Equipment, equipmentLevels, state.Realm?.Version >= 2);
         }
 
         private static bool TryProjectQuest(QuestRowDTO row, Dictionary<eCurrency, long> wallet, QuestGoldPreviewDTO gold,

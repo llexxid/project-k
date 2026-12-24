@@ -15,6 +15,9 @@ namespace KingdomIdle.Balance
     {
         public static Dictionary<string, object> Run()
         {
+#if UNITY_EDITOR
+            using var registry = new KingdomIdle.MageTower.MageSkillAcceptance.RegistryScope();
+#endif
             using var session = LocalProgression.BeginTestSession();
             var checks = new List<string>();
             void Check(bool condition, string description)

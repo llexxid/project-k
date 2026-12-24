@@ -148,7 +148,7 @@ namespace KingdomIdle.Balance
             if (quest == null) return 0;
             if (!quest.IsRepeatable && state.CompletedQuests.Contains(quest.QuestId)) return quest.RequiredCount;
             if (quest.IsRepeatable && state.PendingQuests.ContainsKey(Key(quest, state))) return quest.RequiredCount;
-            return QuestProgressEvaluator.Evaluate(quest, state, QuestCatalog.Instance, EquipmentRarity);
+            return QuestProgressEvaluator.Evaluate(quest, state, QuestCatalog.Instance, EquipmentRarity, MageTower.MageSkillRules.IsAvailable);
         }
 
         /// <summary>순서에 의존하지 않고 명시 체인의 첫 미수령 가이드를 반환한다.</summary>

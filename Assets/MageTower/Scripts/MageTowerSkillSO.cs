@@ -1,107 +1,83 @@
-using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Serialization;
+using KingdomIdle.Combat;
+using KingdomIdle.Balance;
 
 namespace KingdomIdle.MageTower
 {
-    public enum MageSpellKind { Lightning = 0, IceSpike = 1, FireTornado = 2, ArcaneVolley = 3, VenomMist = 4, StoneSeal = 5, Sanctuary = 7, Meteor = 8, VoidRift = 9 }
-    [CreateAssetMenu(menuName = "KingdomIdle/MageTower/Skill", fileName = "MageTowerSkill_New")]
-    public class MageTowerSkillSO : ScriptableObject
+    public enum MageSpellKind { Lightning = 0, IceSpike = 1, FireTornado = 2, ArcaneVolley = 3, VenomMist = 4, StoneSeal = 5, Sanctuary = 7, VoidRift = 9 }
+
+    public class MageTowerSkillSO : SkillSO
     {
-        public int id;
+        public const int IdOffset = 3000;
+        public override int SkillId => IdOffset + id;
+        public SkillAction[] bloomActions = System.Array.Empty<SkillAction>();
+        public MageTowerGrowthSO growth;
+        public MageGrowthRates GrowthRates => growth != null ? growth.rates : MageGrowthRates.Default;
+        [Min(1)] public int awakeningHitPeriod = 4;
+        [Min(0)] public int awakeningHitIncrease = 1;
         public string nameEng;
-        [FormerlySerializedAs("skillName")]
-        public string nameKor;
-        public Sprite icon;
         public Sprite bloomIcon;
-        public bool SupportsBloom => spellKind != MageSpellKind.VoidRift && spellKind != MageSpellKind.FireTornado;
+        public bool SupportsBloom => spellKind is not (MageSpellKind.VoidRift or MageSpellKind.FireTornado);
         public Sprite DisplayIcon(bool bloom) => bloom && SupportsBloom && bloomIcon != null ? bloomIcon : icon;
         public string DisplayName(bool bloom) => bloom && SupportsBloom && bloomName != "미정" ? bloomName : nameKor;
-        public bool CanAim => spellKind != MageSpellKind.IceSpike && spellKind != MageSpellKind.ArcaneVolley;
-        public bool CanAimWithBloom(bool bloom) => CanAim || (spellKind == MageSpellKind.ArcaneVolley && bloom);
-        public const float VoidPullRadiusMultiplier = 1.5f;
-        public float PullRadius => radius * VoidPullRadiusMultiplier;
-        public float TargetRadius(bool bloom) => spellKind == MageSpellKind.Lightning
-            ? bloom ? bloomRadius : radius + MageSkillRules.LightningScatterRadius
-            : spellKind == MageSpellKind.ArcaneVolley && bloom ? bloomRadius
-            : spellKind == MageSpellKind.VoidRift ? PullRadius : radius;
-        public float baseCooldown;
+        public SkillAction[] ActionsFor(bool bloom) => bloom && SupportsBloom && bloomActions.Length > 0 ? bloomActions : actions;
+        public decimal Coefficient(bool bloom) => bloom && SupportsBloom && bloomActions.Length == 0 ? 1.15m : 1m;
+        public bool CanAim => CanAimWithBloom(false);
+        public bool CanAimWithBloom(bool bloom) => ActionsFor(bloom).Length > 0 &&
+            ActionsFor(bloom)[0].target is not (SkillTarget.Enemy or SkillTarget.RandomPoint);
+        public float TargetRadius(bool bloom)
+        {
+            float reach = 0;
+            foreach (var action in ActionsFor(bloom))
+                reach = Mathf.Max(reach, action.radius + action.scatterRadius);
+            return reach;
+        }
         public int maxEnhanceLevel = 100;
         public int maxAwakeningLevel = 10;
-        public GameObject prefab;
 
         [Header("Catalog")]
-        public MageSpellKind spellKind;
-        [TextArea(2, 5)] public string description;
         [Min(0)] public float basePower;
         [Tooltip("일반 공격 스킬 치명타 확률 (%)")] public float criticalChance = 10f;
         [Tooltip("개화 시 전체 치명타 확률 (%)")] public float bloomCriticalChance = 20f;
         [Tooltip("치명타 피해 (%)")] public float criticalDamage = 150f;
-        [Min(1)] public int baseHits = 3;
-        [Min(.05f)] public float radius = .5f;
-        [Min(.05f)] public float duration = 1f;
-        [Min(.05f)] public float tickInterval = .5f;
-        [Min(0)] public float controlDuration;
-        [Range(0, .8f)] public float slowFraction;
-        [Min(0)] public float secondaryPowerRatio;
-        [Min(1)] public int maxTargets = 6;
-        public GameObject castingPrefab;
-        public GameObject secondaryPrefab;
 
         [Header("Bloom · Awakening 10")]
         public string bloomName = "미정";
         [TextArea(2, 5)] public string bloomDescription;
         [Min(1)] public float bloomCooldownMultiplier = 1f;
-        [Min(1)] public float bloomPowerMultiplier = 1.15f;
-        [Min(0)] public float bloomAreaPowerMultiplier = .5f;
-        [Min(0)] public float bloomControlDuration = 2f;
-        [Min(1)] public int bloomMaxTargets = 10;
-        [Min(.05f)] public float bloomRadius = 2.1f;
-        [Min(.05f)] public float scatterRadius = 3f;
-        [Min(.05f)] public float bloomDuration = 3.5f;
-        [Min(.05f)] public float bloomGroundRadius = 1.25f;
-        [Min(.05f)] public float bloomTickInterval = .5f;
-        [Range(0, .8f)] public float bloomSlowFraction = .6f;
-        public GameObject bloomPrefab;
-        public GameObject bloomCastingPrefab;
-        public GameObject bloomSecondaryPrefab;
-        public bool IsHealing => spellKind == MageSpellKind.Sanctuary;
+        public bool IsHealing => condition == CastCondition.InjuredAlly;
         public float CriticalChanceFor(bool bloom) => IsHealing ? 0f : bloom && SupportsBloom ? bloomCriticalChance : criticalChance;
+
+        // 레이드의 고정 시뮬레이션과 연출도 별도 직렬화 없이 같은 행동 데이터를 읽는다.
+        public MageSpellKind spellKind => (MageSpellKind)id;
+        public float BaseDamage => basePower;
+        private SkillAction Primary => actions.Length > 0 ? actions[0] : null;
+        private SkillAction Finisher => System.Array.Find(actions, a => a.timing == ActionTiming.End);
+        private SkillAction Bloom => SupportsBloom && bloomActions.Length > 0 ? bloomActions[0] : null;
+        private SkillAction BloomField => SupportsBloom ? System.Array.Find(bloomActions,
+            a => a.timing == ActionTiming.Impact && a.delivery == Delivery.Area && a.prefab != null) : null;
+        private static float Multiplier(SkillAction action, int index = 0) =>
+            action != null && action.effects.Length > index ? action.effects[index].value / 100f : 0f;
+        public GameObject prefab => Primary?.prefab;
+        public GameObject castingPrefab => Primary?.castPrefab;
+        public GameObject secondaryPrefab => Primary?.impactPrefab ?? Finisher?.prefab;
+        public float radius => Primary?.radius ?? 0;
+        public float tickInterval => Primary?.interval ?? 0;
+        public float scatterRadius => Primary?.scatterRadius ?? 0;
+        public float secondaryPowerRatio => Multiplier(Finisher);
+        public GameObject bloomPrefab => Bloom?.prefab;
+        public GameObject bloomCastingPrefab => Bloom?.castPrefab;
+        public GameObject bloomSecondaryPrefab => Bloom?.impactPrefab ?? BloomField?.prefab;
+        public float bloomRadius => Bloom?.radius ?? radius;
+        public float bloomPowerMultiplier => Bloom != null ? Multiplier(Bloom) : (float)Coefficient(true);
+        public float bloomAreaPowerMultiplier => IsHealing ? Multiplier(Bloom, 1) : Multiplier(BloomField);
+        public float bloomDuration => BloomField?.duration ?? 0;
+        public float bloomTickInterval => BloomField?.interval ?? tickInterval;
 
         [Header("SFX")]
         [Tooltip("스킬 발동 시 1회 재생되는 SFX 이름 (eSFXType 항목과 정확히 일치해야 함)")]
         public string sfxName;
         [Tooltip("스킬 지속 동안 루프 재생되는 SFX 이름 (지속형 스킬 전용)")]
         public string sfxLoopName;
-
-        [SerializeField]
-        private List<SkillEffect> effects = new List<SkillEffect>();
-
-        /// <summary>
-        /// 첫 번째로 매칭되는 T 타입 이펙트를 반환한다. 없으면 null.
-        /// 리스트가 1~3개로 작으므로 선형 순회로 충분.
-        /// </summary>
-        public T GetEffect<T>() where T : SkillEffect
-        {
-            for (int i = 0; i < effects.Count; i++)
-            {
-                if (effects[i] is T typed)
-                    return typed;
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// DamageEffect의 baseDamage를 반환. 하위 호환용 프로퍼티.
-        /// </summary>
-        public float BaseDamage
-        {
-            get
-            {
-                if (basePower > 0) return basePower;
-                var dmg = GetEffect<DamageEffect>();
-                return dmg != null ? dmg.baseDamage : 0f;
-            }
-        }
     }
 }

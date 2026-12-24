@@ -25,17 +25,18 @@ namespace KingdomIdle.Combat
             SpriteRenderer Icon(Component owner,string name)=>owner.GetComponentsInChildren<SpriteRenderer>(true).FirstOrDefault(r=>r.name=="Status_"+name);
             bool Visible(Component owner,string name)=>Icon(owner,name)!=null && Icon(owner,name).enabled;
             var monster=CombatMotion.Monsters.Where(m=>m!=null&&!m.Combatant.Health.IsDead).OrderByDescending(m=>m.Combatant.Stats.Final.MaxHP).First();
-            bool Speed(float factor) => monster.Combatant.Stats.Permanent.MoveSpeed > 0 &&
-                Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Permanent.MoveSpeed * factor);
+            bool Speed(float factor) => monster.Combatant.Stats.Profile.MoveSpeed > 0 &&
+                Mathf.Approximately(monster.Combatant.Stats.Final.MoveSpeed, monster.Combatant.Stats.Profile.MoveSpeed * factor);
             var party=CombatMotion.Players.Where(p=>p!=null&&!p.Combatant.Health.IsDead).OrderBy(p=>p.PlayerIndex).ToArray();
             var player=party[0];
             foreach(var p in party)p.playerOrder.InterruptBT();
             foreach(var m in CombatMotion.Monsters)m.InterruptBehaviourTree();
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,1.6f,.25f,slowStyle:SlowVisualKind.Venom);
-            MonsterCCState.Apply(monster,CrowdControlKind.Stun,.55f,0);
-            var cc=monster.GetComponent<MonsterCCState>();
+            monster.AdvanceCombat();
             var effects=monster.Combatant.Effects;
+            var venom = new EffectContext(0, strength: .25m, style: (int)SlowVisualKind.Venom);
+            long venomId = effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 1600000, .25m), venom);
+            effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 550000), new EffectContext(0));
             yield return null;yield return null;
             Check((effects.State & CombatState.Stun)!=0&&Speed(.75f),"Stun and venom movement penalty apply together");
             Check(Visible(monster,"Stun")&&Visible(monster,"Slow"),"Independent stun and slow visuals coexist");
@@ -55,20 +56,32 @@ namespace KingdomIdle.Combat
                 Mathf.Abs(report.indicatorMovementX-report.actorMovementX)<.01f,"Sustained indicator follows movement");
             capture?.Invoke("status-stun-venom");
             yield return new WaitForSeconds(.7f);
-            Check((effects.State & CombatState.Stun)==0 && !Visible(monster,"Stun") && Visible(monster,"Slow"),"Stun visual expires while longer slow remains");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,.35f,.4f,slowStyle:SlowVisualKind.Void);
+            // 만료 상태는 대기 직후 기록하고, 아이콘은 해당 프레임의 LateUpdate가 끝난 뒤 확인한다.
+            bool stunExpiredWithSlow = (effects.State & CombatState.Stun) == 0 &&
+                effects.Find(StatusType.Slow) != null && Speed(.75f);
+            yield return null;
+            Check(!Visible(monster,"Stun") && Visible(monster,"Slow") && stunExpiredWithSlow,"Stun visual expires while longer slow remains");
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 9, 1, 350000, .4m),
+                new EffectContext(0, strength: .4m, style: (int)SlowVisualKind.Void));
             yield return null;yield return null;
             Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Void&&Speed(.6f),"Stronger void slow wins without multiplying slows");
             yield return new WaitForSeconds(.45f);
             Check(effects.Find(StatusType.Slow)?.Style==(int)SlowVisualKind.Venom&&Speed(.75f),"Original venom slow and color resume after stronger slow expires");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,.7f,.25f,slowStyle:SlowVisualKind.Venom);
+            monster.AdvanceCombat();
+            long renewed = effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 700000, .25m), venom);
             yield return new WaitForSeconds(.4f);
-            Check(Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
+            Check(renewed == 0 && effects.Find(StatusType.Slow)?.InstanceId == venomId &&
+                Visible(monster,"Slow"),"Reapplication extends active visual without restarting it");
             yield return new WaitForSeconds(.4f);
-            Check(!cc.enabled&&Speed(1f)&&!Visible(monster,"Slow"),"Final slow expiry restores speed and removes ring");
-            Check(monster.TryTaunt(player),"Taunt acquires first living owner");
-            player.GrantShield(100,.6f);
-            MonsterCCState.Apply(monster,CrowdControlKind.Stun,2,0);
+            bool slowExpired = effects.Find(StatusType.Slow) == null && Speed(1f);
+            yield return null;
+            Check(!Visible(monster,"Slow") && slowExpired,"Final slow expiry restores speed and removes ring");
+            Check(monster.TryTaunt(player, CombatCoreAcceptance.Taunt),"Taunt acquires first living owner");
+            player.Combatant.Tick(CombatMotion.NowUs);
+            player.Combatant.Effects.Apply(CombatCoreAcceptance.Shield(100, 600000), new EffectContext(player.PlayerIndex, player.LifeGeneration));
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Stun(EffectSource.MageTower, 5, 1, 2000000), new EffectContext(0));
             yield return null;yield return null;
             Check(Visible(monster,"Taunt")&&Visible(player,"Shield"),"Taunt and protective shield states have live indicators");
             Check(Vector3.Distance(Icon(monster,"Taunt").transform.position,Icon(monster,"Stun").transform.position)>.4f,"Coexisting overhead indicators do not overlap");
@@ -76,8 +89,10 @@ namespace KingdomIdle.Combat
             Check(player.Combatant.Health.ShieldHP==60&&Mathf.Approximately(hp,player.Combatant.Health.Ratio),"Shield absorbs actual incoming damage");
             capture?.Invoke("status-taunt-shield");
             yield return new WaitForSeconds(.7f);
-            Check(player.Combatant.Health.ShieldHP==0&&!Visible(player,"Shield"),"Shield timeout removes its visual");
-            var heal=MageTowerManager.Instance.GetSkillById(7).secondaryPrefab;
+            bool shieldExpired = player.Combatant.Health.ShieldHP == 0;
+            yield return null;
+            Check(!Visible(player,"Shield") && shieldExpired,"Shield timeout removes its visual");
+            var heal=MageTowerManager.Instance.GetSkillById(7).ActionsFor(false)[0].impactPrefab;
             var effect=PooledSpellVfx.Spawn(heal,player.VfxFootPosition,2,player.transform,player.VfxFootPosition-player.transform.position);
             player.transform.position+=new Vector3(.25f,.1f,0);
             yield return null;yield return null;
@@ -89,10 +104,16 @@ namespace KingdomIdle.Combat
             Check(!monster.HasTaunt&&!Visible(monster,"Taunt"),"Taunt owner death clears its indicator");
             Check(!effect.gameObject.activeSelf,"Healing visual releases on recipient death");
             player.Revive();
+            // 부활로 재개된 AI가 풀 재사용 검사 중 새 도발을 걸지 않도록 한다.
+            player.playerOrder.InterruptBT();
             Check(!monster.HasTaunt,"Revival cannot restore stale taunt ownership");
-            MonsterCCState.Apply(monster,CrowdControlKind.Slow,10,.25f);
+            monster.AdvanceCombat();
+            effects.Apply(StatusEffectDefinition.Slow(EffectSource.MageTower, 4, 1, 10000000, .25m), venom);
             monster.gameObject.SetActive(false);monster.gameObject.SetActive(true);
             yield return null;yield return null;
+            Check(player._am.GetCurrentAnimatorClipInfo(0).Any(c =>
+                c.clip.name.IndexOf("Idle", StringComparison.OrdinalIgnoreCase) >= 0),
+                "Revival before deactivation returns the animator to idle");
             Check((effects.State & CombatState.Stun)==0&&effects.Find(StatusType.Slow)==null&&!Visible(monster,"Stun")&&!Visible(monster,"Slow")&&!Visible(monster,"Taunt"),"Pool disable/reuse clears every persistent status visual");
             report.count=report.checks.Count;report.passed=report.failed.Count==0;completed(report);
         }

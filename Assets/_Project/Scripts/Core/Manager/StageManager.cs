@@ -140,7 +140,7 @@ namespace Scripts.Core.Manager
         /// <summary>선택 UI의 명시적 이동만 처리한다. 자동 도전 설정·클리어·보상에는 관여하지 않는다.</summary>
         public bool TryMoveToMainStage(eStage target)
         {
-            if (_currentState != eStageRunState.Running || CurrentDefinition?.Type != eStageType.Main ||
+            if (NetworkManager.ContentStopped || _currentState != eStageRunState.Running || CurrentDefinition?.Type != eStageType.Main ||
                 LocalProgression.State.PendingReincarnation || StageParser.GetStageType(target) != eStageType.Main ||
                 (long)target > (long)CycleFrontierStage || !TryGetStageDefinition(target, out var definition) || !definition.Enabled) return false;
             if (target == CurrentStage) return true;
@@ -240,9 +240,17 @@ namespace Scripts.Core.Manager
 			Destroy(this);
 			return;
 		}
-		/// <summary>보스 제한 시간과 패배 팝업 선택 제한 시간을 갱신한다.</summary>
-		private void Update()
+        internal void StopForContent()
         {
+            _currentState = eStageRunState.None;
+            _token?.Cancel();
+            enabled = false;
+        }
+
+        /// <summary>보스 제한 시간과 패배 팝업 선택 제한 시간을 갱신한다.</summary>
+        private void Update()
+        {
+            if (NetworkManager.ContentStopped) return;
             PumpHuntRetry();
             RetryDungeonRequest();
             if (_pauseForRaid || _pauseForRealm) return;
@@ -323,7 +331,7 @@ namespace Scripts.Core.Manager
         }
 
         private bool OwnsStageLoading(GameplayLoading.Scope loading, CancellationTokenSource token) => this != null &&
-            loading != null && loading.IsCurrent && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token);
+            !NetworkManager.ContentStopped && loading != null && loading.IsCurrent && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token);
 
 		#region 외부 접근 메서드
 
@@ -391,7 +399,7 @@ namespace Scripts.Core.Manager
 
 		public bool TryEnterDungeon(eStage stage)
 		{
-			if (RubyProgression.IsBusy || RealmProgression.IsBusy || _pauseForRealm || _pauseForRaid ||
+			if (NetworkManager.ContentStopped || RubyProgression.IsBusy || RealmProgression.IsBusy || _pauseForRealm || _pauseForRaid ||
                 _mainStageRequestPending || _currentState != eStageRunState.Running ||
 			    _currentSession?.Definition.Type != eStageType.Main)
 			{
@@ -409,7 +417,7 @@ namespace Scripts.Core.Manager
 		}
 		public void ReturnToMainStage()
 		{
-			if (RubyProgression.IsBusy || _dungeonRequestPending || StageParser.GetStageType(_currentStage) == eStageType.Main || _currentState == eStageRunState.Transitioning) return;
+			if (NetworkManager.ContentStopped || RubyProgression.IsBusy || _dungeonRequestPending || StageParser.GetStageType(_currentStage) == eStageType.Main || _currentState == eStageRunState.Transitioning) return;
             if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
             {
                 ExitServerDungeon(ReturnToMainStage);
@@ -470,6 +478,7 @@ namespace Scripts.Core.Manager
 		/// </summary>
         public void BeginStage(eStage stage)
         {
+			if (NetworkManager.ContentStopped) return;
 			ResetHuntTransport();
 			SendHuntResultLoop(_token.Token).Forget();
 			if (ResumePendingMainCompletion()) return;
@@ -545,6 +554,7 @@ namespace Scripts.Core.Manager
 
         private void StartPreparedStage(StageDefinition definition, bool speculative = false)
         {
+            if (NetworkManager.ContentStopped) return;
             var loading = _stageLoading;
             var token = _token;
 			if (!BindMainWaveRun(definition, speculative)) return;
@@ -588,7 +598,7 @@ namespace Scripts.Core.Manager
         private bool TransitionStage(eStage target, float presentAfter = 0f)
 		{
 			Debug.Log($"{target}");
-			if (RubyProgression.IsBusy || _huntSyncFailed || _mainStageRequestPending || _onHuntsSettled != null || _dungeonRequestPending || _currentState == eStageRunState.Transitioning) return false;
+			if (NetworkManager.ContentStopped || RubyProgression.IsBusy || _huntSyncFailed || _mainStageRequestPending || _onHuntsSettled != null || _dungeonRequestPending || _currentState == eStageRunState.Transitioning) return false;
 			
 			if (!_provider.TryGet(target, out StageDefinition definition))
 			{ 
@@ -701,7 +711,7 @@ namespace Scripts.Core.Manager
 		}
 		public void HandleRuleResult(StageSession session, StageRuleResult result)
 		{
-			if (session != _currentSession)
+			if (NetworkManager.ContentStopped || session != _currentSession)
 				return;
 
 			switch (result.Action)
@@ -818,6 +828,7 @@ var definition = _currentSession?.Definition;
 
 		public void ContinueDungeon()
 		{
+			if (NetworkManager.ContentStopped) return;
 			if (_currentState != eStageRunState.ResultPending)
 				return;
 
@@ -967,7 +978,7 @@ var definition = _currentSession?.Definition;
 
 		private void HandleBattleStarted(StageSession session)
 		{
-			if (session != _currentSession)
+			if (NetworkManager.ContentStopped || session != _currentSession)
 				return;
 
             if (_repeatFadeActive) return;
@@ -986,7 +997,7 @@ var definition = _currentSession?.Definition;
 
 		private void HandleResultAccepted(StageSession session, StageRuleResult result)
 		{
-			if (session != _currentSession)
+			if (NetworkManager.ContentStopped || session != _currentSession)
 				return;
 
 			_bossTimerActive = false;
@@ -995,7 +1006,7 @@ var definition = _currentSession?.Definition;
 
 		private void HandleActionSequenceFailed(StageSession session, Exception exception)
 		{
-			if (session != _currentSession)
+			if (NetworkManager.ContentStopped || session != _currentSession)
 				return;
 
             EndStageLoading();

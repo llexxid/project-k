@@ -4,10 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using KingdomIdle.Balance;
-using KingdomIdle.Gacha;
 using KingdomIdle.Combat;
-using Scripts.Core.Manager;
-using Scripts.Monster;
+using KingdomIdle.Gacha;
 using Newtonsoft.Json;
 using UnityEngine;
 
@@ -15,6 +13,135 @@ namespace KingdomIdle.MageTower
 {
     public static class MageSkillAcceptance
     {
+#if UNITY_EDITOR
+        // 타이틀을 거치지 않는 검사에서만 목록을 준비하고, 다른 검사의 등록 상태를 보존한다.
+        internal sealed class RegistryScope : IDisposable
+        {
+            private readonly IReadOnlyList<MageTowerSkillSO> _previous = MageSkillRules.RegisteredSkills;
+
+            public RegistryScope()
+            {
+                if (_previous.Count == 0) MageSkillRules.Bind(Scripts.Core.RemoteSkillContent.EditorRegistry.skills);
+            }
+
+            public void Dispose()
+            {
+                if (ReferenceEquals(_previous, MageSkillRules.RegisteredSkills)) return;
+                if (_previous.Count == 0) MageSkillRules.Clear();
+                else MageSkillRules.Bind(_previous);
+            }
+        }
+
+        // 계정 전환과 네트워크가 없는 Edit Mode 등록 검사. Run()의 실거래 검사와 분리한다.
+        public static object RunRegistry()
+        {
+            if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Edit Mode only");
+            var registry = UnityEditor.AssetDatabase.LoadAssetAtPath<MageTowerSkillRegistrySO>("Assets/MageTower/SO/MageTowerSkillList.asset");
+            var previous = MageSkillRules.RegisteredSkills;
+            var temporary = new List<MageTowerSkillSO>();
+            MageTowerSkillSO Create(int id)
+            {
+                var skill = ScriptableObject.CreateInstance<MageTowerSkillSO>();
+                temporary.Add(skill);
+                skill.id = id;
+                return skill;
+            }
+            void Require(bool condition, string label)
+            {
+                if (!condition) throw new InvalidOperationException("Mage registry: " + label);
+            }
+            try
+            {
+                MageSkillRules.Bind(registry.skills);
+                Require(MageSkillRules.RegisteredIds.SequenceEqual(registry.skills.Select(s => s.id)), "live order");
+                CheckForms(registry.skills, Require);
+                var legacy = new[] { 0, 1, 2, 3, 4, 5, 7, 9 }.Select(Create).ToList();
+                MageSkillRules.Bind(legacy);
+                Require(MageSkillRules.IsStoredId(6) && MageSkillRules.IsStoredId(8) && !MageSkillRules.IsStoredId(-1) &&
+                    !MageSkillRules.IsStoredId(1000) && !MageSkillRules.IsAvailable(10), "storage and roster are separate");
+                var trial = legacy.Concat(new[] { Create(10), Create(32), Create(999) }).ToList();
+                MageSkillRules.Bind(trial);
+                var table = UnityEditor.AssetDatabase.LoadAssetAtPath<GachaTableSO>("Assets/Gacha/SO/GachaTable_MageTowerSkill.asset");
+                var before = UnityEditor.EditorJsonUtility.ToJson(table);
+                var preview = KingdomIdle.UGUI.GachaPanelController.PreviewRewards(table, MageSkillRules.RegisteredSkills);
+                var draws = preview.Where(entry => entry.rewardType == eGachaRewardType.Skill).ToArray();
+                Require(draws.Select(entry => entry.skillId).SequenceEqual(MageSkillRules.RegisteredIds) &&
+                    draws.All(entry => entry.weight > 0 && entry.weight == draws[0].weight) &&
+                    Mathf.Abs(draws.Sum(entry => entry.weight) / preview.Sum(entry => entry.weight) - .5f) < .0001f &&
+                    UnityEditor.EditorJsonUtility.ToJson(table) == before, "equal preview odds without editing source");
+                var state = new ProgressionState();
+                QuestEconomy.Migrate(state);
+                for (int ticket = 0; ticket < trial.Count; ticket++)
+                {
+                    var skill = MageSkillRules.SelectSkill(trial, ticket);
+                    Require(skill.SkillId == 3000 + skill.id && MageSkillRules.RegisteredIds[ticket] == skill.id &&
+                        MageSkillRules.Find(skill.id) == skill, "ticket " + ticket);
+                    MageTowerManager.Grant(state, skill.id, MageSkillRules.DuplicateFragments);
+                    MageTowerManager.Grant(state, skill.id, MageSkillRules.DuplicateFragments);
+                    Require(state.MageSkills[skill.id].Fragments == MageSkillRules.DuplicateFragments, "duplicate " + skill.id);
+                }
+                Require(!MageSkillRules.ValidateRoster(Array.Empty<MageTowerSkillSO>()) &&
+                    !MageSkillRules.ValidateRoster(trial.Concat(new MageTowerSkillSO[] { null }).ToList()), "empty or missing");
+                foreach (int id in new[] { -1, 6, 8, 32, 1000 })
+                    Require(!MageSkillRules.ValidateRoster(trial.Concat(new[] { Create(id) }).ToList()), "invalid or duplicate " + id);
+                for (int id = 0; id < 3; id++)
+                    Require(!MageSkillRules.ValidateRoster(trial.Where(s => s.id != id).ToList()), "missing stage reward " + id);
+                state.MageSlots[0] = 999;
+                state.MageSlots[1] = 32;
+                state.MageSlots[2] = 10;
+                state.MageSkills[999].Spent = 85;
+                state.MageSkills[999].Enhance = 7;
+                state.MageSkills[999].Awaken = 10;
+                state.MageSkills[999].BloomEnabled = true;
+                MageSkillRules.Bind(legacy);
+                foreach (int id in new[] { -1, 6, 8, 10, 31, 32, 999, 1000 })
+                {
+                    Require(!MageSkillRules.IsAvailable(id), "unregistered " + id);
+                    MageTowerManager.Grant(state, id, MageSkillRules.DuplicateFragments);
+                }
+                LocalProgression.Validate(state);
+                var snapshot = MageSkillStateSnapshot.Capture(state);
+                var stored = snapshot.skills.Single(s => s.id == 999);
+                Require(snapshot.equippedSkillIds.SequenceEqual(new[] { 999,32,10,-1,-1 }) && snapshot.skills.Length == trial.Count &&
+                    snapshot.skills.All(s => s.fragments == MageSkillRules.DuplicateFragments) && stored.enhance == 7 &&
+                    stored.awakening == 10 && stored.bloomEnabled && stored.knowledgeSpent == 85, "stored, inactive and unchanged");
+                return new { passed = true, live = registry.skills.Count, tickets = trial.Count };
+            }
+            finally
+            {
+                if (previous.Count == 0) MageSkillRules.Clear();
+                else MageSkillRules.Bind(previous);
+                foreach (var skill in temporary) UnityEngine.Object.DestroyImmediate(skill);
+            }
+        }
+#endif
+
+        private static void CheckForms(IReadOnlyList<MageTowerSkillSO> skills, Action<bool, string> check)
+        {
+            foreach (var skill in skills.Where(s => s.id < 10))
+            {
+                check((skill.DisplayIcon(true) != skill.DisplayIcon(false)) == skill.SupportsBloom,
+                    "Distinct icon only for supported bloom: " + skill.id);
+                if (skill.id is 2 or 9)
+                    check(!skill.SupportsBloom && skill.DisplayName(true) == skill.nameKor &&
+                        skill.ActionsFor(true) == skill.actions && skill.Coefficient(true) == 1m &&
+                        skill.CriticalChanceFor(true) == skill.criticalChance &&
+                        MageSkillRules.Cooldown(skill, 10, true) == MageSkillRules.Cooldown(skill, 10, false) &&
+                        MageSkillRules.SingleTargetPowerUnits(skill, 10, true) == MageSkillRules.SingleTargetPowerUnits(skill, 10, false),
+                        "Stale bloom cannot change fire tornado or void rift: " + skill.id);
+                if (skill.id != 7) continue;
+                var dawn = skill.ActionsFor(true).Single();
+                check(skill.IsHealing && skill.SupportsBloom && skill.DisplayName(true) == "새벽의 성역" &&
+                    dawn.target == SkillTarget.Ally && dawn.maxTargets == 2 && dawn.prefab && dawn.impactPrefab &&
+                    dawn.delay == MageSkillRules.DawnWindup && dawn.interval == .7f &&
+                    dawn.effects.All(e => e.kind == SkillEffectKind.Heal) &&
+                    dawn.effects.Select(e => e.value).SequenceEqual(new[] { 110f, 55f }) &&
+                    skill.bloomPowerMultiplier == 1.1f && skill.bloomAreaPowerMultiplier == .55f &&
+                    MageSkillRules.HitCount(skill, 10, true) == 8 && MageSkillRules.SingleTargetPowerUnits(skill, 10, true) == 0,
+                    "Dawn sanctuary wingbeats and two healing coefficients");
+            }
+        }
+
         public static object Run()
         {
             var checks = new List<string>();
@@ -22,7 +149,7 @@ namespace KingdomIdle.MageTower
             var mage = MageTowerManager.Instance;
             Check(mage != null && GachaManager.Instance != null, "Live managers available");
             var skills = mage.GetAllSkills();
-            Check(MageSkillRules.ValidateRoster(skills), "Eight stable IDs, retired IDs excluded");
+            Check(MageSkillRules.ValidateRoster(skills), "Registered IDs, required stage rewards and retired exclusions");
             Check(mage.GetSkillById(6) == null && !mage.Equip(0,6), "Retired skill cannot be found or equipped");
             Check(mage.GetSkillById(8) == null && !mage.Equip(0,8), "Standalone meteor cannot be found or equipped");
             Check(skills.All(s=>s.IsHealing
@@ -30,27 +157,25 @@ namespace KingdomIdle.MageTower
                 : s.CriticalChanceFor(false)==s.criticalChance && s.CriticalChanceFor(true)==(s.SupportsBloom ? s.bloomCriticalChance : s.criticalChance)),
                 "Active form selects its own critical chance and healing never rolls");
             var rift = mage.GetSkillById(9);
-            Check(Mathf.Approximately(rift.PullRadius, rift.radius * 1.5f) && Mathf.Approximately(rift.TargetRadius(false), rift.PullRadius), "Void suction and aiming radius extend fifty percent beyond damage rim");
-            var counts = new int[MageSkillRules.IdCapacity];
-            for (int ticket=0; ticket<skills.Count; ticket++) counts[MageSkillRules.SelectSkill(skills, ticket).id]++;
-            Check(counts.SequenceEqual(new[] {1,1,1,1,1,1,0,1,0,1}), "Exhaustive conditional draw partition and stable IDs");
-            Check(skills.All(s=>s.icon!=null && s.prefab!=null && s.basePower>0 && s.baseCooldown>0), "Every skill has art and usable base parameters");
-            Check(skills[0].bloomCooldownMultiplier==2 && skills[1].bloomControlDuration==0, "Authored lightning cooldown; ice bloom does not stun");
-            Check(skills.Where(s=>s.id==4 || s.id==5).All(s=>s.bloomName=="미정" && Mathf.Approximately(s.bloomPowerMultiplier,1.15f)), "Unfinished bloom identities remain explicit with modest coefficient");
-            var fire = mage.GetSkillById(2);
-            Check(!fire.SupportsBloom && !rift.SupportsBloom && !mage.IsBloomEnabled(2) && !mage.IsBloomEnabled(9) &&
-                fire.TargetRadius(true)==fire.radius && fire.DisplayName(true)==fire.nameKor &&
-                MageSkillRules.SingleTargetPowerUnits(fire, 10, true)==MageSkillRules.SingleTargetPowerUnits(fire, 10, false),
-                "Fire tornado and void rift retain only the base form, even for stale bloom saves");
-            var dawn = mage.GetSkillById(7);
-            Check(dawn.SupportsBloom && dawn.bloomName!="미정" && dawn.DisplayName(false)==dawn.nameKor &&
-                dawn.bloomIcon!=null && dawn.bloomIcon!=dawn.icon && dawn.bloomPrefab!=null && dawn.bloomSecondaryPrefab!=null &&
-                Mathf.Approximately(dawn.bloomPowerMultiplier,1.1f) && Mathf.Approximately(dawn.bloomAreaPowerMultiplier,.55f),
-                "Dawn sanctuary identity and both healing coefficients");
+            var pull = rift.actions.Single(a => a.effects.Any(e => e.kind == SkillEffectKind.Pull));
+            var rim = rift.actions.Single(a => a.timing == ActionTiming.Periodic && a.effects.Any(e => e.kind == SkillEffectKind.Damage));
+            Check(Mathf.Approximately(pull.radius, rim.radius * 1.5f) && Mathf.Approximately(rift.TargetRadius(false), pull.radius), "Void suction and aiming radius extend fifty percent beyond damage rim");
+            Check(Enumerable.Range(0, skills.Count).Select(ticket => MageSkillRules.SelectSkill(skills, ticket).id)
+                .SequenceEqual(MageSkillRules.RegisteredIds), "Every registered ID occupies one ticket");
+            Check(skills.All(s=>s.icon!=null && s.actions.Length>0 && s.baseCooldown>0), "Every skill has art and usable base parameters");
+            Check(mage.GetSkillById(0).bloomCooldownMultiplier==2 && !mage.GetSkillById(1).ActionsFor(true).SelectMany(a => a.effects)
+                .Any(e => e.kind == SkillEffectKind.Status && e.status && e.status.status == StatusType.Stun), "Authored lightning cooldown; ice bloom does not stun");
+            Check(skills.Where(s=>s.id is 4 or 5).All(s=>s.bloomName=="미정" && s.Coefficient(true) == 1.15m), "Unfinished bloom identities remain explicit with modest coefficient");
+            Check(!mage.IsBloomEnabled(2) && !mage.IsBloomEnabled(9), "Fire tornado and void rift retain only the base form");
+            CheckForms(skills, Check);
             var starfall = mage.GetSkillById(3);
-            Check(starfall.bloomName=="메테오" && starfall.bloomPrefab!=null && starfall.bloomSecondaryPrefab!=null && starfall.bloomSlowFraction==.6f && starfall.bloomDuration==3.5f, "Meteor bloom art and field contract");
+            var meteor = starfall.ActionsFor(true);
+            Check(starfall.bloomName == "메테오" && meteor.Any(a => a.delivery == Delivery.Fall && a.prefab) &&
+                meteor.Any(a => a.delivery == Delivery.Area && a.prefab && a.duration == 3.5f) &&
+                meteor.Any(a => !a.continuous && a.count == 35 && a.interval == .1f && a.duration == 3.5f && a.effects.Any(e =>
+                    e.kind == SkillEffectKind.Status && e.endWithArea && e.duration == .2f && e.status && e.status.status == StatusType.Slow &&
+                    e.actions.Any(t => t.kind == EffectActionKind.Stat && t.stat == CombatStat.MoveSpeed && Mathf.Approximately(t.value, -60f)))), "Meteor bloom art and field contract");
             Check(!starfall.CanAimWithBloom(false) && starfall.CanAimWithBloom(true), "Only meteor bloom supports ground dragging");
-            foreach (var skill in skills) Check((!skill.SupportsBloom || skill.bloomIcon!=null) && (skill.DisplayIcon(true)!=skill.DisplayIcon(false))==skill.SupportsBloom, "Distinct bloom icon: "+skill.id);
             var merge = new ProgressionState();
             QuestEconomy.Migrate(merge);
             merge.MageSkills[3]=new MageSave{Enhance=4,Awaken=3,Fragments=10,Spent=43};
@@ -81,10 +206,10 @@ namespace KingdomIdle.MageTower
             bool rejected=false;try { LocalProgression.Validate(draft); } catch (InvalidDataException) { rejected=true; }
             Check(rejected, "Locked bloom is rejected in snapshots");
             draft.MageSkills[9].Awaken=10; LocalProgression.Validate(draft);
-            draft.MageSkills[10]=new MageSave();
+            draft.MageSkills[1000]=new MageSave();
             rejected=false;try { LocalProgression.Validate(draft); } catch (InvalidDataException) { rejected=true; }
-            Check(rejected, "Unknown future skill ID requires a catalog migration");
-            draft.MageSkills.Remove(10); draft.MageSkills[9].Fragments=70000;
+            Check(rejected, "ID 1000 exceeds the account storage range");
+            draft.MageSkills.Remove(1000); draft.MageSkills[9].Fragments=70000;
             var export=MageSkillStateSnapshot.Capture(draft);
             Check(export.skills.Single(s=>s.id==9).fragments==70000 && export.skills.Single(s=>s.id==9).bloomEnabled, "Versioned export preserves large fragment counts and bloom");
             rejected=false;try { MageTowerSkillCode.Pack(9,10,0,70000); } catch(ArgumentOutOfRangeException) { rejected=true; }
@@ -138,7 +263,7 @@ namespace KingdomIdle.MageTower
             {
                 UnityEngine.Random.InitState(9162026);
                 var before=LocalProgression.State.MageSkills.ToDictionary(p=>p.Key,p=>p.Value.Fragments);
-                var expected=new int[10]; long knowledge=0; int skillRewards=0;
+                var expected=skills.ToDictionary(s => s.id, _ => 0); long knowledge=0; int skillRewards=0;
                 for(int batch=0;batch<20;batch++)
                 {
                     bool received=false;

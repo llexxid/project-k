@@ -87,50 +87,40 @@ namespace KingdomIdle.UGUI
             var so = mgr.GetSkillById(_skillId);
             if (so == null) { Hide(); return; }
 
-            if (_view.titleLabel != null) _view.titleLabel.text = so.DisplayName(mgr.IsBloomEnabled(_skillId));
+            bool owned = mgr.IsOwned(_skillId);
+            int aLv = owned ? mgr.GetAwakeningLevel(_skillId) : 0;
+            bool bloomEnabled = owned && mgr.IsBloomEnabled(_skillId);
+            float effCd = MageSkillRules.Cooldown(so, aLv, bloomEnabled);
+            if (_view.titleLabel != null) _view.titleLabel.text = so.DisplayName(bloomEnabled);
             if (_view.stateLabel != null)
             {
                 _view.stateLabel.text = mgr.IsEquipped(_skillId) ? "장착 중" : mgr.IsOwned(_skillId) ? "보유" : "미보유";
                 _view.stateLabel.color = MageSkillPresentation.Accent;
             }
-            if (_view.descriptionLabel != null) _view.descriptionLabel.text = MageSkillPresentation.Description(so, mgr.IsBloomEnabled(_skillId));
 
             if (_view.icon != null)
             {
-                if (so.icon != null)
-                {
-                    _view.icon.sprite = so.DisplayIcon(mgr.IsBloomEnabled(_skillId));
-                    _view.icon.enabled = true;
-                }
-                else
-                {
-                    _view.icon.sprite = null;
-                    _view.icon.enabled = false;
-                }
+                var icon = so.DisplayIcon(bloomEnabled);
+                _view.icon.sprite = icon;
+                _view.icon.enabled = icon != null;
             }
-
-            int aLv = mgr.GetAwakeningLevel(_skillId);
             RefreshPower(mgr, so);
-            float effCd = mgr.GetEffectiveCooldown(_skillId);
 
             string powerLabel = so.IsHealing ? "회복" : "피해";
-            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 {powerLabel} {NumberNotation.Format(so.BaseDamage)}";
+            if (_view.lblBaseDmg != null) _view.lblBaseDmg.text = $"기본 {powerLabel} {NumberNotation.Format(so.basePower)}";
             if (_view.lblBaseCd != null) _view.lblBaseCd.text = $"기본 쿨타임 {so.baseCooldown:0.##}초";
             if (_view.lblEffCd != null) _view.lblEffCd.text = $"현재 쿨타임 {effCd:0.##}초";
 
             RefreshEnhancement(mgr, so);
 
-            if (_view.awakeningEffects != null) _view.awakeningEffects.text = MageSkillPresentation.AwakeningEffects(so, aLv, mgr.IsBloomEnabled(_skillId));
+            if (_view.awakeningEffects != null) _view.awakeningEffects.text = MageSkillPresentation.AwakeningEffects(so, aLv, bloomEnabled);
             // awaken
             if (_view.lblAwkLevel != null) _view.lblAwkLevel.text = $"각성 {aLv} / {so.maxAwakeningLevel}";
             RefreshAwakening(mgr, so);
 
             bool bloomUnlocked = mgr.IsBloomUnlocked(_skillId);
-            bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
             if (_view.bloomTitle) _view.bloomTitle.transform.parent.gameObject.SetActive(so.SupportsBloom);
             if (_view.bloomTitle) _view.bloomTitle.text = !so.SupportsBloom ? "" : so.bloomName == "미정" ? "개화" : so.bloomName;
-            if (_view.bloomDescription) _view.bloomDescription.text = !so.SupportsBloom ? "" : so.bloomName == "미정"
-                ? $"피해 +{so.bloomPowerMultiplier - 1:0%}" : so.bloomDescription;
             if (_view.bloomStatus) _view.bloomStatus.text = bloomUnlocked && bloomEnabled ? "개화 중" : "";
             if (_view.btnBloom)
             {
@@ -157,18 +147,24 @@ namespace KingdomIdle.UGUI
         private static void RefreshPower(MageTowerManager mgr, MageTowerSkillSO so)
         {
             _displayedInputs = MageSkillPresentation.PowerInputs(mgr);
-            int eLv = mgr.GetEnhanceLevel(_skillId);
-            int aLv = mgr.GetAwakeningLevel(_skillId);
-            bool bloomEnabled = mgr.IsBloomEnabled(_skillId);
-            long castPower = MageTowerManager.CastPower(so, eLv, aLv, _displayedInputs.attack);
+            bool owned = mgr.IsOwned(_skillId);
+            int eLv = owned ? mgr.GetEnhanceLevel(_skillId) : 0;
+            int aLv = owned ? mgr.GetAwakeningLevel(_skillId) : 0;
+            bool bloomEnabled = owned && mgr.IsBloomEnabled(_skillId);
+            long partyAttack = owned ? _displayedInputs.attack : 0;
+            long castPower = owned ? MageTowerManager.CastPower(so, eLv, aLv, partyAttack) : MageSkillRules.Power(so, 0, 0, 0);
+            if (_view.descriptionLabel != null)
+                _view.descriptionLabel.text = SkillDescription.Format(so, bloomEnabled, eLv, aLv, partyAttack);
+            if (_view.bloomDescription != null)
+                _view.bloomDescription.text = so.SupportsBloom ? SkillDescription.Format(so, true, eLv, aLv, partyAttack) : "";
             if (_view.lblEffDmg != null)
             {
                 string critical = so.IsHealing ? "" :
                     $"\n치명타 확률 {so.CriticalChanceFor(bloomEnabled):0.##}% · 치명타 피해 {so.criticalDamage:0.##}%";
-                _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, castPower, bloomEnabled) +
-                    $"\n왕국군 공격력 {BalanceMath.MageAttackCoefficient((long)so.BaseDamage, eLv, aLv):P1} 반영" + critical;
+                _view.lblEffDmg.text = MageSkillPresentation.EffectivePower(so, castPower, bloomEnabled, owned) +
+                    (owned ? $"\n왕국군 공격력 {MageSkillRules.AttackCoefficient(so, eLv, aLv):P1} 반영" : "\n미보유 · 기본 위력 기준") + critical;
             }
-            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, bloomEnabled, _displayedInputs.attack);
+            if (_view.nextAwakening != null) _view.nextAwakening.text = MageSkillPresentation.NextAwakening(so, eLv, aLv, bloomEnabled, partyAttack, owned);
         }
 
         private static void RefreshEnhancement(MageTowerManager mgr, MageTowerSkillSO so)
