@@ -37,8 +37,6 @@ namespace KingdomIdle.UGUI.Editor
 
                 if (gameManager.GetComponent<SceneRoutingBridge>() == null)
                     gameManager.AddComponent<SceneRoutingBridge>();
-                if (gameManager.GetComponent<LoadingOverlayBridge>() == null)
-                    gameManager.AddComponent<LoadingOverlayBridge>();
             }
             else
             {
@@ -83,11 +81,8 @@ namespace KingdomIdle.UGUI.Editor
             {
                 var routing = gameManager.GetComponent<SceneRoutingBridge>();
                 if (routing != null) UnityEngine.Object.DestroyImmediate(routing);
-                var loading = gameManager.GetComponent<LoadingOverlayBridge>();
-                if (loading != null) UnityEngine.Object.DestroyImmediate(loading);
 
                 AddComponentByName(gameManager, "KingdomIdle.UIToolkit.UITKSceneRoutingBridge");
-                AddComponentByName(gameManager, "KingdomIdle.UIToolkit.UITKLoadingOverlayBridge");
             }
 
             // 3) UITK 루트 재활성화

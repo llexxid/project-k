@@ -20,30 +20,75 @@ public sealed class StageBackgroundController : MonoBehaviour
 
     public async UniTask<bool> ApplyAsync(StageDefinition definition, StageDatabaseSO database)
     {
+        using var pending = Prepare(definition, database);
+        await pending.Handle.Task;
+        return pending.Apply();
+    }
+
+    internal PendingBackground Prepare(StageDefinition definition, StageDatabaseSO database)
+    {
         int request = ++_request;
         string pool = definition.Encounter.EnvironmentPoolId;
         var choices = new List<StageEnvironmentPreset>();
         foreach (var item in database.EnvironmentPresets) if (item.PoolId == pool && item.Weight > 0) choices.Add(item);
         if (choices.Count == 0) throw new InvalidOperationException("Empty stage environment pool: " + pool);
         var selected = ChoosePreset(pool, choices);
-        var pending = Addressables.LoadAssetAsync<GameObject>(selected.PresetId);
-        bool adopted = false;
-        try
+        return new PendingBackground(this, request, pool, selected.PresetId);
+    }
+
+    internal sealed class PendingBackground : IDisposable
+    {
+        private readonly StageBackgroundController _owner;
+        private readonly int _request;
+        private readonly string _pool, _preset;
+        internal AsyncOperationHandle<GameObject> Handle { get; private set; }
+
+        internal PendingBackground(StageBackgroundController owner, int request, string pool, string preset)
         {
-            var prefab = await pending.Task;
-            if (this == null || request != _request) return false;
-            if (prefab == null) throw new InvalidOperationException("Stage environment load failed: " + selected.PresetId);
-            var next = Instantiate(prefab, transform, false);
-            next.name = selected.PresetId;
-            if (_instance != null) { _instance.SetActive(false); Destroy(_instance); }
-            if (_handle.IsValid()) Addressables.Release(_handle);
-            _instance = next; _handle = pending; adopted = true;
-            foreach (var background in _legacyBackgrounds) if (background != null) background.SetActive(false);
-            _previous[pool] = selected.PresetId;
-            CurrentPoolId = pool; CurrentPresetId = selected.PresetId;
+            _owner = owner;
+            _request = request;
+            _pool = pool;
+            _preset = preset;
+            Handle = Addressables.LoadAssetAsync<GameObject>(preset);
+        }
+
+        internal bool IsCurrent => _owner != null && _owner.isActiveAndEnabled && _owner._request == _request && Handle.IsValid();
+
+        internal bool IsReady
+        {
+            get
+            {
+                if (!Handle.IsDone) return false;
+                if (Handle.Status != AsyncOperationStatus.Succeeded || Handle.Result == null)
+                    throw new InvalidOperationException("Stage environment load failed: " + _preset, Handle.OperationException);
+                return true;
+            }
+        }
+
+        internal bool Apply()
+        {
+            if (!IsCurrent || !IsReady) return false;
+            var next = Instantiate(Handle.Result, _owner.transform, false);
+            next.name = _preset;
+            var previous = _owner._instance;
+            var oldHandle = _owner._handle;
+            _owner._instance = next;
+            _owner._handle = Handle;
+            Handle = default;
+            if (previous != null) { previous.SetActive(false); Destroy(previous); }
+            if (oldHandle.IsValid()) Addressables.Release(oldHandle);
+            foreach (var background in _owner._legacyBackgrounds) if (background != null) background.SetActive(false);
+            _owner._previous[_pool] = _preset;
+            _owner.CurrentPoolId = _pool;
+            _owner.CurrentPresetId = _preset;
             return true;
         }
-        finally { if (!adopted && pending.IsValid()) Addressables.Release(pending); }
+
+        public void Dispose()
+        {
+            if (Handle.IsValid()) Addressables.Release(Handle);
+            Handle = default;
+        }
     }
 
     private StageEnvironmentPreset ChoosePreset(string pool, List<StageEnvironmentPreset> choices)

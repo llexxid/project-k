@@ -23,9 +23,8 @@ public class ChangeJob : MonoBehaviour
         _player = GetComponent<Player>();
         _spriteRenderer = GetComponent<SpriteRenderer>();
     }
-    /// <summary>안내용 가드: 보스 웨이브·던전에서는 전직 버튼을 막는다. 최종 판정은 서버다(던전 진행 중 1025, 메인 사냥 중은 허용).</summary>
-    public static bool CanQueueChange => StageManager.Instance == null || StageManager.Instance.CurrentDefinition == null ||
-        (StageManager.Instance.CurrentDefinition.Type == eStageType.Main && !StageManager.Instance.IsBossWave);
+    // 전장 교체 중 세션이 비어도 서버가 승인한 던전 회차가 남아 있으면 무기 해제 전에 막는다.
+    public static bool CanQueueChange => !LocalProgression.IsReady || LocalProgression.State.ActiveDungeon == null;
     public bool IsJobUnlocked(int index)
     {
         var data = jobDatabase.GetJob(index);

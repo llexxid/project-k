@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using UnityEngine;
 
@@ -32,6 +31,8 @@ namespace Scripts.Core.Utils
             go.transform.SetParent(transform);
 
             _fadeRenderer = go.AddComponent<SpriteRenderer>();
+            // 레이어가 정렬 순서보다 우선하므로 몸체와 투사체까지 덮는 전투 최상단에 둔다.
+            _fadeRenderer.sortingLayerName = "CombatVFX";
             _fadeRenderer.sortingOrder = 30000;
 
             var tex = new Texture2D(1, 1);
@@ -71,86 +72,56 @@ namespace Scripts.Core.Utils
             HpBarManager.Instance?.SetBattlefieldOpacity(1f - _alpha);
         }
 
+        internal int Revision { get; private set; }
+
+        private void CancelFade()
+        {
+            Revision++;
+            StopAllCoroutines();
+            _fading = false;
+        }
+
+        private void OnDisable() => CancelFade();
+
         public bool IsFading => _fading;
         public bool IsDark => _alpha >= 1f;
 
         public void SetDark()
         {
+            CancelFade();
             _alpha = 1f;
             ApplyAlpha();
         }
 
         public void SetClear()
         {
+            CancelFade();
             _alpha = 0f;
             ApplyAlpha();
         }
 
-        public void FadeOut(float duration, Action onComplete = null)
+        internal void FadeOut() => FadeTo(1f);
+        internal void FadeIn() => FadeTo(0f);
+
+        private void FadeTo(float target)
         {
-            StopAllCoroutines();
-            StartCoroutine(FadeRoutine(_alpha, 1f, duration, onComplete));
+            CancelFade();
+            StartCoroutine(FadeRoutine(_alpha, target));
         }
 
-        public void FadeIn(float duration, Action onComplete = null)
-        {
-            StopAllCoroutines();
-            StartCoroutine(FadeRoutine(1f, 0f, duration, onComplete));
-        }
-
-        public void FadeOutIn(float outDuration, float inDuration, Action onDark = null, Action onComplete = null)
-        {
-            StopAllCoroutines();
-            StartCoroutine(FadeOutInRoutine(outDuration, inDuration, onDark, onComplete));
-        }
-
-        private IEnumerator FadeRoutine(float from, float to, float duration, Action onComplete)
+        private IEnumerator FadeRoutine(float from, float to)
         {
             _fading = true;
-            float t = 0f;
-            while (t < duration)
+            double start = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - start < GameplayLoading.FadeSeconds)
             {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(from, to, t / duration);
+                _alpha = Mathf.Lerp(from, to, (float)(Time.realtimeSinceStartupAsDouble - start) / GameplayLoading.FadeSeconds);
                 ApplyAlpha();
                 yield return null;
             }
             _alpha = to;
             ApplyAlpha();
             _fading = false;
-            onComplete?.Invoke();
-        }
-
-        private IEnumerator FadeOutInRoutine(float outDur, float inDur, Action onDark, Action onComplete)
-        {
-            _fading = true;
-
-            float t = 0f;
-            while (t < outDur)
-            {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(0f, 1f, t / outDur);
-                ApplyAlpha();
-                yield return null;
-            }
-            _alpha = 1f;
-            ApplyAlpha();
-
-            onDark?.Invoke();
-
-            t = 0f;
-            while (t < inDur)
-            {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(1f, 0f, t / inDur);
-                ApplyAlpha();
-                yield return null;
-            }
-            _alpha = 0f;
-            ApplyAlpha();
-
-            _fading = false;
-            onComplete?.Invoke();
         }
 
         private void OnDestroy()

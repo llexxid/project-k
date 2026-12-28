@@ -684,7 +684,6 @@ GameObject:
   - component: {fileID: 2134808533}
   - component: {fileID: 2134808535}
   - component: {fileID: 2134808537}
-  - component: {fileID: 2134808536}
   - component: {fileID: 2134808538}
   m_Layer: 0
   m_Name: GameManager
@@ -807,19 +806,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   _database: {fileID: 11400000, guid: 0cabf66954ae3c2448ff5eba03efac0c, type: 2}
   _dropTable: {fileID: 11400000, guid: 6713f77879bf6084abc02ae0e053a7cf, type: 2}
---- !u!114 &2134808536
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2134808522}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4495cdc8c9f64de4ba0c04668b0fa42c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  loadingText: Loading...
 --- !u!114 &2134808537
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -11,9 +11,10 @@ namespace Scripts.Core.Manager
     public partial class StageManager
     {
         private Action<bool> _onHuntsSettled;
-        private float _beforeHuntSettlement;
+        private bool _pauseForHunt;
         private bool _huntSyncFailed, _dungeonRequestPending;
         private Action _retryDungeon;
+        private const float WaitForHuntRelease = -1f;
         private float _retryDungeonAt;
         private long _dungeonGeneration;
         private bool _economyHuntFlushPending;
@@ -21,10 +22,9 @@ namespace Scripts.Core.Manager
         /// <summary>전투를 멈추고 기존 처치·클리어 응답까지 기다린다. 실패하면 후속 거래를 실행하지 않는다.</summary>
         public bool FlushPendingHunts(Action<bool> onDone)
         {
-            if (_onHuntsSettled != null || _huntSyncFailed || _huntsHeld || onDone == null ||
+            if (HuntSettlementBusy || _huntSyncFailed || onDone == null ||
                 NetworkManager.Instance == null || !NetworkManager.Instance.IsGameDataReady) return false;
-            _beforeHuntSettlement = Time.timeScale;
-            Time.timeScale = 0;
+            PauseMainBattle(ref _pauseForHunt, true);
             _onHuntsSettled = onDone;
             if (EconomyBatchProgression.Available)
             {
@@ -55,19 +55,31 @@ namespace Scripts.Core.Manager
         private void FinishHuntSettlement(bool success)
         {
             var callback = _onHuntsSettled;
-            if (callback == null) return;
             _onHuntsSettled = null;
-            Time.timeScale = _beforeHuntSettlement;
-            callback(success);
+            PauseMainBattle(ref _pauseForHunt, false);
+            callback?.Invoke(success);
+        }
+
+        private void FailHuntSettlement()
+        {
+            // 던전 요청은 정산 콜백에서 로딩 소유권을 확인한 뒤 대기를 해제한다.
+            var loading = _stageLoading;
+            _huntSyncFailed = true;
+            FinishHuntSettlement(false);
+            if (_currentState != eStageRunState.Transitioning && ReferenceEquals(_stageLoading, loading)) EndStageLoading();
+            Time.timeScale = 0f;
         }
 
         private bool IsCurrentDungeonRequest => this != null && !NetworkManager.ContentStopped && _dungeonRequestPending &&
             _dungeonGeneration == LocalProgression.AccountGeneration;
 
+        private bool HuntSettlementBusy => _huntsHeld || _onHuntsSettled != null;
+
         private void RetryDungeonRequest()
         {
             DungeonTicketRefresh.RequestIfDue();
             if (_retryDungeon == null || !IsCurrentDungeonRequest || Time.realtimeSinceStartup < _retryDungeonAt) return;
+            if (_retryDungeonAt == WaitForHuntRelease && HuntSettlementBusy) return;
             var retry = _retryDungeon;
             _retryDungeon = null;
             retry();
@@ -83,13 +95,15 @@ namespace Scripts.Core.Manager
             KingdomIdle.UGUI.UIManager.Instance?.ShowToast("서버의 던전 상태를 확인하고 있습니다.");
         }
 
-        private void DungeonRequestFailed(string message)
+        private void DungeonRequestFailed(string message, bool requiresReconnect = false)
         {
             EndStageLoading();
             _dungeonRequestPending = false;
             _retryDungeon = null;
             Debug.LogWarning("[Dungeon] " + message);
-            KingdomIdle.UGUI.UIManager.Instance?.ShowToast(message);
+            if (_entryTransition != null) FailStageEntry("미완료 던전의 퇴장 결과를 확인하지 못했습니다.");
+            else if (requiresReconnect) KingdomIdle.UGUI.UIManager.Instance?.Loading?.ShowError(message);
+            else KingdomIdle.UGUI.UIManager.Instance?.ShowToast(message);
         }
 
         private bool BeginServerDungeon(eStage target)
@@ -98,14 +112,17 @@ namespace Scripts.Core.Manager
                 definition.Type != eStageType.GoldDungeon || UserManager.Instance == null) return false;
             _dungeonRequestPending = true;
             BeginStageLoading("dungeon-enter");
+            var loading = _stageLoading;
+            var token = _token;
+            bool Current() => IsCurrentDungeonRequest && OwnsStageLoading(loading, token);
             _dungeonGeneration = LocalProgression.AccountGeneration;
             var previousState = _currentState;
-            float previousTime = Time.timeScale;
+            bool pausedForEntry = false;
             void Reject(string message)
             {
                 DungeonRequestFailed(message);
                 _currentState = previousState;
-                Time.timeScale = previousTime;
+                if (pausedForEntry) PauseMainBattle(ref _pauseForStage, false);
                 if (previousState == eStageRunState.DefeatPending && string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
                     ReturnToMainStage();
             }
@@ -113,14 +130,14 @@ namespace Scripts.Core.Manager
             {
                 _saturatedTypes.Remove((long)target);
                 _dungeonRequestPending = false;
-                if (!TransitionStage(target)) EndStageLoading();
+                if (!TransitionStage(target)) FailStageEntry("던전 전장을 열지 못했습니다.");
             }
             void CheckEntry(bool mayEnter)
             {
-                if (!IsCurrentDungeonRequest) return;
+                if (!Current()) return;
                 UserManager.Instance.RefreshFromServer(ok =>
                 {
-                    if (!IsCurrentDungeonRequest) return;
+                    if (!Current()) return;
                     if (!ok) { WaitForDungeonRetry(() => CheckEntry(mayEnter), "입장 상태 조회 실패"); return; }
                     var state = LocalProgression.State;
                     if (_mainStageSnapshot != null) _mainStageSnapshot.StageId = (eStage)state.MainStage;
@@ -135,21 +152,22 @@ namespace Scripts.Core.Manager
                         new OnEnterDungeonRequestDTO { DungeonId = (long)target },
                         response =>
                         {
-                            if (!IsCurrentDungeonRequest) return;
+                            if (!Current()) return;
                             // Enter는 재전송하면 티켓을 다시 쓸 수 있다. 조회로 전투 ID와 티켓을 확정한다.
                             if (response.DungeonId != (long)target || string.IsNullOrWhiteSpace(response.BattleId))
                                 Debug.LogWarning("[Dungeon] 입장 응답이 요청과 일치하지 않아 서버 상태를 조회합니다.");
                             CheckEntry(false);
                         },
-                        error => { if (IsCurrentDungeonRequest) CheckEntry(false); });
+                        error => CheckEntry(false));
                 });
             }
             if (!FlushPendingHunts(ok =>
             {
-                if (!IsCurrentDungeonRequest) return;
+                if (!Current()) return;
                 if (!ok) { Reject("전투 보상 정산을 확인하지 못해 입장을 중단했습니다. 재접속해 주세요."); return; }
                 _currentState = eStageRunState.Entering;
-                Time.timeScale = 0;
+                pausedForEntry = !_pauseForStage;
+                PauseMainBattle(ref _pauseForStage, true);
                 CheckEntry(true);
             }))
             {
@@ -244,10 +262,23 @@ namespace Scripts.Core.Manager
                     },
                     error => { if (OwnsCompletion()) HandleDungeonSettlementError(error, Complete); });
             }
+            if (HuntSettlementBusy)
+            {
+                PauseMainBattle(ref _pauseForStage, true);
+                var loading = _stageLoading;
+                _retryDungeon = () =>
+                {
+                    if (!OwnsCompletion() || !OwnsStageLoading(loading, token)) return;
+                    _dungeonRequestPending = false;
+                    CompleteServerDungeon(session);
+                };
+                _retryDungeonAt = WaitForHuntRelease;
+                return;
+            }
             if (!FlushPendingHunts(ok =>
             {
                 if (!OwnsCompletion()) return;
-                Time.timeScale = 0;
+                PauseMainBattle(ref _pauseForStage, true);
                 if (ok) Complete();
                 else SettlementFailed();
             }))
@@ -262,29 +293,38 @@ namespace Scripts.Core.Manager
             if (_dungeonRequestPending) return;
             _dungeonRequestPending = true;
             BeginStageLoading("dungeon-exit");
+            var loading = _stageLoading;
+            var token = _token;
+            bool Current() => IsCurrentDungeonRequest && OwnsStageLoading(loading, token) && _entryTransition?.IsCurrent != false;
+            // 첫 전장이 시작되기 전에는 취소 정리를 맡을 전장 전환 작업이 아직 없다.
+            _entryTransition?.Token.Register(() =>
+            {
+                if (this != null && _dungeonRequestPending && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token))
+                    LeaveStageScene();
+            });
             _dungeonGeneration = LocalProgression.AccountGeneration;
             string battleId = LocalProgression.State.ActiveDungeon;
             var reason = _currentState == eStageRunState.DefeatPending ? DungeonExitReason.Failed : DungeonExitReason.Abandoned;
             void Exit()
             {
-                if (!IsCurrentDungeonRequest) return;
+                if (!Current()) return;
                 NetworkManager.Instance.Call<OnExitDungeonRequestDTO, OnExitDungeonResponseDTO>(
                     new OnExitDungeonRequestDTO { BattleId = battleId, Reason = reason },
                     result =>
                     {
-                        if (!IsCurrentDungeonRequest) return;
+                        if (!Current()) return;
                         bool saved = LocalProgression.Execute("server-dungeon-exit", s =>
                             UserManager.ApplyDungeonState(s, result.DungeonState) && result.DungeonState.ActiveBattleId == null);
                         if (!saved) { WaitForDungeonRetry(Exit, "퇴장 결과 저장 실패"); return; }
                         _dungeonRequestPending = false;
                         onExited();
                     },
-                    error => HandleDungeonSettlementError(error, Exit));
+                    error => { if (Current()) HandleDungeonSettlementError(error, Exit); });
             }
             if (!FlushPendingHunts(ok =>
             {
-                if (!IsCurrentDungeonRequest) return;
-                Time.timeScale = 0;
+                if (!Current()) return;
+                PauseMainBattle(ref _pauseForStage, true);
                 if (ok) Exit();
                 else DungeonRequestFailed("던전 보상 정산을 확인하지 못했습니다. 재접속해 주세요.");
             })) DungeonRequestFailed("던전 보상 정산을 확인하지 못했습니다. 재접속해 주세요.");
@@ -302,7 +342,8 @@ namespace Scripts.Core.Manager
             else
             {
                 Time.timeScale = 0;
-                DungeonRequestFailed("던전 정산을 확인하지 못했습니다. 재접속해 주세요. (" + code + ")");
+                if (business != null) DungeonRequestFailed($"던전 정산이 거절되었습니다. (오류 {code})", requiresReconnect: true);
+                else DungeonRequestFailed("던전 정산을 확인하지 못했습니다. 재접속해 주세요. (" + code + ")");
             }
         }
     }

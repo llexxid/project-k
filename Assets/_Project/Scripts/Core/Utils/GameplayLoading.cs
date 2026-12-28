@@ -9,14 +9,15 @@ namespace Scripts.Core.Utils
     /// <summary>진행에 필요한 실제 대기만 추적한다. 서버 요청이나 게임 상태는 변경하지 않는다.</summary>
     public static class GameplayLoading
     {
+        public const float FadeSeconds = .3f;
         public const float DelaySeconds = .3f;
         private static readonly List<Scope> Pending = new();
 
         static GameplayLoading() => LocalProgression.AccountChanged += Reset;
 
-        public static Scope Begin(string operation, float notBefore = 0f, bool blockInput = false, bool battlefieldOnly = false)
+        public static Scope Begin(string operation, float notBefore = 0f, bool blockInput = false)
         {
-            var scope = new Scope(operation, notBefore, blockInput, battlefieldOnly);
+            var scope = new Scope(operation, notBefore, blockInput);
             Pending.Add(scope);
             return scope;
         }
@@ -36,18 +37,19 @@ namespace Scripts.Core.Utils
             }
         }
 
-        public static bool IsVisible => HasVisibleScope(false);
-
-        public static bool HasVisibleScope(bool menuOpen)
+        public static bool IsVisible
         {
-            bool visible = false;
-            for (int i = Pending.Count - 1; i >= 0; i--)
+            get
             {
-                var scope = Pending[i];
-                if (!scope.IsCurrent) scope.Dispose();
-                else if ((!menuOpen || !scope.BattlefieldOnly) && !scope._paused && scope.ElapsedSeconds >= DelaySeconds) visible = true;
+                bool visible = false;
+                for (int i = Pending.Count - 1; i >= 0; i--)
+                {
+                    var scope = Pending[i];
+                    if (!scope.IsCurrent) scope.Dispose();
+                    else if (!scope._paused && scope.ElapsedSeconds >= DelaySeconds) visible = true;
+                }
+                return visible;
             }
-            return visible;
         }
 
         public static void Reset()
@@ -68,7 +70,6 @@ namespace Scripts.Core.Utils
         {
             public string Operation { get; }
             internal bool BlocksInput { get; }
-            internal bool BattlefieldOnly { get; }
             public bool IsDisposed { get; internal set; }
             private readonly NetworkManager _network;
             private readonly long _accountGeneration, _networkGeneration;
@@ -76,11 +77,10 @@ namespace Scripts.Core.Utils
             private float _activeSince, _elapsed;
             internal bool _paused;
 
-            internal Scope(string operation, float notBefore, bool blockInput, bool battlefieldOnly)
+            internal Scope(string operation, float notBefore, bool blockInput)
             {
                 Operation = operation;
                 BlocksInput = blockInput;
-                BattlefieldOnly = battlefieldOnly && !blockInput;
                 _notBefore = _activeSince = Mathf.Max(Time.realtimeSinceStartup, notBefore);
                 _network = NetworkManager.Instance;
                 _accountGeneration = LocalProgression.AccountGeneration;

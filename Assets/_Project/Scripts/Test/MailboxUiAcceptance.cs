@@ -182,9 +182,18 @@ namespace KingdomIdle.Mailbox.Testing
             _view.claimAll.onClick.Invoke(); _fixture.Claims.Dequeue()(); RefreshUi();
             Check(Results().Length == 0 && Scripts.Core.Utils.GameplayLoading.IsInputBlocked && _fixture.Lists.Count == 1,
                 "mail result waits for its own follow-up list while preserving input ownership");
+            var cover = UIManager.Instance.Loading.BeginTransition(immediate: true);
             _fixture.Lists.Dequeue()(); RefreshUi();
-            Check(Results().Length == 1, "confirmed follow-up list hands input directly to the saved result");
+            UIManager.Instance.RequestBack();
+            Check(cover.IsCurrent && Results().Length == 0 && _fixture.Applied == 1 && _fixture.Lists.Count == 0 &&
+                UIManager.Instance.GameplayInputBlocked, "back leaves the confirmed result queued during full loading");
+            cover.Cancel();
+            Check(Results().Length == 1 && Results()[0].closeButton.IsInteractable() && _fixture.Applied == 1 &&
+                UIManager.Instance.GameplayInputBlocked,
+                "confirmed follow-up list hands input directly to the saved result");
             ClearResults();
+            Check(Results().Length == 0 && !UIManager.Instance.GameplayInputBlocked,
+                "closing the single saved result releases input without a duplicate popup");
 
             Open(1); _fixture.HoldClaims = true;
             _view.claimAll.onClick.Invoke(); _fixture.Generation++; _fixture.Service.CheckAccount();
@@ -209,24 +218,39 @@ namespace KingdomIdle.Mailbox.Testing
             var checks = new List<string>();
             void Check(bool ok, string label) { if (!ok) throw new InvalidOperationException("MAIL UI ASSERT: " + label); checks.Add(label); }
             Scroll(.5f);
-            var rows = _root.GetComponentsInChildren<MailRowView>().OrderBy(r => r.MailId).ToArray();
+            MailRowView[] Rows() => _root.GetComponentsInChildren<MailRowView>()
+                .OrderByDescending(r => ((RectTransform)r.transform).anchoredPosition.y).ToArray();
+            void CloseClaimResult()
+            {
+                RefreshUi();
+                var result = UIManager.Instance.LayerOverlays.GetComponentsInChildren<RewardPopupView>().Single();
+                Check(UIManager.Instance.GameplayInputBlocked && result.closeButton.IsInteractable(),
+                    "the saved result owns input before another claim");
+                result.Close();
+                Check(!UIManager.Instance.GameplayInputBlocked, "closing the saved result allows another claim");
+            }
+            var rows = Rows();
             var anchor = rows[0]; long anchorId = anchor.MailId, nextId = rows[1].MailId;
+            long belowId = rows[^1].MailId;
             float beforeY = _view.content.anchoredPosition.y;
             rows[^1].claim.onClick.Invoke();
-            Check(_root.GetComponentsInChildren<MailRowView>().Any(r => r.MailId == anchorId) && Mathf.Abs(_view.content.anchoredPosition.y - beforeY) < .1f,
+            CloseClaimResult();
+            Check(!_fixture.Mails.Any(m => m.MailId == belowId) && Rows()[0].MailId == anchorId &&
+                Mathf.Abs(_view.content.anchoredPosition.y - beforeY) < .1f,
                 "claim below viewport anchor preserves its offset");
-            anchor.claim.onClick.Invoke();
-            Check(_root.GetComponentsInChildren<MailRowView>().First().MailId == nextId && Mathf.Abs(_view.content.anchoredPosition.y - beforeY) < .1f,
+            Rows()[0].claim.onClick.Invoke();
+            CloseClaimResult();
+            Check(!_fixture.Mails.Any(m => m.MailId == anchorId) && Rows()[0].MailId == nextId &&
+                Mathf.Abs(_view.content.anchoredPosition.y - beforeY) < .1f,
                 "deleted anchor continues at adjacent mail");
-            foreach (var popup in _root.GetComponentsInChildren<RewardPopupView>()) popup.Close();
             _fixture.FailListAt = _fixture.ListCalls + 1; _fixture.ListFailureKind = "Transport"; _fixture.Service.RequestRefresh();
             Check(!_view.claimAll.interactable && _fixture.Service.IsBusy, "read retry blocks receipt until snapshot is confirmed");
             _fixture.Clock += .5; _fixture.Service.Tick();
             Check(_fixture.Service.CanClaim && _view.content.gameObject.activeSelf, "transient failure retries before rendering snapshot");
             _view.claimAll.onClick.Invoke();
+            CloseClaimResult();
             Check(_fixture.Service.Messages.Count == 0 && _view.content.anchoredPosition.y == 0 && !_view.claimAll.interactable,
                 "claim all clamps empty content and disables receipt");
-            foreach (var popup in _root.GetComponentsInChildren<RewardPopupView>()) popup.Close();
             var currency = new KingdomIdle.Rewards.RewardGrant(eCurrency.Gold, 10);
             var gear = KingdomIdle.Rewards.RewardGrant.Equipment(65540, 1);
             RewardPopupView.ShowRewards(_root.transform, new[] { currency, gear }, "출석 보상 획득");

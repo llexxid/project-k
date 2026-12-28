@@ -105,7 +105,7 @@ namespace Scripts.Core.Manager
                 // 정산 중 갱신될 수 있으므로 FromStage는 큐가 모두 끝난 뒤 읽는다.
                 fromStage = LocalProgression.State.MainStage;
                 _currentState = eStageRunState.Entering;
-                Time.timeScale = 0;
+                PauseMainBattle(ref _pauseForStage, true);
                 network.Call<OnChangeMainStageRequestDTO, OnChangeMainStageResponseDTO>(
                     new OnChangeMainStageRequestDTO
                     {

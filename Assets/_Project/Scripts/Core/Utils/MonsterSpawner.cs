@@ -188,23 +188,20 @@ namespace Scripts.Core.Utils
 				
 				var handle = Addressables.LoadAssetAsync<GameObject>(id.ToString());
 				cache.Handles.Add(id, handle);
-				tasks.Add(CacheMonster(id, handle));
+				tasks.Add(CacheMonster(cache, id, handle));
 			}
 
 			await UniTask.WhenAll(tasks);
 		}
 
-		private async UniTask CacheMonster(eMonsterType id, AsyncOperationHandle<GameObject> handle)
+		private async UniTask CacheMonster(MonsterAssetGroupCache cache, eMonsterType id, AsyncOperationHandle<GameObject> handle)
 		{
 			// Addressables 로드가 끝난 prefab에서 Monster 컴포넌트를 꺼내 전역 몬스터 캐시에 등록
 			GameObject prefab = await handle.Task;
+			if (!cache.Contains(id)) throw new OperationCanceledException();
 			if (prefab == null) throw new InvalidOperationException("Monster address failed to load: " + id);
-            Monster monster = prefab.GetComponent<Monster>();
-			if (monster == null)
-			{
-				Debug.LogWarning($"[MonsterSpawner] No monster types for AsyncOperationHandle<GameObject>: {handle}");
-				return;
-			}
+			if (!prefab.TryGetComponent(out Monster monster))
+				throw new InvalidOperationException("Monster component is missing: " + id);
 			_monsterCache.TryAdd(id, monster);
 		}
 

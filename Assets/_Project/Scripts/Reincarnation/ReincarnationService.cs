@@ -16,9 +16,9 @@ namespace Reincarnation
         public event Action<ReincarnationState> ReincarnationStateChanged;
         /// <summary>서버 응답 처리 결과. ok=true면 message는 성공 안내, false면 거절·실패 문구다.</summary>
         public event Action<bool, string> OnReincarnationCompleted;
-        private bool _isBusy, _battlePaused;
+        private bool _isBusy;
+        private StageManager _pausedStage;
         private long _requestGeneration = -1;
-        private float _resumeTimeScale;
         public bool IsBusy => _isBusy && _requestGeneration == LocalProgression.AccountGeneration;
         public PlayFabError LastFailure { get; private set; }
         public ReincarnationState CurrentState => new(LocalProgression.State.ReincarnationLevel, LocalProgression.State.ReincarnationCount);
@@ -61,7 +61,7 @@ namespace Reincarnation
             if (network == null || !network.IsGameDataReady) return ReincarnationExecutionResult.StorageUnavailable;
             _requestGeneration = LocalProgression.AccountGeneration;
             _isBusy = true;
-            _battlePaused = false;
+            _pausedStage = null;
             long generation = _requestGeneration;
             bool flushFailed = false;
             var manager = StageManager.Instance;
@@ -77,9 +77,8 @@ namespace Reincarnation
                     return;
                 }
                 // 정산 후에도 새 처치가 생기지 않게 환생 결과를 받을 때까지 전투를 멈춘다.
-                _resumeTimeScale = Time.timeScale;
-                _battlePaused = true;
-                Time.timeScale = 0f;
+                _pausedStage = manager;
+                manager.PauseMainBattleForReincarnation(true);
                 network.Call<OnReincarnationRequestDTO, OnReincarnationResponseDTO>(new OnReincarnationRequestDTO(),
                     response => { if (generation == LocalProgression.AccountGeneration) ApplyServerResult(response); },
                     error => { if (generation == LocalProgression.AccountGeneration) RejectServerResult(error); });
@@ -170,8 +169,9 @@ namespace Reincarnation
         private void FinishRequest()
         {
             _isBusy = false;
-            if (_battlePaused && _requestGeneration == LocalProgression.AccountGeneration) Time.timeScale = _resumeTimeScale;
-            _battlePaused = false;
+            if (_pausedStage != null && _requestGeneration == LocalProgression.AccountGeneration)
+                _pausedStage.PauseMainBattleForReincarnation(false);
+            _pausedStage = null;
         }
 
         /// <summary>플레이어 상태의 메인 스테이지가 현재 전투와 다르면 그 스테이지로 전환한다(환생 뒤 1-1).</summary>

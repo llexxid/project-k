@@ -351,6 +351,8 @@ namespace KingdomIdle.Balance
 
         public static object Run()
         {
+            if (NetworkManager.Instance != null || StageManager.Instance != null || UserManager.Instance != null || LocalProgression.IsReady)
+                throw new InvalidOperationException("Battle queue acceptance requires an empty signed-out context.");
             const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
             const BindingFlags statics = BindingFlags.Static | BindingFlags.NonPublic;
             var stateField = typeof(LocalProgression).GetField("_state", statics);
@@ -432,6 +434,14 @@ namespace KingdomIdle.Balance
                 Empty(); Set("_huntInFlight", false);
                 Call("TrySendNextHunt"); Call("TrySendNextHunt");
                 Check(callbacks == 1 && settled && Time.timeScale == .5f, "empty successful queue releases its callback once and restores time");
+                Set("_huntInFlight", true);
+                Check(manager.FlushPendingHunts(_ => { }), "settlement starts before a second pause");
+                manager.PauseMainBattleForOfflineClaim(true);
+                Set("_huntInFlight", false);
+                Call("TrySendNextHunt");
+                Check(Time.timeScale == 0f, "settlement cannot release the offline claim pause");
+                manager.PauseMainBattleForOfflineClaim(false);
+                Check(Time.timeScale == .5f, "last pause restores the speed from before settlement");
                 Set("_huntSyncFailed", true);
                 Check(!manager.FlushPendingHunts(_ => callbacks++) && callbacks == 1 && Time.timeScale == .5f,
                     "unresolved hunt failure rejects the drain shared by dungeon entry and reincarnation");
@@ -723,31 +733,33 @@ namespace KingdomIdle.Balance
                     "explicit defeat retreat or retry queues the tail even after late effects remove the remaining monsters");
                 Set("_huntsHeld", true);
                 Time.timeScale = .5f;
-                Call("ResumeMainHuntAfterRefresh", .5f);
+                Call("ResumeMainHuntAfterRefresh");
                 Check(Time.timeScale == 0f && tailCallbacks == 0 && Count() == 1,
                     "state confirmation during explicit settlement preserves the battle pause while a tail remains");
                 Set("_onHuntsSettled", null);
-                Call("ResumeMainHuntAfterRefresh", .5f);
+                Call("ResumeMainHuntAfterRefresh");
                 Check(Time.timeScale == .5f, "ordinary partial state confirmation restores the captured battle speed");
                 fixture.MainBattle = null; fixture.MainStage = main;
                 Set("_mainRunForSession", null); Set("_currentSession", null); Set("_huntInFlight", false);
                 MainWaveProgression.ReceiveServerState(false);
                 Empty();
 
-                var automaticMethod = typeof(StageManager).GetMethod("IsAutomaticMainClearTransition", statics);
-                var fadeMethod = typeof(StageManager).GetMethod("StageFadeOutSeconds", statics);
-                bool automaticFade = (bool)automaticMethod.Invoke(null, new object[] { Definition(Main(1, 2)), Definition(Main(1, 3)), 100f });
+                var mainSource = Definition(Main(1, 2));
+                var boss = new StageDefinition(Main(2, 11), eStageFlowType.BossChallenge,
+                    eEnvironmentId.MainField2, 1, Array.Empty<StageMonsterEntry>(), null);
+                var gold = Definition(eStage.GoldDungeon1_1);
+                Check(!StageManager.ChangesContent(null, mainSource) &&
+                    !StageManager.ChangesContent(mainSource, Definition(Main(1, 3))) &&
+                    !StageManager.ChangesContent(mainSource, boss) &&
+                    !StageManager.ChangesContent(gold, Definition(eStage.GoldDungeon2_1)),
+                    "first entry, chapter, resource, battle rule and difficulty changes do not request another full cover");
+                Check(StageManager.ChangesContent(mainSource, gold) && StageManager.ChangesContent(gold, mainSource) &&
+                    StageManager.ChangesContent(gold, Definition(eStage.RubyDungeon1_1)),
+                    "content type alone selects full cover, including two synthetic non-main definitions");
+                float Seconds(string name) => (float)typeof(StageManager).GetField(name, statics).GetRawConstantValue();
+                Check(Seconds("MainWaveClearHoldSeconds") == .9f && GameplayLoading.FadeSeconds == .3f &&
+                    Seconds("BlackScreenGrace") == .4f, "all fades share one duration, independent of clear hold and loading grace");
                 Set("_currentSession", null);
-                Check(automaticFade && (float)fadeMethod.Invoke(null, new object[] { Main(1, 2), Definition(Main(1, 3)), automaticFade }) == .1f,
-                    "captured automatic-clear context keeps its short same-resource fade after source session teardown or hold");
-                Check(!(bool)automaticMethod.Invoke(null, new object[] { Definition(Main(1, 2)), Definition(Main(1, 3)), 0f }) &&
-                    (float)fadeMethod.Invoke(null, new object[] { Main(1, 2), Definition(Main(1, 3)), false }) == .3f,
-                    "manual same-resource movement keeps the previous fade duration");
-                Check((float)fadeMethod.Invoke(null, new object[] { Main(1, 11), Definition(Main(2, 1)), true }) == .4f &&
-                    (float)fadeMethod.Invoke(null, new object[] { (eStage)dungeon, Definition((eStage)dungeon), true }) == .3f,
-                    "resource changes and dungeon transitions retain their previous fades");
-                float clearHold = (float)typeof(StageManager).GetField("MainWaveClearHoldSeconds", statics).GetRawConstantValue();
-                Check(Math.Abs(clearHold + .1f - 1f) < .0001f, "automatic main hold and short fade preserve an approximately one-second minimum");
                 var originalToken = (CancellationTokenSource)Get("_token");
                 using (var heldToken = new CancellationTokenSource())
                 using (var replacementToken = new CancellationTokenSource())
@@ -769,6 +781,21 @@ namespace KingdomIdle.Balance
                     finally { Set("_token", originalToken); }
                 }
 
+                fixture.ActiveDungeon = "unconfirmed-exit";
+                buffer[dungeon] = new Dictionary<eMonsterType, int> { [monster] = 1 };
+                Set("_huntsHeld", false); Set("_huntInFlight", true);
+                bool exited = false;
+                Call("ExitServerDungeon", (Action)(() => exited = true));
+                var exitLoading = (GameplayLoading.Scope)Get("_stageLoading");
+                Check(exitLoading != null && (bool)Get("_dungeonRequestPending") && Count() == 1,
+                    "dungeon exit waits on its outstanding hunt");
+                Call("OnHuntRewardError", Items().GetValue(0), Failure(1025));
+                Check(!exited && exitLoading.IsDisposed && Get("_stageLoading") == null && !(bool)Get("_dungeonRequestPending") &&
+                    Get("_onHuntsSettled") == null && (bool)Get("_huntSyncFailed") && Time.timeScale == 0f &&
+                    fixture.ActiveDungeon == "unconfirmed-exit" && Count() == 1,
+                    "terminal hunt error clears pending exit before disposing its loading and preserves the unconfirmed battle");
+                Empty();
+
                 buffer[main] = new Dictionary<eMonsterType, int> { [monster] = 1 };
                 Call("FlushHuntBuffer", main);
                 buffer[dungeon] = new Dictionary<eMonsterType, int> { [monster] = 1 };
@@ -777,10 +804,8 @@ namespace KingdomIdle.Balance
                 Set("_huntInFlight", true); Set("_onHuntsSettled", (Action<bool>)(_ => callbacks++));
                 Set("_dungeonRequestPending", true); Set("_retryDungeon", (Action)(() => callbacks++));
                 Set("_mainStageRequestPending", true);
-                // Block scene loading; only BeginStage's fresh-session reset is under test.
-                Set("_currentState", eStageRunState.Transitioning);
-                fixture.ActiveDungeon = null;
-                manager.BeginStage((eStage)main);
+                // BeginStage now enters the destination even when the previous state was Transitioning.
+                Call("ResetHuntTransport");
                 Check(Count() == 0 && buffer.Count == 0 && saturated.Count == 0 && !(bool)Get("_huntInFlight") && !(bool)Get("_huntSyncFailed"),
                     "fresh begin clears old queue, buffers, saturation and failure state");
                 Check(Get("_onHuntsSettled") == null && Get("_retryDungeon") == null && !(bool)Get("_dungeonRequestPending") &&

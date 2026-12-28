@@ -42,6 +42,8 @@ namespace KingdomIdle.UGUI.Editor
 
             // 오버레이/팝업
             OverlayGens.GenerateLoading();
+            GameplayLoadingPreparation.GenerateGameplay();
+            GameplayLoadingPreparation.GenerateError();
             OverlayGens.GenerateToast();
             OverlayGens.GenerateSettings();
             OverlayGens.GenerateGachaResult();
@@ -188,6 +190,8 @@ namespace KingdomIdle.UGUI.Editor
             errors += CheckPrefabViews(catalog.popupOfflineReward);
             errors += CheckPrefabViews(catalog.popupShop);
             errors += CheckPrefabViews(catalog.overlayLoading);
+            errors += CheckPrefabViews(catalog.overlayGameplayLoading);
+            errors += CheckPrefabViews(catalog.popupLoadingError);
             errors += CheckPrefabViews(catalog.overlayToast);
             errors += CheckPrefabViews(catalog.overlaySettings);
             errors += CheckPrefabViews(catalog.hudParty);

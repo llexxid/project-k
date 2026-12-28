@@ -116,6 +116,7 @@ public partial class Player : MonoBehaviour, IAttackable, IDamageable, IRewardab
     
     void Update()
     {
+        if (Scripts.Core.Manager.StageManager.Instance?.BattleHeld == true) return;
         if (Scripts.Core.Manager.NetworkManager.ContentStopped || Combatant.Health.IsDead) return;
         int life = LifeGeneration;
         Combatant.Tick(CombatMotion.NowUs);

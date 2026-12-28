@@ -103,11 +103,13 @@ namespace KingdomIdle.Balance
 
         public static bool Reset(bool experience)
         {
-            if (!CanStart() || !ChangeJob.CanQueueChange) return false;
+            var stage = StageManager.Instance;
+            if (!CanStart() || stage?.CurrentDefinition != null &&
+                (stage.CurrentDefinition.Type != eStageType.Main || stage.IsBossWave)) return false;
             var state = LocalProgression.State;
             if (!QuestPeriod.IsLaterDay(LocalProgression.KstDay, state.RubyResetDay) ||
                 (experience ? state.RubyExpLevel : state.RubyGoldLevel) == 0) return false;
-            if (StageManager.Instance?.CurrentRunState != eStageRunState.Running)
+            if (stage?.CurrentRunState != eStageRunState.Running)
                 return BeginRequest(true, experience);
             bool saved = LocalProgression.Execute("ruby-reset-request", s =>
             {

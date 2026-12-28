@@ -13,8 +13,11 @@ namespace Core.Stage.Action.Tasks
                     $"Failed to initialize monster spawning for stage {context.Definition.Id}."));
                 return;
             }
+        }
 
-            Complete();
+        protected override void OnUpdate(StageActionContext context, StageActionTime time)
+        {
+            if (!context.Session.AwaitingReveal) Complete();
         }
     }
 }

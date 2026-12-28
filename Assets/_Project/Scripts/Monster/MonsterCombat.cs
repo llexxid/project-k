@@ -434,7 +434,7 @@ namespace Scripts.Monster
         private void LateUpdate()
         {
             if (!CombatReady) return;
-            if (!Combatant.Health.IsDead)
+            if (Scripts.Core.Manager.StageManager.Instance?.BattleHeld != true && !Combatant.Health.IsDead)
             {
                 Vector2 feet = FootPosition;
                 Vector2 separation = IsAttackLocked ? Vector2.zero : CombatMotion.Separate(this, feet, BodyRadius, .8f);

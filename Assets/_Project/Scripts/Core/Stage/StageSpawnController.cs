@@ -29,7 +29,7 @@ public class StageSpawnController
         // Mix the authored roles in each live batch without changing their total counts.
         for (int i = 0; i < largestCount; i++)
             foreach (var entry in entries) if (i < entry.Count) _queue.Enqueue(entry);
-        Fill(); return true;
+        Fill(); return _spawned > 0;
     }
     public void Tick(float delta)
     {
@@ -51,19 +51,25 @@ public class StageSpawnController
         while (_queue.Count > 0 && _session.RemainingMonsterCount < cap)
         {
             var entry = _queue.Peek();
-            _locations.TryGetPos(UnityEngine.Random.Range(0, _locations.GetLocationCount()), out Vector2 position);
+            if (!_locations.TryGetPos(UnityEngine.Random.Range(0, _locations.GetLocationCount()), out Vector2 position))
+                throw new InvalidOperationException("Stage spawn location is missing.");
             position = CombatViewport.Spawn(position, entry.IsBoss);
             var spawner = MonsterSpawner.Instance;
             var monster = spawner.AllocateMonster(entry.MonsterType, position, Quaternion.identity, out var info);
             if (monster == null) throw new InvalidOperationException("Stage monster resource unavailable: " + entry.MonsterType);
-            if (_spawned == 0 && _session.LastKillSequence == 0 && !BattleEconomy.Begin(_session))
+            try
+            {
+                if (_spawned == 0 && _session.LastKillSequence == 0 && !BattleEconomy.Begin(_session))
+                    throw new InvalidOperationException("Battle could not be committed.");
+                monster.Init(entry, info._dropTableNumber, d.Type == eStageType.GoldDungeon);
+                HpBarManager.Instance?.Bind(monster);
+                if (!_session.RegisterMonster(monster)) throw new InvalidOperationException("Monster registration failed.");
+            }
+            catch
             {
                 spawner.ReleaseMonster(entry.MonsterType, monster);
-                throw new InvalidOperationException("Battle could not be committed.");
+                throw;
             }
-            monster.Init(entry, info._dropTableNumber, d.Type == eStageType.GoldDungeon);
-            HpBarManager.Instance?.Bind(monster);
-            _session.RegisterMonster(monster);
             if (monster.IsBalanceBoss) _boss = monster;
             _queue.Dequeue(); _spawned++; _wait = 0;
             if (d.Encounter.ResetTimerPerEnemy) _session.SetTimeLimit(d.TimeLimitSec);
