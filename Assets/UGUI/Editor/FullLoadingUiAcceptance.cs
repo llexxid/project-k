@@ -206,7 +206,7 @@ namespace KingdomIdle.UGUI.Editor
             using var b = ui.BeginRewardRequest("second", () => false);
             var owner = ui.Loading.BeginTransition();
             ProbeHud("cover-start");
-            await Fade(owner.CoverAsync(), .4, "cover");
+            await Fade(owner.CoverAsync(), .3, "cover");
             ui.CompleteRewardRequest(a, new[] { new RewardGrant(eCurrency.Gold, 11) });
             ui.CompleteRewardRequest(b, new[] { new RewardGrant(eCurrency.Gold, 22) });
             ui.RequestBack();
@@ -257,7 +257,7 @@ namespace KingdomIdle.UGUI.Editor
             double start = Now;
             await ui.Loading.RunTransitionAsync(_ =>
             {
-                Check(full.group.alpha == 1 && Now - start >= .39, "instant prepare after cover");
+                Check(full.group.alpha == 1 && Now - start >= .29, "instant prepare after cover");
                 applied++;
                 start = Now;
                 return UniTask.CompletedTask;
@@ -306,7 +306,7 @@ namespace KingdomIdle.UGUI.Editor
                 ProbeHud("cover-from-idle");
                 await owner.CoverAsync();
                 await owner.RevealAsync();
-                Check(!delayed.BlocksInput && !GameplayLoading.IsInputBlocked, "default request has no input lock");
+                Check(!delayed.BlocksInput && ui.GameplayInputBlocked, "visible overlay blocks input without an immediate request lock");
                 await CheckDimHandoff("reveal-to-default-dim", delayed);
             }
             refresh();

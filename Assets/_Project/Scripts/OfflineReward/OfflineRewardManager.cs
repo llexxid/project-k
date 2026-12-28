@@ -133,7 +133,7 @@ namespace KingdomIdle.OfflineRewards
                 InvalidateClaim();
                 Direction.GameDirectInteraction.ReportSaveFailure();
                 LastFailure = NetworkManager.CreateError("ApplyFailed", "서버 오프라인 보상 결과를 저장하지 못했습니다: " + LocalProgression.LastError);
-                UIManager.Instance?.ShowToast("오프라인 보상 결과를 저장하지 못했습니다. 다시 로그인하면 서버 값으로 맞춰집니다.");
+                UIManager.Instance?.ShowEntryToast("오프라인 보상 결과를 저장하지 못했습니다. 다시 로그인하면 서버 값으로 맞춰집니다.");
             }
             else if (r.GainedGold > 0 || r.GainedExp > 0)
             {
@@ -167,7 +167,7 @@ namespace KingdomIdle.OfflineRewards
                 else FinishClaim(onCompleted);
                 return;
             }
-            if (kind == "Business") UIManager.Instance?.ShowToast(NetworkManager.DescribeFailure(error, "오프라인 보상"));
+            if (kind == "Business") UIManager.Instance?.ShowEntryToast(NetworkManager.DescribeFailure(error, "오프라인 보상"));
             FinishClaim(onCompleted);
         }
 

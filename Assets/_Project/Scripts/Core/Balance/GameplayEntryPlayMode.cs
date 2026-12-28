@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using Cysharp.Threading.Tasks;
+using KingdomIdle.KingdomArmy;
 using KingdomIdle.UGUI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -73,6 +74,15 @@ namespace KingdomIdle.Balance
             {
                 s.MainStage = s.CycleFrontierStage = (long)eStage.Stage1_1;
                 s.MainBattle = new MainBattleSave { Stage = s.MainStage, RunId = http.RunId };
+                if (scenario == "fresh")
+                {
+                    s.ServerEconomyRevision = 1;
+                    s.Economy.Server = new EconomyBatchStateDTO
+                    {
+                        Version = 1, OwnerClientId = http.RunId, Generation = 1, NextSequence = 1, OwnershipChanged = true,
+                        RewardEpoch = 1, RewardEpochs = new() { new() { Id = 1 } }
+                    };
+                }
                 s.GoldTickets = 1;
                 s.DungeonTicketResetUtc = LocalProgression.UtcNow + 86400;
                 if (scenario == "retry")
@@ -85,6 +95,8 @@ namespace KingdomIdle.Balance
                 {
                     s.ActiveDungeon = http.DungeonId;
                     s.ServerDungeonId = (long)eStage.GoldDungeon1_1;
+                    s.Jobs[0] = "Spearman";
+                    s.UnlockedJobs[0] = new() { "Spearman", "Knight" };
                 }
                 return true;
             }), "Test snapshot was not saved.");
@@ -123,7 +135,7 @@ namespace KingdomIdle.Balance
                 Check(SceneManager.LoadSceneAsync("bootstrap") != null, "Bootstrap load failed.");
                 var deadline = Now + 60;
                 LoadingController.Transition entry = null;
-                bool titleShown = false, retried = false, covered = false, revealed = false;
+                bool titleShown = false, retried = false, covered = false, revealed = false, openedResult = false;
                 while (true)
                 {
                     await UniTask.WaitForEndOfFrame();
@@ -165,6 +177,33 @@ namespace KingdomIdle.Balance
                     if (scene == "main")
                     {
                         Check(entry != null && titleShown, "Title was never revealed.");
+                        if (scenario == "dungeon" && !openedResult && http.Function == "OnExitDungeon")
+                        {
+                            var army = KingdomArmyManager.Instance;
+                            var player = UserManager.Instance.GetPlayers()[0];
+                            Check(!ChangeJob.CanQueueChange && army.HasCompletedPromotion(player, "Knight") &&
+                                army.TryChangeJobEx(player, "Knight") == KingdomArmyManager.JobChangeResult.Guard && !army.IsChangingJob,
+                                "Active dungeon permits promotion while the stage session is empty.");
+                            Check(stage.TryGetStageDefinition(eStage.GoldDungeon1_1, out var dungeon), "Missing dungeon definition.");
+                            DungeonClearPopupController.Show(dungeon);
+                            openedResult = DungeonClearPopupController.IsOpen;
+                            ui.LayerPopups.GetComponentInChildren<DungeonClearPopupView>().exitButton.onClick.Invoke();
+                            Check(DungeonClearPopupController.IsOpen, "An ignored exit closed the result while a request was pending.");
+                        }
+                        if (openedResult)
+                            Check(DungeonClearPopupController.IsOpen == (waves == 0), "Dungeon result was not closed at placement.");
+                        if (scenario == "fresh")
+                        {
+                            var toast = ui.LayerOverlays.GetComponentInChildren<ToastView>();
+                            bool notice = toast != null && toast.label.text.Contains("다른 기기");
+                            Check(notice == (owner == null), "Account notice must start on reveal completion.");
+                        }
+                        if (ready && alpha < 1)
+                        {
+                            var main = ui.LayerScreens.GetComponentInChildren<MainScreenView>();
+                            Check(main.lblNickname.text == UserManager.Instance.GetUserName() && main.lblProfileLevel.text == "2",
+                                "First visible HUD did not use the settled account.");
+                        }
                         if (!ready) Check(alpha == 1 && owner == entry, "Incomplete main scene exposed.");
                         covered |= alpha == 1 && hud && players == 3;
                         revealed |= alpha > 0 && alpha < 1 && ready;
@@ -189,6 +228,9 @@ namespace KingdomIdle.Balance
                         Check(covered && revealed && ready && owner == null && alpha == 0 && waves == 1 && battles == 1 &&
                             started - applied >= .299 && stage.CurrentRunState == eStageRunState.Running, "Battle/reveal ordering failed.");
                         var state = LocalProgression.State;
+                        Check(ChangeJob.CanQueueChange && (scenario != "dungeon" || openedResult &&
+                            KingdomArmyManager.Instance.CanChangeJob("Knight", UserManager.Instance.GetPlayers()[0])),
+                            "Dungeon handoff was not exercised or promotion stayed blocked.");
                         Check(stage.CurrentStage == StageParser.MakeStage(eStageType.Main, 1, retried ? 2 : 1) &&
                             state.MainStage == (long)stage.CurrentStage && state.MainBattle?.Stage == state.MainStage,
                             "Stage did not use the confirmed recovery position.");
@@ -263,7 +305,7 @@ namespace KingdomIdle.Balance
                         break;
                     case "OnClaimOfflineReward":
                         Claims++;
-                        response = new OnClaimOfflineRewardResponseDTO { Level = 1, Currency = new CurrencyQueryDTO(0, 0, 0, 0) };
+                        response = new OnClaimOfflineRewardResponseDTO { Level = 2, Currency = new CurrencyQueryDTO(0, 0, 0, 0) };
                         break;
                     case "OnExitDungeon":
                         Check(_scenario == "dungeon" && JObject.FromObject(request.FunctionParameter).Value<string>("BattleId") == DungeonId,

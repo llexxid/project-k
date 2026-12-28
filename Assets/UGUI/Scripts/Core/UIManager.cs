@@ -100,7 +100,7 @@ namespace KingdomIdle.UGUI
             // 시트가 화면 밖에서 올라오는 동안 실제 버튼이 마스크 밖에 있을 수 있다. 전투 시간은 유지하고 표시만 기다린다.
             if (Time.unscaledTime < _guidePanelReadyAt) return false;
             if (_activeScreenId != UIScreenId.Main || _activeScreenGo == null || HasBlockingPanel ||
-                IsLoadingVisible || GameplayInputBlocked || (_settings != null && _settings.IsOpen) ||
+                GameplayInputBlocked || (_settings != null && _settings.IsOpen) ||
                 (_mainController != null && _mainController.HasOpenDropdown)) return false;
             var context = Direction.GameDirectInteraction.Clicked ? step.Destination : step.Context;
             var panel = GuidePanel(context);
@@ -198,7 +198,7 @@ namespace KingdomIdle.UGUI
             {
                 if (_activeScreenId != UIScreenId.Main || _activeScreenGo == null ||
                     HasBlockingPanel || HasActiveTabPanel || ModalBackHandler.HasOpenModal ||
-                    IsLoadingVisible || GameplayInputBlocked ||
+                    GameplayInputBlocked ||
                     (_settings != null && _settings.IsOpen) || (_mainController != null && _mainController.HasOpenDropdown)) return false;
                 if (layerPopups != null)
                     for (int i = 0; i < layerPopups.childCount; i++)
@@ -227,7 +227,7 @@ namespace KingdomIdle.UGUI
         private GameplayLoading.Scope _resultScope;
         private GameObject _rewardResult;
         private bool _refreshingLoading;
-        public bool GameplayInputBlocked => Loading?.BlocksInput == true || GameplayLoading.IsInputBlocked;
+        public bool GameplayInputBlocked => IsLoadingVisible || GameplayLoading.IsInputBlocked;
         internal bool AllowsRewardInput(GameObject owner) => !GameplayInputBlocked ||
             Loading?.BlocksInput != true && owner == _rewardResult && _rewardRequests.Count == 0;
 
@@ -525,7 +525,7 @@ namespace KingdomIdle.UGUI
             if (_boundStageManager != null)
             {
                 _boundStageManager.OnStageCleared -= HandleStageCleared;
-                _boundStageManager.OnStageEnter -= HandleStageEntered;
+                _boundStageManager.OnWaveChanged -= HandleWaveChanged;
             }
 
             _boundStageManager = stageManager;
@@ -533,11 +533,16 @@ namespace KingdomIdle.UGUI
             if (_boundStageManager != null)
             {
                 _boundStageManager.OnStageCleared += HandleStageCleared;
-                _boundStageManager.OnStageEnter += HandleStageEntered;
+                _boundStageManager.OnWaveChanged += HandleWaveChanged;
             }
         }
 
-        private static void HandleStageEntered(StageDefinition definition) => DungeonClearPopupController.Hide();
+        private void HandleWaveChanged(int stage, int wave, bool boss)
+        {
+            // 첫 배치가 성공한 시점이다. OnStageEnter는 공개와 보스 연출이 끝난 뒤에 올 수 있다.
+            DungeonClearPopupController.Hide();
+            if (Loading?.Current != null) _mainController?.RefreshTopHud();
+        }
 
         private static void HandleStageCleared(
             StageDefinition definition)
@@ -964,7 +969,6 @@ namespace KingdomIdle.UGUI
                 if (_resultScope != null && _rewardRequests.Count == 0) ModalBackHandler.TryClose(_rewardResult);
                 return;
             }
-            if (IsLoadingVisible) return;
             if (OfflineRewardPopupController.IsOpen) return;
             // 현재 보이는 안내만 건너뛴다. 로딩/팝업이 가린 안내는 기존 모달의 뒤로가기를 가로채지 않는다.
             if (ActiveFeatureGuide != null && ActiveFeatureGuide.HandleBack()) return;
@@ -1038,13 +1042,22 @@ namespace KingdomIdle.UGUI
             try
             {
                 RefreshRewardResults();
-                Loading?.Refresh(HasOpenMenu || (_mainController?.HasOpenDropdown ?? false),
-                    _rewardRequests.Count == 0 ? _rewardResult : null);
+                Loading?.Refresh(_rewardRequests.Count == 0 ? _rewardResult : null);
                 if (IsLoadingVisible && ActiveFeatureGuide != null && ActiveFeatureGuide.gameObject.activeSelf)
                     ActiveFeatureGuide.Hide();
-                RefreshInputBlock(GameplayInputBlocked || IsLoadingVisible);
+                RefreshInputBlock(GameplayInputBlocked);
             }
             finally { _refreshingLoading = false; }
+        }
+
+        internal void ShowEntryToast(string message)
+        {
+            var owner = Loading?.Current;
+            if (owner == null) ShowToast(message);
+            else if (owner.IsCurrent) owner.Revealed += () =>
+            {
+                if (_activeScreenId == UIScreenId.Main) ShowToast(message);
+            };
         }
 
         public void ShowToast(string message)

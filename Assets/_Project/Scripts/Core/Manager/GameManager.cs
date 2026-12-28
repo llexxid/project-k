@@ -72,7 +72,7 @@ namespace Scripts.Core
             EconomyBatchProgression.SpendingFailed -= ShowGrowthFailure;
         }
         private void ScheduleRewardSync() { if (NetworkManager.ContentStopped) return; _nextRewardSync = 0; Mailbox?.CheckAccount(); CheckIn?.CheckAccount(); }
-        private void ShowGrowthFailure() => KingdomIdle.UGUI.UIManager.Instance?.ShowToast(EconomyBatchProgression.FailureMessage);
+        private void ShowGrowthFailure() => UIManager.Instance?.ShowEntryToast(EconomyBatchProgression.FailureMessage);
         private void OnApplicationPause(bool paused) { _rewardsPaused = paused; ScheduleRewardSync(); }
         // 출석은 포커스와 무관하게 확인하고 일시정지 중에만 쉰다. 우편 목록은 열린 패널에서만 갱신한다.
         private void OnApplicationFocus(bool focused) { ScheduleRewardSync(); }
@@ -182,7 +182,7 @@ namespace Scripts.Core
                 _economyEntryBusy = false;
                 var state = LocalProgression.State;
                 if (state.Economy.Server?.OwnershipChanged == true || EconomyBatchProgression.HasHeldSpending)
-                    UIManager.Instance.ShowToast(state.Economy.Server?.OwnershipChanged == true
+                    UIManager.Instance.ShowEntryToast(state.Economy.Server?.OwnershipChanged == true
                         ? "다른 기기의 미처리 입력은 취소되었습니다. 확정된 보상과 성장은 유지됩니다."
                         : "처리되지 않은 입력이 있습니다. 육성 화면에서 확인 후 재개해 주세요.");
                 long generation = NetworkManager.Instance.AccountGeneration;

@@ -26,13 +26,6 @@ namespace Scripts.Core
 		private Dictionary<eVFXType, VFXEntity> _effectCache; 
 		//씬에서 사용할 VFX 타입별 오브젝트 풀
 		private Dictionary<eVFXType, ObjectPool<VFXEntity>> _VFXPools;
-		//각 스테이지 / 씬에 어떤 VFX리소스가 존재하는지에 대한 딕셔너리.
-		//현재는 구현안되어있지만 이후 Preload하는 등 새로 캐시를 불러올때 해당 딕셔너리에 추가할 예정
-		private Dictionary<ulong, HashSet<eVFXType>> _BatchLoadedVfxIds;
-		
-		//Addressable 생명주기 관리용 변수들
-		//Addressables 리소스 해제용 handle 저장소
-		private Dictionary<ulong, AsyncOperationHandle<IList<GameObject>>> _BatchHandles;
 		//개별 VFX를 즉시 로딩했을 때의 단일 handle 저장소
 		private Dictionary<eVFXType, AsyncOperationHandle<GameObject>> _Handles;
 
@@ -52,7 +45,6 @@ namespace Scripts.Core
 		{
 			_effectCache = new Dictionary<eVFXType, VFXEntity>();
 			_VFXPools = new Dictionary<eVFXType, ObjectPool<VFXEntity>>();
-			_BatchHandles = new Dictionary<ulong, AsyncOperationHandle<IList<GameObject>>>();
 			_Handles = new Dictionary<eVFXType, AsyncOperationHandle<GameObject>>();
 		}
 		/// <summary>
@@ -83,34 +75,8 @@ namespace Scripts.Core
 			}
 		}
 
-		/// <summary>
-		/// VFX cache를 데우는 비동기 함수입니다. 로딩에서 통제합니다. 
-		/// </summary>
-		public AsyncOperationHandle<IList<GameObject>> PreLoadVFX(ulong groupId, eVFXType[] IdList)
-		{
-			if (IdList.Length == 0)
-			{
-				CustomLogger.LogWarning("IDList is EMPTY");
-				return default;
-			}
+		internal void CacheEffect(eVFXType id, GameObject prefab) => _effectCache[id] = prefab.GetComponent<VFXEntity>();
 
-			if (_BatchHandles.TryGetValue(groupId, out AsyncOperationHandle<IList<GameObject>> oldHandle))
-			{
-				return oldHandle;
-			}
-			
-			//ToFIx : eVFXType에 있는걸 아이디로 넣어야함.
-			IList<string> keys = Array.ConvertAll(IdList, (id) => id.ToString());
-			AsyncOperationHandle<IList<GameObject>> handle = Addressables.LoadAssetsAsync<GameObject>(
-				keys, 
-				(loaded) => { }, 
-				Addressables.MergeMode.Union);
-			_BatchHandles.Add(groupId, handle);
-			
-			//요청한 뒤, Handle반환
-			RequestAsyncLoadAssets(groupId, IdList, handle).Forget();
-			return handle;
-		}
 		/// <summary>
 		/// 지정된 리소스ID로 효과를 연출하는 함수입니다. 
 		/// 로딩시, Play하는 함수를 Callback으로 주면 됩니다.
@@ -145,26 +111,12 @@ namespace Scripts.Core
 			unloadSingleVFX(id);
 			_effectCache.Remove(id);
 		}
-		public void unloadVFXBatch(ulong groupId)
-		{
-			if (!_BatchHandles.TryGetValue(groupId, out var handle)) 
-				return;
-			
-			Addressables.Release(handle);
-			_BatchHandles.Remove(groupId);
-		}
-		/// <summary> 전체 VFX 리소스를 제거하는 메서드 </summary>
-		public void unloadVFXBatch()
+		internal void ClearBatchCache()
 		{
 			_effectCache.Clear();
 			_VFXPools.Clear();
-			foreach (var handle in _BatchHandles.Values)
-			{
-				if (handle.IsValid())
-					Addressables.Release(handle);
-			}
-			_BatchHandles.Clear();
 		}
+
 		public void unloadSingleVFX(eVFXType id)
 		{
 			bool flag;
@@ -173,46 +125,6 @@ namespace Scripts.Core
 			{
 				Addressables.Release(handle);
 				_Handles.Remove(id);
-			}
-		}
-
-		private async UniTask RequestAsyncLoadAssets(ulong groupId, eVFXType[] IdList, AsyncOperationHandle<IList<GameObject>> handle)
-		{
-			try
-			{
-				IList<GameObject> result = await handle.Task;
-				//IdList에 중복이 있거나 MergeMode.Union으로 중복을 합치면 result와 IdList에 차이가 날 수 있음. 로그만 찍고 계속진행
-				if (result.Count != IdList.Length)
-				{
-					CustomLogger.LogWarning($"[VFXManager] Requested VFX count and loaded count differ. Requested:{IdList.Length}, Loaded:{result.Count}");
-				}
-				/*
-				 * Log : 기존 방식은 IDList[i]와 result[i]가 동일하다는 보장이 없음.
-				 * ex. IDList = ["HittedVFX", "HittedVFX2"]지만 resuilt = ["HittedVFX2", "HittedVFX"]일 수 있음
-				 * 이로인해 오류는 발생하지 않지만 이펙트 출력이 꼬일 위험이 존재해서 이를 수정함
-				 */
-				foreach (GameObject obj in result)
-				{
-					//result 프리팹의 이름을 가진 eVFXType을 변환
-					//ex. 오브젝트의 이름이 HittedVFX -> eVFXType의 HittedVFX = 2147483649로 변환
-					//여기서 주의할점은 프리팹(Assets.Prefabs.VFX)의 이름과 eVFXType내부의 이름이 일치해야함 
-					if (!Enum.TryParse(obj.name, out eVFXType key))
-					{
-						CustomLogger.LogWarning($"[VFXManager] VFX 이름을 eVFXType으로 변환할 수 없습니다: {obj.name}");
-						continue;
-					}
-
-					if (!obj.TryGetComponent(out VFXEntity resource))
-					{
-						CustomLogger.LogWarning($"[VFXManager] VFXEntity가 없습니다: {obj.name}");
-						continue;
-					}
-					CacheAssets(key, resource);
-				}
-			}
-			catch (Exception ex)
-			{
-				CustomLogger.LogError($"[VFXManager] VFX preload failed: {groupId}\n{ex}");
 			}
 		}
 
@@ -290,17 +202,11 @@ namespace Scripts.Core
 		}
 		public void Clear()
 		{
-			_effectCache.Clear();
-			_VFXPools.Clear();
-			foreach (var item in _BatchHandles)
-			{
-				Addressables.Release(item.Value);
-			}
+			ClearBatchCache();
 			foreach (var item in _Handles)
 			{
 				Addressables.Release(item.Value);
 			}
-			_BatchHandles.Clear();
 			_Handles.Clear();
 		}
 		private void InstantiateEffect(eVFXType id, VFXEntity resource, Vector3 pos, Quaternion rotation, out VFXEntity vfx)

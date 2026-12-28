@@ -143,12 +143,12 @@ namespace KingdomIdle.UGUI
         internal bool IsErrorControl(Transform child) => _error.gameObject.activeSelf && child.IsChildOf(_error.transform);
         internal void SetOfflineRewardLoading(bool visible) { _offlineReward = visible; _refresh(); }
 
-        internal void Refresh(bool menuOpen, GameObject result)
+        internal void Refresh(GameObject result)
         {
             if (Current?.IsCurrent == false || _errorAccount?.IsCurrent == false) Cancel();
             bool operation = !BlocksInput && result == null &&
                 ((_offlineReward && KingdomIdle.OfflineRewards.OfflineRewardManager.AdBonusBusy) ||
-                 GameplayLoading.HasVisibleScope(menuOpen));
+                 GameplayLoading.IsVisible);
             bool block = !BlocksInput && (operation || GameplayLoading.IsInputBlocked);
             _operation.SetPresentation(operation);
             if (_operation.gameObject.activeSelf != block) _operation.gameObject.SetActive(block);
@@ -179,6 +179,7 @@ namespace KingdomIdle.UGUI
             private readonly bool _trackAccount;
             private readonly CancellationTokenSource _stop = new();
             internal CancellationToken Token { get; }
+            internal event Action Revealed;
             public bool IsCurrent => _loading.Current == this && (!_trackAccount || _account.IsCurrent);
 
             internal Transition(LoadingController loading, bool trackAccount)
@@ -205,7 +206,7 @@ namespace KingdomIdle.UGUI
 
             public async UniTask CoverAsync()
             {
-                await FadeAsync(1, .4f);
+                await FadeAsync(1);
                 _loading._full.ShowContent(true);
             }
 
@@ -213,11 +214,12 @@ namespace KingdomIdle.UGUI
             {
                 if (!IsCurrent) throw new OperationCanceledException();
                 _loading._full.ShowContent(false);
-                await FadeAsync(0, .3f);
+                await FadeAsync(0);
                 _loading.Finish(cancelled: false);
+                Revealed?.Invoke();
             }
 
-            private async UniTask FadeAsync(float target, float duration)
+            private async UniTask FadeAsync(float target)
             {
                 if (!IsCurrent) throw new OperationCanceledException();
                 var group = _loading._full.group;
@@ -227,7 +229,7 @@ namespace KingdomIdle.UGUI
                 {
                     await UniTask.Yield(PlayerLoopTiming.Update, Token);
                     if (!IsCurrent || _loading._error.gameObject.activeSelf) throw new OperationCanceledException();
-                    group.alpha = Mathf.Lerp(from, target, (float)(Time.realtimeSinceStartupAsDouble - start) / duration);
+                    group.alpha = Mathf.Lerp(from, target, (float)(Time.realtimeSinceStartupAsDouble - start) / GameplayLoading.FadeSeconds);
                 }
             }
         }

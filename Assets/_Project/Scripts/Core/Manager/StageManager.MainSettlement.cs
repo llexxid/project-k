@@ -124,12 +124,9 @@ namespace Scripts.Core.Manager
 
         private void StopMainSettlement(string message)
         {
-            if (_currentState != eStageRunState.Transitioning) EndStageLoading();
             _huntInFlight = false;
-            _huntSyncFailed = true;
             _nextHuntSendAt = 0f;
-            FinishHuntSettlement(false);
-            Time.timeScale = 0f;
+            FailHuntSettlement();
             Debug.LogError("[MainWave] " + message);
             if (FinishMainCompletionRecovery(false) || _currentState == eStageRunState.Transitioning) return;
             if (_entryTransition != null) FailStageEntry("미확정 메인 전투 정산을 확인하지 못했습니다.");
@@ -228,7 +225,7 @@ namespace Scripts.Core.Manager
             long generation = LocalProgression.AccountGeneration, networkGeneration = network.AccountGeneration;
             var token = _token;
             float presentAfter = Time.realtimeSinceStartup + MainWaveClearHoldSeconds;
-            BeginStageLoading("main-economy-settlement", presentAfter, automatic: true);
+            BeginStageLoading("main-economy-settlement", presentAfter);
             bool OwnsCompletion() => this != null && generation == LocalProgression.AccountGeneration && NetworkManager.Instance == network &&
                 network.AccountGeneration == networkGeneration && ReferenceEquals(_token, token) && _currentSession == session;
             void SettlementFailed()
@@ -291,7 +288,7 @@ namespace Scripts.Core.Manager
             _huntBuffer.Remove(battle.Stage);
             var pending = LocalProgression.State.PendingMainCompletion;
             if (presentAfter <= 0f) presentAfter = Time.realtimeSinceStartup + MainWaveClearHoldSeconds;
-            BeginStageLoading("main-complete", presentAfter, automatic: true);
+            BeginStageLoading("main-complete", presentAfter);
             _huntOutbox.Enqueue(new HuntOutboxItem
             {
                 IsClear = true, StageId = pending.Stage, MainRunId = pending.RunId, Completion = pending.Copy(),
@@ -373,7 +370,7 @@ namespace Scripts.Core.Manager
                 OnStageCleared?.Invoke(session.Definition);
             }
             if (item.ShowResult && session != null) EnterResultPending();
-            else if (!TransitionStage((eStage)(long)result.StageState.CurrentStage, item.PresentNextAfter, automatic: true))
+            else if (!TransitionStage((eStage)(long)result.StageState.CurrentStage, item.PresentNextAfter))
             {
                 StopMainSettlement("확정된 메인 위치로 이동하지 못했습니다. 재접속해 주세요.");
                 return;
@@ -414,10 +411,9 @@ namespace Scripts.Core.Manager
             var user = UserManager.Instance;
             long generation = LocalProgression.AccountGeneration, networkGeneration = network != null ? network.AccountGeneration : -1;
             var token = _token;
-            float previousTimeScale = Time.timeScale;
             BeginStageLoading("main-state-recovery");
             _huntInFlight = true;
-            Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForHunt, true);
             if (user == null) { StopMainSettlement("메인 정산 상태를 조회하지 못했습니다. 재접속해 주세요."); return; }
             user.RefreshFromServer(ok =>
             {
@@ -436,7 +432,7 @@ namespace Scripts.Core.Manager
                     { StopMainSettlement("부분 정산을 확인하지 못해 기존 요청을 보존했습니다. 재접속해 주세요."); return; }
                     Dequeue(item);
                     _nextHuntSendAt = 0f;
-                    ResumeMainHuntAfterRefresh(previousTimeScale);
+                    ResumeMainHuntAfterRefresh();
                     return;
                 }
                 // 과거 요청으로 현재 잔액·위치를 되돌리지 않고 조회로 확정한 서버 상태를 사용한다.
@@ -444,19 +440,24 @@ namespace Scripts.Core.Manager
                 { StopMainSettlement("확정된 메인 상태를 저장하지 못했습니다. 재접속해 주세요."); return; }
                 _huntOutbox.Clear(); _huntBuffer.Clear(); _saturatedTypes.Clear();
                 _recoveringMainCompletion = false; _mainRunForSession = null; _nextHuntSendAt = 0f;
+                // 서버가 확정한 다른 회차로 넘어갈 때는 정산 전 배속을 전장 공개까지 보존한다.
+                if (_onMainCompletionRecovered == null) PauseMainBattle(ref _pauseForStage, true);
                 FinishHuntSettlement(false);
                 _huntSyncFailed = false;
                 _currentState = eStageRunState.Resolving;
                 if (FinishMainCompletionRecovery(true)) return;
-                Time.timeScale = previousTimeScale;
-                if (!TransitionStage((eStage)state.MainStage, automatic: item.IsClear)) StopMainSettlement("서버의 현재 위치로 이동하지 못했습니다. 재접속해 주세요.");
+                if (!TransitionStage((eStage)state.MainStage)) StopMainSettlement("서버의 현재 위치로 이동하지 못했습니다. 재접속해 주세요.");
             });
         }
 
-        private void ResumeMainHuntAfterRefresh(float previousTimeScale)
+        private void ResumeMainHuntAfterRefresh()
         {
-            if (_onHuntsSettled == null && !_huntOutbox.Any(item => item.IsClear)) EndStageLoading();
-            Time.timeScale = _onHuntsSettled != null ? 0f : previousTimeScale;
+            if (_onHuntsSettled == null)
+            {
+                if (!_huntOutbox.Any(item => item.IsClear)) EndStageLoading();
+                PauseMainBattle(ref _pauseForHunt, false);
+            }
+            else Time.timeScale = 0f;
             TrySendNextHunt();
         }
     }

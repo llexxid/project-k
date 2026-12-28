@@ -13,7 +13,7 @@ namespace KingdomIdle.KingdomArmy
     /// <summary>
     /// 왕국군 전직 매니저. 전직은 서버가 확정한다: 미해금 직업은 OnGetJob(파편 40/120 차감·해금·선택), 보유 직업은 OnChangeJob(무료).
     /// 응답의 JobCode·JobTrees(·CurrentClassFragment)를 플레이어 상태에 그대로 쓰고 그 캐릭터의 런타임 직업을 바로 적용한다.
-    /// 로컬 검사(파편·선행 직업·보스 웨이브)는 안내용이고 최종 판정은 서버다. 서버는 메인 사냥 중 변경을 허용하고 던전 진행 중만 1025로 거절한다.
+    /// 파편·선행 직업·던전 진행 여부를 먼저 확인하고 서버가 최종 판정한다. 메인 보스 전투 중에도 전직할 수 있다.
     /// </summary>
     public class KingdomArmyManager : MonoBehaviour
     {
@@ -210,7 +210,9 @@ namespace KingdomIdle.KingdomArmy
 
             JobChangeResult Send()
             {
-                if (player == null || !ChangeJob.CanQueueChange) return JobChangeResult.Guard;
+                // 던전 승인이 도착하기 전에도 무기 해제 요청은 별도로 확정될 수 있다.
+                if (player == null || !ChangeJob.CanQueueChange || StageManager.Instance?.IsDungeonRequestPending == true)
+                    return JobChangeResult.Guard;
                 // The server rejects an incompatible equipped weapon. Keep the existing unequip-before-change order.
                 if (NeedsUnequip() && EquipmentManager.Instance?.UnequipEx(slot) != EquipmentManager.EnhancementResult.Pending)
                     return JobChangeResult.UnequipFailed;
@@ -331,7 +333,9 @@ namespace KingdomIdle.KingdomArmy
             JobChangeResult.Busy => "이전 전직 요청을 처리 중입니다.",
             JobChangeResult.NotAvailable => "선택할 수 없는 직업입니다.",
             JobChangeResult.SameJob => "이미 그 직업입니다.",
-            JobChangeResult.Guard => "전직 조건을 확인해 주세요. 보스·던전 중에는 변경할 수 없습니다.",
+            JobChangeResult.Guard when !ChangeJob.CanQueueChange => "던전 진행 중에는 전직할 수 없습니다.",
+            JobChangeResult.Guard when StageManager.Instance?.IsDungeonRequestPending == true => "던전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+            JobChangeResult.Guard => "전직 조건을 확인해 주세요.",
             JobChangeResult.NetworkNotReady => "서버 로그인이 필요합니다.",
             JobChangeResult.UnequipFailed => "새 직업이 쓸 수 없는 장비를 먼저 해제하지 못했습니다.",
             _ => "전직에 실패했습니다."

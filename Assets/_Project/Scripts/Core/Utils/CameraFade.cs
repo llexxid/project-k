@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using UnityEngine;
 
@@ -16,7 +15,6 @@ namespace Scripts.Core.Utils
         private SpriteRenderer _fadeRenderer;
         private float _alpha;
         private bool _fading;
-        private Action _onCancelled;
         private Camera _cam;
 
         private void Awake()
@@ -81,9 +79,6 @@ namespace Scripts.Core.Utils
             Revision++;
             StopAllCoroutines();
             _fading = false;
-            var cancelled = _onCancelled;
-            _onCancelled = null;
-            cancelled?.Invoke();
         }
 
         private void OnDisable() => CancelFade();
@@ -105,74 +100,28 @@ namespace Scripts.Core.Utils
             ApplyAlpha();
         }
 
-        public void FadeOut(float duration, Action onComplete = null)
+        internal void FadeOut() => FadeTo(1f);
+        internal void FadeIn() => FadeTo(0f);
+
+        private void FadeTo(float target)
         {
             CancelFade();
-            StartCoroutine(FadeRoutine(_alpha, 1f, duration, onComplete));
+            StartCoroutine(FadeRoutine(_alpha, target));
         }
 
-        public void FadeIn(float duration, Action onComplete = null)
-        {
-            CancelFade();
-            StartCoroutine(FadeRoutine(1f, 0f, duration, onComplete));
-        }
-
-        public void FadeOutIn(float outDuration, float inDuration, Action onDark = null, Action onComplete = null, Action onCancelled = null)
-        {
-            CancelFade();
-            _onCancelled = onCancelled;
-            StartCoroutine(FadeOutInRoutine(outDuration, inDuration, onDark, onComplete));
-        }
-
-        private IEnumerator FadeRoutine(float from, float to, float duration, Action onComplete)
+        private IEnumerator FadeRoutine(float from, float to)
         {
             _fading = true;
-            float start = Time.realtimeSinceStartup;
-            while (Time.realtimeSinceStartup - start < duration)
+            double start = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - start < GameplayLoading.FadeSeconds)
             {
-                _alpha = Mathf.Lerp(from, to, (Time.realtimeSinceStartup - start) / duration);
+                _alpha = Mathf.Lerp(from, to, (float)(Time.realtimeSinceStartupAsDouble - start) / GameplayLoading.FadeSeconds);
                 ApplyAlpha();
                 yield return null;
             }
             _alpha = to;
             ApplyAlpha();
             _fading = false;
-            onComplete?.Invoke();
-        }
-
-        private IEnumerator FadeOutInRoutine(float outDur, float inDur, Action onDark, Action onComplete)
-        {
-            _fading = true;
-
-            float t = 0f;
-            while (t < outDur)
-            {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(0f, 1f, t / outDur);
-                ApplyAlpha();
-                yield return null;
-            }
-            _alpha = 1f;
-            ApplyAlpha();
-
-            int revision = Revision;
-            onDark?.Invoke();
-            if (revision != Revision) yield break;
-
-            t = 0f;
-            while (t < inDur)
-            {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(1f, 0f, t / inDur);
-                ApplyAlpha();
-                yield return null;
-            }
-            _alpha = 0f;
-            ApplyAlpha();
-
-            _fading = false;
-            _onCancelled = null;
-            onComplete?.Invoke();
         }
 
         private void OnDestroy()

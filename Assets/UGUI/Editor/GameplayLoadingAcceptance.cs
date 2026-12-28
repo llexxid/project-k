@@ -238,7 +238,6 @@ namespace KingdomIdle.UGUI.Editor
                 GameplayLoading.Reset(); _fixture.Refresh();
                 Check(!GameplayLoading.IsInputBlocked && !_fixture.RaycastIsBlocked(), "account reset discards the old result and its input ownership");
                 Object.DestroyImmediate(background);
-                Object.DestroyImmediate(longPressObject);
 
                 using (var fast = GameplayLoading.Begin("ui-fixture-fast"))
                 {
@@ -251,9 +250,15 @@ namespace KingdomIdle.UGUI.Editor
 
                 using (var delayed = GameplayLoading.Begin("ui-fixture-delayed-success"))
                 {
+                    longPress.longPressSeconds = 2f;
+                    longPress.OnPointerDown(pointer);
                     Mark("delayed-success-start");
                     yield return new WaitForSecondsRealtime(.35f);
                     _fixture.Refresh();
+                    longPress.OnPointerUp(pointer);
+                    Check(_fixture.Host.GameplayInputBlocked && towerTaps == 1 && towerHolds == 0,
+                        "a press crossing the delayed overlay cannot trigger a tap or hold");
+                    Object.DestroyImmediate(longPressObject);
                     Check(_fixture.Circle.IsShowingIndicator && !_fixture.SceneVisible &&
                         Mathf.Approximately(_fixture.Circle.dim.color.a, .3f), "delayed circular loading has a 30% black dim");
                     // GraphicRaycaster skips newly enabled graphics until the canvas assigns a depth.

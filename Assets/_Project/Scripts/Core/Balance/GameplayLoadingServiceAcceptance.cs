@@ -51,16 +51,16 @@ namespace KingdomIdle.Balance
                     "accepted claim owns a delayed scope without an immediate overlay");
                 Field(typeof(GameplayLoading.Scope), "_activeSince").SetValue(mailLoading,
                     Time.realtimeSinceStartup - GameplayLoading.DelaySeconds - .01f);
-                Check(GameplayLoading.IsVisible && GameplayLoading.HasVisibleScope(true),
+                Check(GameplayLoading.IsVisible,
                     "a held mail claim remains visible even with a menu open");
-                using var automatic = GameplayLoading.Begin("automatic-transition-fixture", battlefieldOnly: true);
+                using var automatic = GameplayLoading.Begin("automatic-transition-fixture");
                 Field(typeof(GameplayLoading.Scope), "_activeSince").SetValue(automatic,
                     Time.realtimeSinceStartup - GameplayLoading.DelaySeconds - .01f);
                 mail.Claims.Dequeue()();
                 Check(!mailLoading.IsDisposed && mail.Lists.Count == 1, "mail claim keeps its scope through required list refresh");
                 mail.Lists.Dequeue()();
-                Check(mailLoading.IsDisposed && GameplayLoading.IsVisible && !GameplayLoading.HasVisibleScope(true) &&
-                    !GameplayLoading.IsInputBlocked, "mail completion leaves only the menu-suppressed automatic wait");
+                Check(mailLoading.IsDisposed && GameplayLoading.IsVisible &&
+                    !GameplayLoading.IsInputBlocked, "mail completion leaves only the visible automatic wait");
                 automatic.Dispose();
                 Check(!GameplayLoading.IsVisible, "last operation releases the overlay");
                 mail.Service.Close();

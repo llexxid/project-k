@@ -9,6 +9,8 @@ using Core.Stage.Presentation;
 using Cysharp.Threading.Tasks;
 using KingdomIdle.Combat;
 using KingdomIdle.UGUI;
+using Protocol.Message.Dto;
+using Reincarnation;
 using Scripts.Core;
 using Scripts.Core.Manager;
 using Scripts.Core.SO;
@@ -61,11 +63,15 @@ namespace KingdomIdle.Balance
             if (!video)
             {
                 await Case("cached", main, next, 0);
+                await Case("wave-reuse", main, StageParser.MakeStage(eStageType.Main, 1, 3), 0, reuse: true);
+                await Case("repeat-hunt", main, main, 0, reuse: true, speed: 2f);
+                await Case("rollback-dark", main, main, 0, reuse: true, rollbackAt: .1);
+                await Case("rollback-reveal", main, main, 0, reuse: true, rollbackAt: .45);
                 await Case("manual-100", main, next, .1);
-                await Case("auto-500", main, next, .5, automatic: true);
+                await Case("auto-500", main, next, .5);
                 await Case("return-900", main, eStage.Stage1_1, .9);
                 await Case("manual-menu-1500", main, next, 1.5, menu: true);
-                await Case("auto-menu-1500", main, next, 1.5, automatic: true, menu: true);
+                await Case("main-boss", main, boss, .1);
                 await Case("exit", dungeon, main, .7);
                 await Case("dungeon-retry", dungeon, dungeon, .5);
                 await Case("cancel", main, next, .6, cancel: true);
@@ -78,10 +84,13 @@ namespace KingdomIdle.Balance
                 await Case("boss-half-speed", dungeon, boss, .7, speed: .5f);
                 await Case("boss-offline-reveal", dungeon, boss, .7, speed: .5f, offline: OfflinePause.Reveal);
                 await Case("boss-offline-intro", dungeon, boss, .7, speed: .5f, offline: OfflinePause.Intro);
+                await Case("reincarnation-first", next, eStage.Stage1_1, .7, speed: 2f, offline: OfflinePause.AfterReincarnation);
+                await Case("offline-first", next, eStage.Stage1_1, .7, speed: .5f, offline: OfflinePause.BeforeReincarnation);
+                await Case("reincarnation-normal", next, eStage.Stage1_1, .7, offline: OfflinePause.AfterReincarnation);
             }
             await Case("enter", main, dungeon, .7, video: video);
             await Case("boss", dungeon, boss, .7, video: video);
-            await Case("auto-1500", main, next, 1.5, automatic: true, video: video);
+            await Case("auto-1500", main, next, 1.5, video: video);
             RequireSignedOut();
             Result = "Passed";
             Debug.Log("[StageTransitionPlayMode] " + Result + " " + Output);
@@ -117,10 +126,10 @@ namespace KingdomIdle.Balance
         }
 
         private enum Failure { None, Resources, Spawn, Binding }
-        private enum OfflinePause { None, Reveal, Intro }
+        private enum OfflinePause { None, Reveal, Intro, BeforeReincarnation, AfterReincarnation }
 
         private static async UniTask Case(string name, eStage from, eStage target, double delay,
-            bool automatic = false, bool menu = false, bool cancel = false, bool changeAccount = false,
+            bool menu = false, bool cancel = false, bool changeAccount = false, bool reuse = false, double rollbackAt = 0,
             Failure failure = Failure.None, bool video = false, float speed = 1f, OfflinePause offline = OfflinePause.None)
         {
             RequireSignedOut();
@@ -138,12 +147,14 @@ namespace KingdomIdle.Balance
             Field(typeof(LocalProgression), "_opening").SetValue(null, false);
             LocalProgression.OpenTestAccount("transition-" + Guid.NewGuid().ToString("N"));
             var state = LocalProgression.State;
+            bool reincarnate = offline is OfflinePause.BeforeReincarnation or OfflinePause.AfterReincarnation;
             bool full = StageParser.GetStageType(from) != StageParser.GetStageType(target);
             if (StageParser.GetStageType(target) == eStageType.GoldDungeon)
             {
                 state.ServerDungeonId = (long)target;
                 state.ActiveDungeon = Guid.NewGuid().ToString("N");
             }
+            else if (reincarnate) state.CycleFrontierStage = state.MainStage = (long)from;
             else state.MainStage = (long)target;
             string acceptedDungeon = state.ActiveDungeon;
             int tickets = state.GoldTickets;
@@ -228,14 +239,16 @@ namespace KingdomIdle.Balance
                 {
                     waves++; applied = Now; Mark("wave");
                     if (offline == OfflinePause.Reveal) PauseOffline(true);
+                    // 일반 1-1에도 검사 중에만 제한 시간을 두어 공개 전후의 타이머 진행을 확인한다.
+                    if (reincarnate) manager.CurrentSession.SetTimeLimit(30);
                 };
                 manager.OnStageEnter += _ => { battles++; fought = Now; Mark("battle"); };
                 if (menu)
                 {
-                    fixture.Call("BeginStageLoading", "settlement", 0f, automatic);
+                    fixture.Call("BeginStageLoading", "settlement", 0f);
                     await UniTask.Delay(400, ignoreTimeScale: true);
                     fixture.Refresh();
-                    Check(fixture.Overlay.IsShowingIndicator == !automatic, "settlement visibility");
+                    Check(fixture.Overlay.IsShowingIndicator, "settlement visibility");
                 }
                 Time.timeScale = speed;
                 await UniTask.NextFrame();
@@ -249,8 +262,89 @@ namespace KingdomIdle.Balance
                     Mark("main-run-mismatch");
                 }
                 if (delay == 0) gate.TrySetResult();
+                bool repeat = reuse && from == target;
+                double cleared = Now;
+                if (reuse)
+                {
+                    // 마지막 처치가 끝난 회차에서 실제 배치 진행 경로로 다음 웨이브나 세트를 시작한다.
+                    fixture.Session = (StageSession)fixture.Call("BuildSession", source);
+                    fixture.Session.UsesMainWaveBatch = true;
+                    fixture.Session.IsRepeatHunt = repeat;
+                    Field(typeof(StageSession), "_spawningCompleted").SetValue(fixture.Session, true);
+                    Field(typeof(StageSession), "_resultDispatched").SetValue(fixture.Session, true);
+                    if (repeat)
+                    {
+                        state.ActiveBattleId = fixture.Session.RunId;
+                        state.LastKillSequence = 7;
+                        typeof(StageSession).GetProperty(nameof(StageSession.LastKillSequence)).SetValue(fixture.Session, 7);
+                        fixture.Session.OnBattleStarted += _ => { battles++; fought = Now; Mark("repeat-battle"); };
+                    }
+                    fixture.Set("_mainBatchClear", fixture.Session);
+                    fixture.Set("_mainBatchClearAccepted", true);
+                    Mark("clear");
+                    fixture.Call("BeginBatchedMainTransition", fixture.Session, false);
+                }
                 double start = Now;
-                Check((bool)fixture.Call("TransitionStage", target, 0f, automatic), "transition rejected");
+                if (reuse)
+                {
+                    while (!fade.IsFading)
+                    {
+                        Check(Now - cleared < 2, "batch did not advance");
+                        start = Now;
+                        fixture.Call("PumpMainWaveBatch");
+                        if (!fade.IsFading) await UniTask.NextFrame();
+                    }
+                    Check(repeat ? start - cleared < .3 : start - cleared >= .899, "wrong clear hold");
+                }
+                else if (reincarnate)
+                {
+                    // 검사 인스턴스의 정적 이벤트 구독을 다음 시나리오에 남기지 않는다.
+                    var changed = Field(typeof(LocalProgression), nameof(LocalProgression.Changed));
+                    var previousHandlers = changed.GetValue(null);
+                    var service = new ReincarnationService(null, null, null);
+                    changed.SetValue(null, previousHandlers);
+                    Check(service.TryReincarnate() == ReincarnationExecutionResult.Pending && service.IsBusy &&
+                        fixture.Transport.Function == "OnReincarnation" && manager.BattleHeld && Time.timeScale == 0,
+                        "reincarnation request did not pause combat");
+                    PauseOffline(true);
+                    if (offline == OfflinePause.BeforeReincarnation) PauseOffline(false);
+                    Check(manager.BattleHeld && Time.timeScale == 0, "offline release resumed a pending reincarnation");
+                    fixture.Transport.Succeed(new OnReincarnationResponseDTO
+                    {
+                        ProtocolVersion = IdleKingdomFunction.Common.ApiVersions.ProtocolVersion, ServerVersion = 1,
+                        GainedLevel = 5,
+                        Reincarnation = new ReincarnationStateDTO { Level = 5, Count = 1, TodayCount = 1,
+                            Day = LocalProgression.KstDay, LastUtc = LocalProgression.UtcNow, LastHighestStage = (long)from },
+                        StageState = new UserStageQuery { CurrentStage = Protocol.Message.Data.eStage.Stage1_1,
+                            HighestStage = Protocol.Message.Data.eStage.Stage1_1 },
+                        Currency = new CurrencyQueryDTO(0, 0, 0, 0)
+                    });
+                    Mark($"reincarnated speed={Time.timeScale:F2}");
+                    Check(!service.IsBusy && LocalProgression.State.ReincarnationCount == 1 &&
+                        LocalProgression.State.MainStage == (long)target && manager.BattleHeld && Time.timeScale == 0,
+                        "reincarnation did not transfer the pause to the stage");
+                    if (offline == OfflinePause.AfterReincarnation) PauseOffline(false);
+                }
+                else Check((bool)fixture.Call("TransitionStage", target, 0f), "transition rejected");
+                if (rollbackAt > 0)
+                {
+                    var superseded = fixture.Loading;
+                    await UniTask.Delay(TimeSpan.FromSeconds(rollbackAt), DelayType.Realtime);
+                    Check(fade.IsFading && waves == (rollbackAt > .3 ? 1 : 0), "missed rollback phase");
+                    fixture.Call("OnBatchedMainProgressReset");
+                    while (fixture.Loading == superseded)
+                    {
+                        Check(Now - start < 2 && battles == 0, "rollback stuck or superseded battle started");
+                        fixture.Call("PumpMainWaveBatch");
+                        await UniTask.NextFrame();
+                    }
+                    Check(battles == 0 && manager.BattleHeld && superseded.IsDisposed, "rollback lost hold");
+                    reuse = repeat = false;
+                    waves = 0;
+                    start = Now;
+                    fixture.Call("PumpMainWaveBatch");
+                    Check(!manager.IsHuntSyncFailed, "rollback rejected the confirmed stage");
+                }
                 Check(full ? ui.GameplayInputBlocked : fade.IsFading, "missing first-frame cover");
                 int revision = fade.Revision;
                 bool released = delay == 0, canceled = false, sawSpinner = false, sawIntro = false, sawTracking = false;
@@ -280,12 +374,12 @@ namespace KingdomIdle.Balance
                     }
                     await UniTask.Yield(PlayerLoopTiming.LastPreLateUpdate);
                     var session = manager.CurrentSession;
-                    if (session != null && session != fixture.Session && !session.IsBattleRunning)
+                    if (session != null && (session != fixture.Session || waves > 0) && !session.IsBattleRunning)
                         session.Tick(Time.deltaTime, Time.unscaledDeltaTime);
                     double refresh = Now - start;
                     fixture.Refresh();
                     bool spinner = fixture.Overlay.IsShowingIndicator;
-                    bool expect = !full && !(menu && automatic) && !canceled && fixture.Loading != null;
+                    bool expect = !full && !canceled && waves == 0 && fixture.Loading != null;
                     if (!expect || refresh < .995) Check(!spinner, "early or unexpected spinner");
                     if (expect && refresh >= 1.005) Check(spinner, "missing spinner");
                     sawSpinner |= spinner;
@@ -318,7 +412,7 @@ namespace KingdomIdle.Balance
                             "combat or timer advanced during boss intro");
                     }
                     string phase = failed ? "error" : canceled ? "canceled" : revealed >= 0 ? battles > 0 ? "battle" : sawIntro ? "approach" : "intro" :
-                        changed ? "reveal" : spinner ? "spinner" : dark ? "dark" : "cover";
+                        waves > 0 ? "reveal" : spinner ? "spinner" : dark ? "dark" : "cover";
                     if (video && lastFrame >= 0) Check(Time.frameCount == lastFrame + 1, "missing video frame");
                     lastFrame = Time.frameCount;
                     string file = video ? $"{name}-{shots.Count:D5}.jpg" : phase == last ? "" : $"{name}-{Time.frameCount}-{phase}.jpg";
@@ -345,12 +439,17 @@ namespace KingdomIdle.Balance
                         Check(waves == 0 && battles == 0 && !sawTracking && (covered < 0 || dark), "failed stage exposed or started");
                     else
                     {
-                        Check(waves <= 1 && battles <= 1 && changed == (waves == 1), "background and spawn must change together once");
-                        if (changed) Check(monster != null && applied - start >= (full ? .395 : .295), "early or empty spawn");
+                        Check(waves <= 1 && battles <= 1 && changed == (!reuse && waves == 1), "background and spawn must change together once");
+                        if (waves == 1) Check(monster != null && applied - start >= .295, "early or empty spawn");
                     }
-                    if (full && !canceled && revealed < 0)
+                    if (!canceled && !failed && revealed < 0)
                     {
-                        Check(visible && ui.GameplayInputBlocked && battles == 0 && !tracking, "uncovered input or early battle/intro");
+                        Check(battles == 0 && !tracking, "battle or boss intro before reveal");
+                        if (reincarnate) Check(manager.BattleHeld && Time.timeScale == 0, "reincarnation resumed before reveal");
+                        Check(full ? visible && ui.GameplayInputBlocked : ui.GameplayInputBlocked == spinner,
+                            "incorrect input cover");
+                        if (StageParser.GetStageType(target) == eStageType.Main && StageParser.IsBossWave(target))
+                            Check(ChangeJob.CanQueueChange, "main boss blocks job change");
                         if (monster != null)
                         {
                             if (!remaining.HasValue) { remaining = session.RemainingTime; position = monster.transform.position; }
@@ -383,7 +482,7 @@ namespace KingdomIdle.Balance
                     if (revealed >= 0 && battles == 1)
                     {
                         Check(covered >= 0 && revealed - applied >= .295, "missing cover or short reveal");
-                        Check(!full || fought - applied >= .295, "battle started before reveal");
+                        Check(fought - applied >= .295 && fought - start >= .6, "battle started before reveal");
                         if (StageParser.IsBossWave(target))
                         {
                             Check(sawTracking, $"battle began without boss tracking (boss spawned={monster?.IsBalanceBoss})");
@@ -406,7 +505,15 @@ namespace KingdomIdle.Balance
                             Check(!tracking && Math.Abs(fought - revealed - duration) <= 6 * longestIntroFrame,
                                 "boss camera did not finish on unscaled time");
                         }
-                        if (from == target)
+                        if (repeat)
+                            Check(session == fixture.Session && session.SetGeneration == 2 && session.IsBattleRunning &&
+                                session.RunId == LocalProgression.State.ActiveBattleId && session.LastKillSequence == 7 &&
+                                LocalProgression.State.LastKillSequence == 7,
+                                "repeat hunt lost its run or advanced more than one set");
+                        else if (reuse)
+                            Check(session != fixture.Session && session.Definition.Id == target && fought - cleared >= 1.5,
+                                "ordinary wave skipped hold or switched to the wrong stage");
+                        else if (from == target && acceptedDungeon != null)
                             Check(session != fixture.Session && session.Definition.Id == target && session.RunId == LocalProgression.State.ActiveBattleId &&
                                 LocalProgression.State.ActiveDungeon == acceptedDungeon && LocalProgression.State.GoldTickets == tickets,
                                 "dungeon retry did not use the accepted run or changed tickets");
@@ -415,14 +522,14 @@ namespace KingdomIdle.Balance
                         {
                             await UniTask.NextFrame();
                             session.Tick(Time.deltaTime, Time.unscaledDeltaTime);
-                            Check(session.RemainingTime < remaining && Time.timeScale == speed, "boss timer did not resume at the original speed");
+                            Check(session.RemainingTime < remaining && Time.timeScale == speed, "timer did not resume at the original speed");
                         }
                         if (delay <= .1) Check(applied - start < .7, "unnecessary grace wait");
                         break;
                     }
                     await UniTask.NextFrame();
                 }
-                Check(sawSpinner == (delay >= 1 && !full && !(menu && automatic)), "spinner window");
+                Check(sawSpinner == (delay >= 1 && !full), "spinner window");
                 Check(fixture.Transport.Unexpected == 0 && fixture.Transport.GetPendingMessages() == 0, "unexpected transport");
                 Mark("pass");
             }

@@ -189,8 +189,7 @@ namespace KingdomIdle.UGUI
             if (_currencyPollTimer >= CurrencyPollInterval)
             {
                 _currencyPollTimer = 0f;
-                RefreshTopCurrencyLabels();
-                RefreshNickname();
+                RefreshTopHud();
                 RefreshReincarnationDot();
                 RefreshMenuNotifications();
                 WaveUIController.RefreshStageStatus();
@@ -220,13 +219,9 @@ namespace KingdomIdle.UGUI
                 _view.reincarnationDot.SetActive(can);
         }
 
-        /// <summary>
-        /// 상단 HUD 닉네임을 서버 유저 데이터와 연동한다.
-        /// UserManager의 유저는 비공개 필드라 EconomyBridge와 동일하게 리플렉션으로 접근.
-        /// (서버 동기화가 늦게 끝나는 경우를 위해 폴링에서도 갱신)
-        /// </summary>
-        private void RefreshNickname()
+        internal void RefreshTopHud()
         {
+            RefreshTopCurrencyLabels();
             if (_view == null || _view.lblNickname == null) return;
 
             try

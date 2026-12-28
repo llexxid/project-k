@@ -10,7 +10,7 @@ namespace Scripts.Core.Manager
         private bool _mainStageRequestPending;
 
         /// <summary>기존 처치를 정산한 뒤 서버가 확정한 메인 위치로 이동한다.</summary>
-        private bool RequestMainStageChange(eStage target, bool loop, bool repeatBossEntry = false, bool automatic = false)
+        private bool RequestMainStageChange(eStage target, bool loop, bool repeatBossEntry = false)
         {
             var network = NetworkManager.Instance;
             var user = UserManager.Instance;
@@ -66,7 +66,7 @@ namespace Scripts.Core.Manager
                 _isLoopMode = confirmed == target ? loop : previousLoop;
                 _mainStageRequestPending = false;
                 _currentState = previousState;
-                if (!TransitionStage(confirmed, automatic: automatic || repeatBossEntry))
+                if (!TransitionStage(confirmed))
                 {
                     EndStageLoading();
                     _huntSyncFailed = true;

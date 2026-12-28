@@ -42,6 +42,8 @@ namespace KingdomIdle.UGUI
         private float _pressStartTime;
         private int _activePointerId = NoPointer;
 
+        private static bool InputBlocked => UIManager.Instance?.GameplayInputBlocked ?? GameplayLoading.IsInputBlocked;
+
         private void Awake()
         {
             _selectable = GetComponent<Selectable>();
@@ -59,7 +61,7 @@ namespace KingdomIdle.UGUI
         private void Update()
         {
             if (!_pressing) return;   // 누르는 중이 아니면 즉시 반환 — 프레임당 작업 없음
-            if (GameplayLoading.IsInputBlocked) { _pressing = false; return; }
+            if (InputBlocked) { _pressing = false; return; }
 
             if (Time.unscaledTime - _pressStartTime >= longPressSeconds)
             {
@@ -72,7 +74,7 @@ namespace KingdomIdle.UGUI
 
         public void OnPointerDown(PointerEventData eventData)
         {
-            if (GameplayLoading.IsInputBlocked) return;
+            if (InputBlocked) return;
             bool blocked = _selectable != null && !_selectable.interactable;
             if (blocked && !allowLongPressWhenDisabled) return;
 
@@ -92,7 +94,7 @@ namespace KingdomIdle.UGUI
             if (eventData.pointerId != _activePointerId) return;
             _activePointerId = NoPointer;
 
-            bool wasTap = _pressing && !_longFired && !_suppressTap && !GameplayLoading.IsInputBlocked;
+            bool wasTap = _pressing && !_longFired && !_suppressTap && !InputBlocked;
             _pressing = false;
             _longFired = false;
             _suppressTap = false;
