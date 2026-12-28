@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -10,22 +9,11 @@ using Scripts.Core.Utils;
 using UnityEngine;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.SceneManagement;
-using UnityEngine.Serialization;
+using KingdomIdle.UGUI;
+using KingdomIdle.UI;
 
 namespace Scripts.Core
 {
-    /*
-     * LoadManager 주요 흐름
-     * LoadAsyncScene
-     * -> ReleaseHandle
-     * -> LoadingScene
-     * -> LoadingMainScene / LoadingTitleScene
-     * -> LoadSceneResources
-     * -> LoadStageResources
-     * -> WaitForLoadingResources
-     * -> LoadUnitySceneAsync
-     */
-    
     public class LoadManager : MonoBehaviour
     {
         public static LoadManager Instance;
@@ -47,12 +35,11 @@ namespace Scripts.Core
         private AsyncOperationHandle<IList<GameObject>> _vfxSceneHandle;
         private AsyncOperationHandle<IList<AudioClip>> _sfxSceneHandle;
         
-        private CancellationTokenSource _loadingToken;
         private CancellationTokenSource _loadStageToken;
-        private AsyncOperation _unitySceneLoaderOp;
         private bool _isSceneLoading; //중복로딩 방지 플래그
         private Dictionary<ulong, StageResourceCache> _stageResourceCaches = new();
-        private eSceneType _curType = default;
+        private LoadingController.Transition _sceneOwner;
+        internal bool IsSceneLoading => _isSceneLoading;
 
         private void Awake()
         {
@@ -68,7 +55,6 @@ namespace Scripts.Core
         }
         void Init()
         {
-            _loadingToken = new CancellationTokenSource();
             _loadStageToken = new CancellationTokenSource();
 
             _monsterMetaDataSO.Init();
@@ -77,64 +63,26 @@ namespace Scripts.Core
         }
         private void OnDestroy()
         {
-            _loadingToken?.Cancel();
-            _loadingToken?.Dispose();
-            _loadingToken = null;
-
+            _sceneOwner?.Cancel();
             _loadStageToken?.Cancel();
             _loadStageToken?.Dispose();
             _loadStageToken = null;
         }
 
         #region 1. 공용 API
-        // 동기 로드
-        public void LoadScene(eSceneType type)
-        {
-            type = RequireReadyScene(type);
-            Time.timeScale = 1f;
+        public void LoadScene(eSceneType type) => LoadAsyncScene(type);
 
-            SceneLoadStarted?.Invoke(type);
+        public void LoadAsyncScene(eSceneType type) => LoadingScene(RequireReadyScene(type)).Forget();
 
-            string sceneName = GetSceneName(type);
-            ReleaseHandle();
-            SceneManager.LoadScene(sceneName);
+        internal void RouteActiveScene(eSceneType type) => LoadingScene(RequireReadyScene(type), alreadyActive: true).Forget();
 
-            // 동기 로드는 여기 시점에 이미 로드 완료로 간주
-            SceneLoadProgress?.Invoke(type, 1f);
-            SceneLoadFinished?.Invoke(type);
-        }
-        /// <summary>
-        /// 비동기 씬 전환
-        /// </summary>
-        /// <param name="type">변경하려는 씬</param>
-        public void LoadAsyncScene(eSceneType type)
-        {
-            type = RequireReadyScene(type);
-            if (_isSceneLoading)
-            {
-                Debug.LogWarning($"[LoadManager] Scene load already in progress: {type}");
-                return;
-            }
-
-            _isSceneLoading = true;
-            Time.timeScale = 1f;
-            Debug.Log($"LoadAsyncScene : {type}");
-            //새 씬 로딩 전에 이전 씬/스테이지에서 사용하던 리소스를 정리
-            ReleaseHandle();
-            LoadingScene(type).Forget();
-        }
         public void ReloadCurrentScene()
         {
-            Time.timeScale = 1f;
-
             var current = SceneManager.GetActiveScene().name;
-            if ((current == GetSceneName(eSceneType.main) || current == GetSceneName(eSceneType.dungeon)) &&
-                RequireReadyScene(eSceneType.main) == eSceneType.title)
-            {
-                LoadScene(eSceneType.title);
-                return;
-            }
-            SceneManager.LoadScene(current);
+            if (current == mainSceneName) LoadAsyncScene(eSceneType.main);
+            else if (current == titleSceneName) LoadAsyncScene(eSceneType.title);
+            else if (current == dungeonSceneName) LoadAsyncScene(eSceneType.dungeon);
+            else SceneManager.LoadScene(current);
         }
 
         private static eSceneType RequireReadyScene(eSceneType type)
@@ -152,80 +100,68 @@ namespace Scripts.Core
         {
             ulong resourceId = StageParser.GetResourceGroupId(nextStage);
 
-            StageResourceCache cache = GetOrPreloadStageResources(resourceId);
-            if (cache != null)
-            {
-                await cache.WaitUntilDone(_loadStageToken.Token);
-            }
-            
-            onStageLoaded_callback.Invoke(nextStage);
+            await GetOrPreloadStageResources(resourceId).WaitUntilDone(_loadStageToken.Token);
+            onStageLoaded_callback?.Invoke(nextStage);
         }
         #endregion
 
         #region 2. 최상위 로딩 진입점
-        /// <summary>
-        /// * 씬 늘어날 시 개선필요함
-        /// 변경하려는 씬의 리소스를 로딩하는 메서드
-        /// </summary>
-        /// <param name="type"> 변경하려는 씬 </param>
-        private async UniTaskVoid LoadingScene(eSceneType type)
-                {
-                    try
-                    {
-                        if (_loadingToken == null)
-                            _loadingToken = new CancellationTokenSource();
-        
-                        SceneLoadStarted?.Invoke(type);
-        
-                        switch (type)
-                        {
-                            case eSceneType.title:
-                                await LoadingTitleScene();
-                                break;
-                            case eSceneType.main:
-                                await LoadingMainScene();
-                                break;
-                            default:
-                                CustomLogger.LogError("아직 구현되지 않은 씬입니다.");
-                                return;
-                        }
-        
-                        _curType = type;
-                        SceneLoadProgress?.Invoke(type, 1f);
-                        SceneLoadFinished?.Invoke(type);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        CustomLogger.LogWarning($"[LoadManager] Scene loading canceled: {type}");
-                    }
-                    catch (Exception ex)
-                    {
-                        CustomLogger.LogError($"[LoadManager] Scene loading failed: {type}\n{ex}");
-                    }
-                    finally
-                    {
-                        _isSceneLoading = false;
-                    }
-                }
-        /// <summary> 메인 씬 로딩</summary>
-        private async UniTask LoadingMainScene()
-                {
-                    eSceneType type = eSceneType.main;
-                    StageResourceCache cache = LoadStageResources(type);
-                    LoadSceneResources(type);
-        
-                    await WaitForLoadingResources(cache, _loadingToken.Token);
-                    await KingdomIdle.Combat.CombatAudio.PrepareAsync(_loadingToken.Token);
-                    await LoadUnitySceneAsync(type);
-                }
-        /// <summary> 타이틀 씬 로딩</summary>
-        private async UniTask LoadingTitleScene()
+        private async UniTask LoadingScene(eSceneType type, bool alreadyActive = false)
         {
-            eSceneType type = eSceneType.title;
-            LoadSceneResources(type);
+            if (_isSceneLoading) return;
+            bool main = type == eSceneType.main;
+            bool first = alreadyActive || SceneManager.GetActiveScene().name == bootstrapSceneName;
+            var owner = _sceneOwner = UIManager.Instance.Loading.BeginTransition(immediate: first, trackAccount: main);
+            _isSceneLoading = true;
+            try
+            {
+                await owner.CoverAsync();
+                StageManager.Instance?.LeaveStageScene();
+                ReleaseHandle();
+                SceneLoadStarted?.Invoke(type);
+                var cache = LoadStageResources(type);
+                LoadSceneResources(type);
+                await WaitForLoadingResources(cache, owner.Token);
+                if (main) await KingdomIdle.Combat.CombatAudio.PrepareAsync(owner.Token);
+                if (!owner.IsCurrent) throw new OperationCanceledException();
+                if (!alreadyActive)
+                {
+                    // 이미 시작한 Unity 씬 활성화는 취소할 수 없으므로 끝날 때까지 중복 요청을 막는다.
+                    await SceneManager.LoadSceneAsync(GetSceneName(type)).ToUniTask();
+                }
 
-            await WaitForLoadingResources(null, _loadingToken.Token);
-            await LoadUnitySceneAsync(type);
+                if (!owner.IsCurrent) throw new OperationCanceledException();
+                SceneLoadProgress?.Invoke(type, 1f);
+                SceneLoadFinished?.Invoke(type);
+                var ui = UIManager.Instance;
+                if (main)
+                {
+                    if (ui.ActiveScreenId != UIScreenId.Main || ui.ActiveMain == null || ui.HudTop == null || GameManager.Instance == null)
+                        throw new InvalidOperationException("Main HUD or GameManager is missing.");
+                    await UniTask.NextFrame(cancellationToken: owner.Token);
+                    if (!owner.IsCurrent) throw new OperationCanceledException();
+                    GameManager.Instance.HandleMainSceneReady(owner);
+                }
+                else
+                {
+                    if (type == eSceneType.title && (ui.ActiveScreenId != UIScreenId.Title ||
+                        ui.LayerScreens.GetComponentInChildren<TitleScreenView>() == null))
+                        throw new InvalidOperationException("Title screen is missing.");
+                    _isSceneLoading = false;
+                    await owner.RevealAsync();
+                }
+            }
+            catch (OperationCanceledException) when (!owner.IsCurrent) { owner.Cancel(); }
+            catch (Exception ex)
+            {
+                if (!owner.IsCurrent) return;
+                Debug.LogError($"[LoadManager] Scene loading failed: {type}\n{ex}");
+                owner.ShowError("화면을 준비하지 못했습니다.");
+            }
+            finally
+            {
+                if (_sceneOwner == owner) _isSceneLoading = false;
+            }
         }
         #endregion
 
@@ -247,8 +183,6 @@ namespace Scripts.Core
         /// <summary> 스테이지에서 사용할 리소스를 프리로드 </summary>
         private StageResourceCache LoadStageResources(eSceneType type)
         {
-            StageResourceCache cache = null;
-
             if (type != eSceneType.main)
             {
                 return null;
@@ -272,20 +206,14 @@ namespace Scripts.Core
             if (_stageResourceCaches.TryGetValue(resourceId, out StageResourceCache oldCache))
                 return oldCache;
 
+            List<eMonsterType> monList = StageManager.Instance.GetStageMonsterTypes((eStage)resourceId);
+            if (monList == null || monList.Count == 0)
+                throw new InvalidOperationException($"No monster types for resourceId: {resourceId}");
+
             StageResourceCache cache = new StageResourceCache
             {
                 MonsterLoadTask = StageManager.Instance.PreLoadAssets((eStage)resourceId).Preserve()
             };
-            //스테이지 그룹에 사용되는 몬스터 리스트 받아오기
-            List<eMonsterType> monList = StageManager.Instance.GetStageMonsterTypes((eStage)resourceId);
-            //몬스터 리스트가 비어있을 때 방지
-            if (monList == null || monList.Count == 0)
-            {
-                Debug.LogWarning($"[LoadManager] No monster types for resourceId: {resourceId}");
-                _stageResourceCaches.Add(resourceId, cache);
-                return cache;
-            }
-            
             //몬스터들의 SFX 프리로딩
             if (TryGetSFXListIds(monList, out eSFXType[] sfxList))
             {
@@ -313,30 +241,24 @@ namespace Scripts.Core
                 await cache.WaitUntilDone(token);
             }
 
-            while (_sfxSceneHandle.IsLoading() || _vfxSceneHandle.IsLoading())
-            {
-                await UniTask.Yield(token);
-            }
+            await WaitForEffects(_sfxSceneHandle, _vfxSceneHandle, token);
         }
-        #endregion
 
-        #region 5. 유니티 씬 로딩 절차
-        /// <summary> 유니티 씬 이동준비 </summary>
-        private async UniTask LoadUnitySceneAsync(eSceneType type)
+        private static async UniTask WaitForEffects(AsyncOperationHandle<IList<AudioClip>> sound,
+            AsyncOperationHandle<IList<GameObject>> effect, CancellationToken token)
         {
-            string sceneName = GetSceneName(type);
+            while (sound.IsLoading() || effect.IsLoading()) await UniTask.Yield(token);
+            token.ThrowIfCancellationRequested();
+            RequireLoaded(sound);
+            RequireLoaded(effect);
 
-            _unitySceneLoaderOp = SceneManager.LoadSceneAsync(sceneName);
-            _unitySceneLoaderOp.allowSceneActivation = false;
-            // 실제 씬 활성화 완료까지 대기
-            while (!_unitySceneLoaderOp.isDone)
+            static void RequireLoaded<T>(AsyncOperationHandle<IList<T>> handle)
             {
-                if (_unitySceneLoaderOp.progress >= 0.9f)
-                {
-                    _unitySceneLoaderOp.allowSceneActivation = true;
-                }
-
-                await UniTask.Yield(_loadingToken.Token);
+                // 설정된 음악처럼 Addressables 요청 자체가 없는 경우에는 기본 핸들이 온다.
+                if (handle.Equals(default(AsyncOperationHandle<IList<T>>))) return;
+                if (!handle.IsValid() || handle.Status != AsyncOperationStatus.Succeeded || handle.Result == null ||
+                    handle.Result.Count == 0 || handle.Result.Contains(default))
+                    throw new InvalidOperationException($"Failed to load {typeof(T).Name} batch.", handle.IsValid() ? handle.OperationException : null);
             }
         }
         #endregion
@@ -345,6 +267,9 @@ namespace Scripts.Core
         /// <summary> 씬 변경등의 이유로 모든 리소스를 해제하는 메서드</summary>
         private void ReleaseHandle()
         {
+            _loadStageToken.Cancel();
+            _loadStageToken.Dispose();
+            _loadStageToken = new CancellationTokenSource();
             /*
              * LoadManager가 추적 중인 씬 리소스 캐시를 모두 해제
              * Log : 기존 SFXManager.Instance.unloadSFXBatch((ulong)_curType) 처럼 특정 씬의 리소스만 제거하는 형식이나
@@ -357,6 +282,8 @@ namespace Scripts.Core
                 cache.Release(resourceId);   
             }
             _stageResourceCaches.Clear();
+            _sfxSceneHandle = default;
+            _vfxSceneHandle = default;
             SFXManager.Instance.unloadSFXBatch();
             VFXManager.Instance.unloadVFXBatch();
             MonsterSpawner.Instance.Clear();
@@ -436,12 +363,8 @@ namespace Scripts.Core
             /// </summary>
             public async UniTask WaitUntilDone(CancellationToken token)
             {
-                await MonsterLoadTask;
-                while (MonsterSfxHandle.IsLoading() || MonsterVfxHandle.IsLoading())
-                {
-                    Debug.Log("await");
-                    await UniTask.Yield(token);
-                }
+                await MonsterLoadTask.AttachExternalCancellation(token);
+                await WaitForEffects(MonsterSfxHandle, MonsterVfxHandle, token);
             }
 
             public void Release(ulong resourceId)

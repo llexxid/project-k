@@ -15,6 +15,7 @@ using Core.Stage;
 using Core.Stage.Action;
 using Cysharp.Threading.Tasks;
 using Scripts.Users;
+using KingdomIdle.UGUI;
 using UnityEngine;
 using static Scripts.Core.SO.StageMetaDataSO;
 
@@ -177,6 +178,10 @@ namespace Scripts.Core.Manager
         private StageSession _currentSession;
         private CancellationTokenSource _token;
         private GameplayLoading.Scope _stageLoading;
+        private LoadingController.Transition _entryTransition;
+        private bool _pauseForStage;
+        internal bool BattleHeld => MainBattlePaused || _currentSession?.AwaitingReveal == true;
+        private const float StageFadeSeconds = .3f, BlackScreenGrace = .4f;
         private MainStageSnapshot _mainStageSnapshot;
         private eStageRunState _currentState;
         [NonSerialized]
@@ -240,13 +245,37 @@ namespace Scripts.Core.Manager
         {
             _currentState = eStageRunState.None;
             _token?.Cancel();
+            CancelStageEntry();
             enabled = false;
+        }
+
+        // 씬의 몬스터 풀이 해제되기 전에 기존 전투와 전환을 끝낸다.
+        internal void LeaveStageScene()
+        {
+            _currentState = eStageRunState.None;
+            _bossTimerActive = _defeatPopupActive = false;
+            _dungeonRequestPending = _mainStageRequestPending = false;
+            _token?.Cancel();
+            _token?.Dispose();
+            _token = null;
+            if (_onHuntsSettled != null)
+            {
+                _onHuntsSettled = null;
+                if (!NetworkManager.ContentStopped && Time.timeScale == 0f) Time.timeScale = _beforeHuntSettlement;
+            }
+            if (_onMainCompletionRecovered != null)
+            {
+                _onMainCompletionRecovered = null;
+                RestoreMainCompletionSpeed();
+            }
+            CancelStageEntry();
+            EndSession();
         }
 
         /// <summary>보스 제한 시간과 패배 팝업 선택 제한 시간을 갱신한다.</summary>
         private void Update()
         {
-            if (NetworkManager.ContentStopped) return;
+            if (NetworkManager.ContentStopped || _token == null) return;
             PumpHuntRetry();
             RetryDungeonRequest();
             if (_bossTimerActive)
@@ -264,7 +293,7 @@ namespace Scripts.Core.Manager
 				if (_defeatPopupTimer <= 0f)
 				{
 					_defeatPopupActive = false;
-					ChooseDefeatAction(false);
+					ChooseDefeatAction(false, automatic: true);
 				}
             }
             TickDungeonResult(Time.unscaledDeltaTime);
@@ -278,7 +307,7 @@ namespace Scripts.Core.Manager
             if (_resultPopupTimer > 0) return;
             _resultPopupTimer = -1;
             var target = AutoDungeonDestination;
-            if (target.HasValue) BeginServerDungeon(target.Value);
+            if (target.HasValue) BeginServerDungeon(target.Value, automatic: true);
             else ReturnToMainStage();
         }
 		/// <summary>StageManager가 사용하는 데이터 버퍼를 초기화한다</summary>
@@ -305,18 +334,14 @@ namespace Scripts.Core.Manager
 		{
             EconomyBatchProgression.MainCompletionSettled -= OnBatchedMainCompletionSettled;
             EconomyBatchProgression.MainProgressReset -= OnBatchedMainProgressReset;
-			EndStageLoading();
-			EndSession();
-			_token?.Cancel();
-			_token?.Dispose();
-			_token = null;
+			LeaveStageScene();
 		}
 		#endregion
 
-        private void BeginStageLoading(string operation, float notBefore = 0f)
+        private void BeginStageLoading(string operation, float notBefore = 0f, bool automatic = false)
         {
             if (_stageLoading == null || _stageLoading.IsDisposed)
-                _stageLoading = GameplayLoading.Begin(operation, notBefore, battlefieldOnly: notBefore > 0f);
+                _stageLoading = GameplayLoading.Begin(operation, notBefore, battlefieldOnly: automatic);
         }
 
         private void EndStageLoading()
@@ -326,7 +351,8 @@ namespace Scripts.Core.Manager
         }
 
         private bool OwnsStageLoading(GameplayLoading.Scope loading, CancellationTokenSource token) => this != null &&
-            !NetworkManager.ContentStopped && loading != null && loading.IsCurrent && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token);
+            !NetworkManager.ContentStopped && token?.IsCancellationRequested != true && loading != null &&
+            loading.IsCurrent && ReferenceEquals(_stageLoading, loading) && ReferenceEquals(_token, token);
 
 		#region 외부 접근 메서드
 
@@ -412,7 +438,6 @@ namespace Scripts.Core.Manager
                 ExitServerDungeon(ReturnToMainStage);
                 return;
             }
-			Time.timeScale = 1f;
 			if (_mainStageSnapshot == null)
 			{
                 EndStageLoading();
@@ -422,7 +447,7 @@ namespace Scripts.Core.Manager
 
 			_isLoopMode = _mainStageSnapshot.LoopMode;
 			SetBossAutoChallenge(_mainStageSnapshot.BossAutoChallenge);
-			if (!TransitionStage((eStage)LocalProgression.State.MainStage)) EndStageLoading();
+			if (!TransitionStage((eStage)LocalProgression.State.MainStage)) FailStageEntry("메인 전장으로 돌아가지 못했습니다.");
 		}
 
 		public void RestartDungeon()
@@ -465,10 +490,12 @@ namespace Scripts.Core.Manager
 		/// <summary>
 		/// 메인 씬 진입 후 호출되는 시작점이다. 스테이지 상태를 초기화하고 첫 웨이브를 시작한다
 		/// </summary>
-        public void BeginStage(eStage stage)
+        public void BeginStage(eStage stage, LoadingController.Transition entryTransition = null)
         {
-			if (NetworkManager.ContentStopped) return;
+			if (NetworkManager.ContentStopped || entryTransition?.IsCurrent == false) return;
 			ResetHuntTransport();
+            _currentState = eStageRunState.Entering;
+            _entryTransition = entryTransition;
 			SendHuntResultLoop(_token.Token).Forget();
 			if (ResumePendingMainCompletion()) return;
             if (MainWaveProgression.Available && LocalProgression.State.MainBattle != null)
@@ -478,23 +505,33 @@ namespace Scripts.Core.Manager
                 stage = (eStage)LocalProgression.State.MainStage;
             }
             else ResetStage((long)_currentStage == 0 ? stage : _currentStage);
-            ReviveAllPlayers();
             if (!string.IsNullOrEmpty(LocalProgression.State.ActiveDungeon))
             {
                 _mainStageSnapshot = new MainStageSnapshot { StageId = stage, LoopMode = _isLoopMode, BossAutoChallenge = _bossAutoChallenge };
                 _currentState = eStageRunState.Entering;
-                ExitServerDungeon(() =>
-                {
-                    if (!TransitionStage(stage)) EndStageLoading();
-                });
+                ExitServerDungeon(Enter);
             }
-            else TransitionStage(stage);
+            else Enter();
+
+            void Enter()
+            {
+                if (!TransitionStage(stage)) FailStageEntry("첫 전장을 열지 못했습니다.");
+            }
+        }
+
+        private void CancelStageEntry()
+        {
+            EndStageLoading();
+            _entryTransition?.Cancel();
+            _entryTransition = null;
+            if (_currentSession?.AwaitingReveal == true) EndSession();
+            _mainBatchRollback = false;
+            PauseMainBattle(ref _pauseForStage, false);
         }
 
         private void ResetHuntTransport()
         {
-	        EndStageLoading();
-            _mainBatchRollback = false;
+            CancelStageEntry();
             _bossAfterRepeat = null;
 	        _token?.Cancel();
 	        _token?.Dispose();
@@ -519,52 +556,29 @@ namespace Scripts.Core.Manager
 			_saturatedTypes.Clear();
         }		
 		
-		/// <summary>
-		/// 현재 스테이지 값으로 웨이브를 시작한다. UI 갱신, 보스 타이머, 세션 생성, 몬스터 스폰을 수행한다
-		/// </summary>
-        private void StartStage(StageDefinition definition)
+        private StageSession StartPreparedStage(StageDefinition definition, bool speculative = false, bool awaitReveal = false)
         {
-            var loading = _stageLoading;
-            var token = _token;
-            PrepareStageBackground(definition, loading, token).Forget(error => HandleStageLoadFailure(error, CameraFade.Instance, loading, token));
-        }
+            if (NetworkManager.ContentStopped || !BindMainWaveRun(definition, speculative)) return null;
+            _bossTimerActive = false;
+            _defeatPopupActive = false;
 
-        private async UniTask PrepareStageBackground(StageDefinition definition, GameplayLoading.Scope loading, CancellationTokenSource token)
-        {
-            if (!OwnsStageLoading(loading, token)) return;
-            var background = FindFirstObjectByType<StageBackgroundController>();
-            if (background == null) throw new InvalidOperationException("StageBackgroundController is missing from the combat scene.");
-            if (!await background.ApplyAsync(definition, _stageDatabaseSO)) return;
-            if (!OwnsStageLoading(loading, token) || _currentStage != definition.Id) return;
-            StartPreparedStage(definition);
-            CameraFade.Instance?.FadeIn(.3f);
-        }
-
-        private void StartPreparedStage(StageDefinition definition, bool speculative = false)
-        {
-            if (NetworkManager.ContentStopped) return;
-            var loading = _stageLoading;
-            var token = _token;
-			if (!BindMainWaveRun(definition, speculative)) return;
-			_bossTimerActive = false;
-			_defeatPopupActive = false;
-			Time.timeScale = 1f;
-
+            var players = UserManager.Instance.GetPlayers();
+            if (players == null || players.Count != 3 || players.Any(player => player == null)) return null;
             using (PartyPassiveEffectController.BeginChange())
             {
-                foreach (var player in UserManager.Instance.GetPlayers()) player?.GetComponent<ChangeJob>()?.ApplySavedJob();
+                foreach (var player in players) player.GetComponent<ChangeJob>()?.ApplySavedJob();
                 PartyPassiveEffectController.Refresh();
                 EquipmentManager.Instance?.RestoreEquipment();
                 StatEnhanceManager.Instance?.ApplyToAllPlayers();
             }
             RestorePartyFormation();
+            _currentState = eStageRunState.Entering;
+            StageSession session = BuildSession(definition);
+            session.AwaitingReveal = awaitReveal;
+            session.Tick(0f, 0f);
+            if (_currentSession != session || session.RemainingMonsterCount == 0) return null;
             OnWaveChanged?.Invoke(_currentStageNumber, _currentWaveNumber, _isBossWave);
-
-			_currentState = eStageRunState.Entering;
-			StageSession session = BuildSession(definition);
-			// 기본 Task는 즉시 완료되므로 기존처럼 StartStage 호출 안에서 스폰과 전투 시작까지 진행한다.
-			session.Tick(0f, 0f);
-            if (OwnsStageLoading(loading, token)) EndStageLoading();
+            return session;
         }
 
 		#endregion
@@ -574,119 +588,172 @@ namespace Scripts.Core.Manager
 		{
 			EnqueueStageClear(session.Definition, showResult);
 		}
-        private void HandleStageLoadFailure(Exception error, CameraFade fade, GameplayLoading.Scope loading, CancellationTokenSource token)
+        private void FailStageEntry(string message)
         {
-            if (!OwnsStageLoading(loading, token)) return;
             EndStageLoading();
-            _currentState=eStageRunState.None;_bossTimerActive=false;
-            Debug.LogError("Stage resource load failed: " + error.Message);
-            fade?.FadeIn(.2f);
-            KingdomIdle.UGUI.UIManager.Instance?.ShowToast("전투 리소스를 불러오지 못했습니다. 던전 입장권 상태는 서버에 저장되어 있습니다. 재접속해 주세요.");
+            _currentState = eStageRunState.None;
+            _bossTimerActive = false;
+            EndSession();
+            PauseMainBattle(ref _pauseForStage, false);
+            if (_entryTransition != null)
+            {
+                if (_entryTransition.IsCurrent) _entryTransition.ShowError(message);
+                _entryTransition = null;
+            }
+            else if (UIManager.Instance?.Loading?.Current == null) UIManager.Instance?.Loading?.ShowError(message);
         }
-        private bool TransitionStage(eStage target, float presentAfter = 0f)
-		{
-			Debug.Log($"{target}");
-			if (NetworkManager.ContentStopped || RubyProgression.IsBusy || _huntSyncFailed || _mainStageRequestPending || _onHuntsSettled != null || _dungeonRequestPending || _currentState == eStageRunState.Transitioning) return false;
-			
-			if (!_provider.TryGet(target, out StageDefinition definition))
-			{ 
-				Debug.LogError($"StageDefinition을 찾을 수 없습니다. Stage: {target}");
-				return false;
-			}
-            BeginStageLoading("stage-resources", presentAfter);
-			_currentState = eStageRunState.Transitioning;
-            bool automaticMainClear = IsAutomaticMainClearTransition(_currentSession?.Definition, definition, presentAfter);
+
+        private bool TransitionStage(eStage target, float presentAfter = 0f, bool automatic = false)
+        {
+            if (NetworkManager.ContentStopped || RubyProgression.IsBusy || _huntSyncFailed || _mainStageRequestPending ||
+                _onHuntsSettled != null || _dungeonRequestPending || _currentState == eStageRunState.Transitioning) return false;
+
+            if (!TryGetStageDefinition(target, out StageDefinition definition) || !definition.Enabled)
+            {
+                Debug.LogError($"StageDefinition을 찾을 수 없습니다. Stage: {target}");
+                return false;
+            }
+            _currentState = eStageRunState.Transitioning;
             float hold = presentAfter - Time.realtimeSinceStartup;
             if (hold > 0f)
-                PresentStageAfterHold(definition, hold, automaticMainClear, _token.Token).Forget();
+                PresentStageAfterHold(definition, hold, automatic, _token.Token).Forget();
             else
-                PresentStage(definition, automaticMainClear);
+                PresentStage(definition, automatic).Forget();
             return true;
         }
 
         private async UniTask PresentStageAfterHold(StageDefinition definition, float hold, bool automaticMainClear, CancellationToken token)
         {
+            var loading = _stageLoading;
             long generation = LocalProgression.AccountGeneration;
             var network = NetworkManager.Instance;
             long networkGeneration = network != null ? network.AccountGeneration : -1;
             bool canceled = await UniTask.WaitForSeconds(hold, ignoreTimeScale: true, cancellationToken: token).SuppressCancellationThrow();
+            if (this == null || !ReferenceEquals(loading, _stageLoading) || _token == null || _token.Token != token) return;
             if (!canceled && CanPresentHeldStage(generation, token, network, networkGeneration))
-                PresentStage(definition, automaticMainClear);
+                await PresentStage(definition, automaticMainClear);
+            else
+            {
+                CancelStageEntry();
+                _currentState = eStageRunState.None;
+            }
         }
 
         private bool CanPresentHeldStage(long generation, CancellationToken token, NetworkManager network, long networkGeneration) => this != null &&
-            generation == LocalProgression.AccountGeneration && !token.IsCancellationRequested &&
+            !NetworkManager.ContentStopped && generation == LocalProgression.AccountGeneration && !token.IsCancellationRequested &&
             _token != null && _token.Token == token && ReferenceEquals(NetworkManager.Instance, network) &&
             (network == null || network.AccountGeneration == networkGeneration);
 
-        private static bool IsAutomaticMainClearTransition(StageDefinition current, StageDefinition target, float presentAfter) =>
-            presentAfter > 0f && current?.Type == eStageType.Main && target.Type == eStageType.Main;
+        internal static bool ChangesContent(StageDefinition current, StageDefinition target) =>
+            current != null && current.Type != target.Type;
 
-        private static float StageFadeOutSeconds(eStage previous, StageDefinition target, bool automaticMainClear)
+        private async UniTask PresentStage(StageDefinition target, bool automatic)
         {
-            if (StageParser.GetResourceGroupId(previous) != target.ResourceGroupId) return .4f;
-            return automaticMainClear && StageParser.GetStageType(previous) == eStageType.Main && target.Type == eStageType.Main ? .1f : .3f;
-        }
-
-        private void PresentStage(StageDefinition definition, bool automaticMainClear)
-        {
-            eStage target = definition.Id;
-			eStage previous = _currentStage;
-            float fadeOutSeconds = StageFadeOutSeconds(previous, definition, automaticMainClear);
-			bool requiresLoad =
-				StageParser.GetResourceGroupId(previous) !=
-				StageParser.GetResourceGroupId(target);
-
-			EndSession();
-			SetCurrentStage(definition.Id);
-			CameraFade fade = CameraFade.Instance;
-            var loading = _stageLoading;
+            var previous = _currentStage;
             var token = _token;
-
-			if (requiresLoad)
-			{
-				if (fade != null)
-				{
-                    loading?.Pause();
-					fade.FadeOut(fadeOutSeconds, () =>
-					{
-                        if (!OwnsStageLoading(loading, token)) return;
-                        loading?.Resume();
-						LoadManager.Instance.LoadStage(
-							previous,
-							target,
-							_ =>
-							{
-								if (OwnsStageLoading(loading, token)) StartStage(definition);
-							}).Forget(error => HandleStageLoadFailure(error, fade, loading, token));
-					});
-				}
-				else
-				{
-					LoadManager.Instance.LoadStage(
-						previous,
-						target,
-						_ => { if (OwnsStageLoading(loading, token)) StartStage(definition); })
-                        .Forget(error => HandleStageLoadFailure(error, fade, loading, token));
-				}
-
-				return;
-			}
-			if (fade != null)
-			{
-                loading?.Pause();
-				fade.FadeOut(fadeOutSeconds, () =>
+            var owner = _entryTransition;
+            bool full = owner != null || ChangesContent(CurrentDefinition, target);
+            EndStageLoading();
+            float started = Time.realtimeSinceStartup;
+            BeginStageLoading("stage-resources", started + StageFadeSeconds + BlackScreenGrace, automatic);
+            var loading = _stageLoading;
+            if (full) loading.Pause();
+            var fade = CameraFade.Instance;
+            int revision = fade != null ? fade.Revision : 0;
+            bool OwnsTransition() => OwnsStageLoading(loading, token) &&
+                (owner != null ? owner.IsCurrent : UIManager.Instance?.Loading?.Current == null);
+            bool Current() => OwnsTransition() && fade != null && fade.isActiveAndEnabled && fade.Revision == revision;
+            void Trace(string phase)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                Debug.Log($"[StageLoading] stage=0x{(long)target.Id:X} start={started:F3} full={full} {phase} realtime={Time.realtimeSinceStartupAsDouble:F3}");
+#endif
+            }
+            Trace("start");
+            PauseMainBattle(ref _pauseForStage, true);
+            try
+            {
+                if (!OwnsTransition()) return;
+                if (full && owner == null)
                 {
-                    if (!OwnsStageLoading(loading, token)) return;
-                    loading?.Resume();
-                    StartStage(definition);
-                });
-			}
-			else
-			{
-				StartStage(definition);
-			}
-		}
+                    owner = _entryTransition = UIManager.Instance.Loading.BeginTransition();
+                    await owner.CoverAsync();
+                }
+                if (fade == null || !fade.isActiveAndEnabled) throw new InvalidOperationException("CameraFade is missing.");
+                if (!Current()) return;
+                EndSession();
+                SetCurrentStage(target.Id);
+                if (!full)
+                {
+                    fade.FadeOut(StageFadeSeconds);
+                    revision = fade.Revision;
+                }
+                var resources = LoadManager.Instance.LoadStage(previous, target.Id, null);
+                bool observed = false;
+                try
+                {
+                    var background = FindFirstObjectByType<StageBackgroundController>();
+                    using var pending = background != null ? background.Prepare(target, _stageDatabaseSO) : null;
+                    bool covered = false, ready = false;
+                    while (Current() && _currentStage == target.Id)
+                    {
+                        if (pending?.IsCurrent == false) return;
+                        if (!covered && (full || fade.IsDark)) { covered = true; Trace("covered"); }
+                        if (!observed && resources.Status != UniTaskStatus.Pending)
+                        {
+                            observed = true;
+                            await resources;
+                            if (pending == null) throw new InvalidOperationException("StageBackgroundController is missing.");
+                        }
+                        if (!ready && pending?.IsReady == true && observed)
+                        {
+                            ready = true;
+                            Trace("ready");
+                        }
+                        if (covered && ready) break;
+                        await UniTask.Yield();
+                    }
+                    if (!Current() || _currentStage != target.Id || !pending.Apply()) return;
+                }
+                finally
+                {
+                    if (!observed) resources.Forget(_ => { });
+                }
+                var session = StartPreparedStage(target, awaitReveal: true);
+                if (session == null) throw new InvalidOperationException("Stage session or first spawn failed.");
+                if (!Current() || _currentStage != target.Id || _currentSession != session) return;
+                Trace("applied");
+                if (full)
+                {
+                    await owner.RevealAsync();
+                    if (!OwnsStageLoading(loading, token) || _currentSession != session || _currentStage != target.Id ||
+                        fade == null || !fade.isActiveAndEnabled || revision != fade.Revision) return;
+                    _entryTransition = null;
+                    Trace("revealed");
+                }
+                else fade.FadeIn(StageFadeSeconds, () => Trace("revealed"));
+                EndStageLoading();
+                PauseMainBattle(ref _pauseForStage, false);
+                session.AwaitingReveal = false;
+                session.Tick(0f, 0f);
+            }
+            catch (Exception error)
+            {
+                while (!full && Current() && fade.IsFading && !fade.IsDark) await UniTask.Yield();
+                if (!OwnsTransition() || (_currentStage != previous && _currentStage != target.Id) ||
+                    (!ReferenceEquals(fade, null) && (fade == null || revision != fade.Revision))) return;
+                Debug.LogError($"[StageLoading] {target.Id}: {error}");
+                FailStageEntry(_huntSyncFailed ? "서버의 메인 전투 회차를 확인하지 못했습니다." : "전투 화면을 준비하지 못했습니다.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_stageLoading, loading))
+                {
+                    CancelStageEntry();
+                    _currentState = eStageRunState.None;
+                }
+            }
+        }
 
 		private bool ShouldRestart(eStage target)
 		{
@@ -745,7 +812,7 @@ namespace Scripts.Core.Manager
 			_bossTimerActive = false;
 			_currentState = eStageRunState.DefeatPending;
 
-			Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForStage, true);
 
 			_defeatPopupActive = true;
 			_defeatPopupHandled = false;
@@ -759,13 +826,15 @@ namespace Scripts.Core.Manager
             EndStageLoading();
 			_currentState = eStageRunState.ResultPending;
 			_resultPopupTimer = DungeonReturnDuration;
-			Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForStage, true);
 			
 			OnRewardPopupShow?.Invoke();
 		}
 
 		/// <summary>패배 팝업 선택을 처리한다. 보스 패배는 이전 웨이브로 복귀하고, 일반 패배는 선택에 따라 분기한다</summary>
-        public void ChooseDefeatAction(bool retryCurrentWave)
+        public void ChooseDefeatAction(bool retryCurrentWave) => ChooseDefeatAction(retryCurrentWave, automatic: false);
+
+        private void ChooseDefeatAction(bool retryCurrentWave, bool automatic)
         {
 			if (_defeatPopupHandled) return;
 			_defeatPopupHandled = true;
@@ -783,7 +852,7 @@ namespace Scripts.Core.Manager
 			eStage target = _currentStage;
 			if (retreat) StageRule.GetPreviousWave(_currentStage, out target);
 			if (_isBossWave) SetBossAutoChallenge(false);
-			if (!RequestMainStageChange(target, retreat))
+			if (!RequestMainStageChange(target, retreat, automatic: automatic))
 			{
 				_defeatPopupHandled = false;
 				_defeatPopupActive = true;
@@ -878,6 +947,7 @@ var definition = _currentSession?.Definition;
 				rule,
 				MonsterSpawner.Instance
 				);
+            session.PauseBossIntro = PauseMainBattleForBossIntro;
             session.UsesMainWaveBatch = definition.Type == eStageType.Main && EconomyBatchProgression.SupportsMainWaveBatch;
             session.IsRepeatHunt = session.UsesMainWaveBatch && !StageParser.IsBossWave(definition.Id) &&
                 (long)definition.Id < LocalProgression.State.CycleFrontierStage;
@@ -979,6 +1049,9 @@ var definition = _currentSession?.Definition;
 			}
 
 			OnStageEnter?.Invoke(session.Definition);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+			Debug.Log($"[StageLoading] stage=0x{(long)session.Definition.Id:X} battle realtime={Time.realtimeSinceStartupAsDouble:F3}");
+#endif
 			if (session.Definition.Type == eStageType.Main)
 				Debug.Log($"[MainWave] start stage=0x{(long)session.Definition.Id:X} realtime={Time.realtimeSinceStartupAsDouble:F3}");
 		}
@@ -997,8 +1070,7 @@ var definition = _currentSession?.Definition;
 			if (NetworkManager.ContentStopped || session != _currentSession)
 				return;
 
-            EndStageLoading();
-			Debug.LogError(
+            Debug.LogError(
 				$"[StageManager] Stage action sequence failed. " +
 				$"Stage: {session.Definition.Id}\n{exception}");
 			_bossTimerActive = false;
@@ -1164,7 +1236,7 @@ var definition = _currentSession?.Definition;
 			}
 			long stageId = (long)definition.Id;
             float presentAfter = Time.realtimeSinceStartup + MainWaveClearHoldSeconds;
-            BeginStageLoading("main-complete", presentAfter);
+            BeginStageLoading("main-complete", presentAfter, automatic: true);
 			MainStageRule.GetNextWave(definition.Id, out eStage next);
 			FlushHuntBuffer(stageId);
 			_huntOutbox.Enqueue(new HuntOutboxItem { IsClear = true, StageId = stageId, ShowResult = showResult,
@@ -1355,7 +1427,7 @@ var definition = _currentSession?.Definition;
 				UpdateMaxClearedStage(definition);
 				OnStageCleared?.Invoke(definition);
 				if (item.ShowResult) EnterResultPending();
-				else if (!TransitionStage((eStage)next, item.PresentNextAfter))
+				else if (!TransitionStage((eStage)next, item.PresentNextAfter, automatic: true))
 				{
                     EndStageLoading();
 					_huntSyncFailed = true;

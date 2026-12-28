@@ -7,14 +7,8 @@ using Scripts.Core.Manager;
 using Scripts.Core.SO;
 using Scripts.Core.Utils;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
 using Reincarnation;
 using UnityEngine;
-using UnityEngine.AddressableAssets;
-using UnityEngine.ResourceManagement.AsyncOperations;
-using UnityEngine.SceneManagement;
 
 namespace Scripts.Core
 {
@@ -31,14 +25,13 @@ namespace Scripts.Core
         private bool _rewardsPaused;
         private long _dailyCheckInLogin = -1;
         private bool _dailyCheckInPending;
-        private Action _retryEconomyEntry;
         private bool _economyEntryBusy;
-        private GameplayLoading.Scope _entryLoading;
+        private LoadingController.Transition _entryOwner;
 
         public bool RetryEconomyEntry()
         {
-            if (_economyEntryBusy || _retryEconomyEntry == null) return false;
-            _retryEconomyEntry();
+            if (_economyEntryBusy || _entryOwner?.IsCurrent != true) return false;
+            EnterMainAsync(_entryOwner).Forget();
             return true;
         }
         private void Awake()
@@ -69,13 +62,12 @@ namespace Scripts.Core
         }
         private void OnEnable()
         {
-            SceneManager.sceneLoaded += OnSceneLoaded;
             KingdomIdle.Balance.LocalProgression.AccountChanged += ScheduleRewardSync;
             EconomyBatchProgression.SpendingFailed += ShowGrowthFailure;
         }
         private void OnDisable()
         {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
+            _entryOwner?.Cancel();
             KingdomIdle.Balance.LocalProgression.AccountChanged -= ScheduleRewardSync;
             EconomyBatchProgression.SpendingFailed -= ShowGrowthFailure;
         }
@@ -151,30 +143,7 @@ namespace Scripts.Core
 
         #region 씬 변경 관리
         
-        /// <summary> 씬 변경이 완료되었을 시 진행되는 후처리과정 </summary>
-        private void OnSceneLoaded(Scene scene, LoadSceneMode mode) => HandleSceneReadyAsync(scene, mode).Forget();
-        /// <summary> 1프레임 대기한 후 실제로 후처리 진행하는 메서드</summary>
-        private async UniTaskVoid HandleSceneReadyAsync(Scene scene, LoadSceneMode mode)
-        {
-            //해당 메서드는 나중에 씬별 메서드를 따로 만들거나 핸들러 딕셔너리 등 정리할 필요가 있음
-            try
-            {
-                // 1프레임 대기해서 Start()까지 다 끝난 뒤 실행을 보장
-                await UniTask.NextFrame();
-                if (NetworkManager.ContentStopped || LoadManager.Instance == null)
-                    return;
-                if (scene.name == LoadManager.Instance.GetSceneName(eSceneType.main))
-                {
-                    HandleMainSceneReady();
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError($"[GameManager] Scene ready handling failed: {scene.name}\n{ex}");
-            }
-        }
-
-        private void HandleMainSceneReady()
+        internal void HandleMainSceneReady(LoadingController.Transition owner)
         {
             Debug.Log("메인 씬 진입");
 
@@ -186,41 +155,40 @@ namespace Scripts.Core
                 Camera.main.gameObject.AddComponent<CameraFade>();
 
             UserManager.Instance.CreateCharacter();
-            var network = NetworkManager.Instance;
-            long generation = network != null ? network.AccountGeneration : -1;
-            long localGeneration = LocalProgression.AccountGeneration;
-            bool IsCurrent() => network != null && NetworkManager.Instance == network && network.IsGameDataReady &&
-                network.AccountGeneration == generation && LocalProgression.AccountGeneration == localGeneration;
+            var players = UserManager.Instance.GetPlayers();
+            if (players == null || players.Count != 3 || players[0] == null || players[1] == null || players[2] == null)
+                throw new InvalidOperationException("The starting party is incomplete.");
+            _entryOwner = owner;
+            _economyEntryBusy = false;
+            RetryEconomyEntry();
+        }
 
-            void EndEntryLoading()
+        private async UniTask EnterMainAsync(LoadingController.Transition owner)
+        {
+            _economyEntryBusy = true;
+            try
             {
-                _entryLoading?.Dispose(); _entryLoading = null; _economyEntryBusy = false;
-            }
-
-            void Failed()
-            {
-                if (!IsCurrent()) return;
-                EndEntryLoading();
-                string message = "이전 저장 결과를 확인하지 못했습니다. 입력 기록은 보존되어 있습니다. 다시 확인해 주세요.";
-                if (!KingdomIdle.UGUI.EquipmentActionDialog.ShowConfirmation("저장 결과 확인", message, "다시 확인", () => RetryEconomyEntry()))
-                    KingdomIdle.UGUI.UIManager.Instance?.ShowToast(message);
-            }
-
-            void BeginMainStage()
-            {
-                if (!IsCurrent()) return;
-                if (EconomyBatchProgression.HasUnknownResult) { Failed(); return; }
-                EndEntryLoading(); _retryEconomyEntry = null;
+                using (GameplayLoading.Begin("economy-login-recovery", blockInput: true))
+                {
+                    if (!await RecoverEntryAsync(owner) || EconomyBatchProgression.HasUnknownResult)
+                    {
+                        owner.ShowError("이전 저장 결과를 확인하지 못했습니다. 입력 기록은 보존되어 있습니다.",
+                            () => RetryEconomyEntry(), "다시 확인");
+                        return;
+                    }
+                }
+                if (!owner.IsCurrent || !NetworkManager.Instance.IsGameDataReady) { owner.Cancel(); return; }
+                _entryOwner = null;
+                _economyEntryBusy = false;
                 var state = LocalProgression.State;
                 if (state.Economy.Server?.OwnershipChanged == true || EconomyBatchProgression.HasHeldSpending)
-                    KingdomIdle.UGUI.UIManager.Instance?.ShowToast(state.Economy.Server?.OwnershipChanged == true
+                    UIManager.Instance.ShowToast(state.Economy.Server?.OwnershipChanged == true
                         ? "다른 기기의 미처리 입력은 취소되었습니다. 확정된 보상과 성장은 유지됩니다."
                         : "처리되지 않은 입력이 있습니다. 육성 화면에서 확인 후 재개해 주세요.");
-                if (StageManager.Instance != null)
-                    StageManager.Instance.BeginStage(UserManager.Instance.GetUserCurrentStage());
+                long generation = NetworkManager.Instance.AccountGeneration;
+                StageManager.Instance.BeginStage(UserManager.Instance.GetUserCurrentStage(), owner);
                 Direction.TutorialManager.Instance?.RequestIncompleteGuides();
-                if (network != null && NetworkManager.Instance == network && network.AccountGeneration == generation)
-                    KingdomIdle.UGUI.NoticePopupController.BeginMainEntry();
+                if (owner.IsCurrent) NoticePopupController.BeginMainEntry();
                 Mailbox?.CheckAfterLogin();
                 if (_dailyCheckInLogin != generation)
                 {
@@ -228,60 +196,64 @@ namespace Scripts.Core
                     _dailyCheckInPending = true;
                 }
             }
-
-            void ClaimOffline()
+            catch (OperationCanceledException) { owner.Cancel(); }
+            catch (Exception ex)
             {
-                if (!IsCurrent()) return;
-                void AfterOnlineSettlement(bool ok)
-                {
-                    if (!IsCurrent()) return;
-                    if (!ok) { Failed(); return; }
-                    if (OfflineReward != null) OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), BeginMainStage);
-                    else BeginMainStage();
-                }
-                var state = LocalProgression.State;
-                if (EconomyBatchProgression.SupportsMainWaveBatch &&
-                    (EconomyBatchProgression.HasPendingMainCombat(state) || state.Economy.Hunts.Count != 0 ||
-                     EconomyBatchProgression.HasPendingWork))
-                {
-                    if (!EconomyBatchProgression.FlushBeforeWrite(AfterOnlineSettlement)) Failed();
-                }
-                else AfterOnlineSettlement(true);
+                if (!owner.IsCurrent) return;
+                Debug.LogException(ex);
+                owner.ShowError("게임 진입에 실패했습니다.");
             }
-
-            void RecoverBatchAfterMain(bool ok)
+            finally
             {
-                if (!IsCurrent()) return;
-                if (!ok) { Failed(); return; }
-                if (!EconomyBatchProgression.Available || EconomyBatchProgression.RecoveryComplete) { ClaimOffline(); return; }
-                if (!EconomyBatchProgression.RecoverPending(result => { if (result) ClaimOffline(); else Failed(); },
-                    previousSessionReplaced: true)) Failed();
+                if (_entryOwner == owner) _economyEntryBusy = false;
             }
-
-            void RecoverMain(bool ok)
-            {
-                if (!IsCurrent()) return;
-                if (!ok || StageManager.Instance == null || !StageManager.Instance.RecoverPendingMainCompletion(RecoverBatchAfterMain)) Failed();
-            }
-
-            _entryLoading?.Dispose(); _economyEntryBusy = false;
-            _retryEconomyEntry = () =>
-            {
-                if (!IsCurrent()) return;
-                _economyEntryBusy = true;
-                _entryLoading = GameplayLoading.Begin("economy-login-recovery", blockInput: true);
-                // 메인 진입은 성공한 Auth 뒤에만 실행된다. 이전 세션은 서버 계정 잠금 안에서 교체됐다.
-                if (EconomyBatchProgression.Available && EconomyBatchProgression.HasUnresolvedBatch)
-                {
-                    if (!EconomyBatchProgression.RecoverPending(RecoverMain, previousSessionReplaced: true)) Failed();
-                }
-                else if (EconomyBatchProgression.HasUnknownResult)
-                    UserManager.Instance.RefreshFromServer(ok => { if (ok && !EconomyBatchProgression.HasUnknownResult) RecoverMain(true); else Failed(); });
-                else RecoverMain(true);
-            };
-            RetryEconomyEntry();
         }
-        
+
+        private async UniTask<bool> RecoverEntryAsync(LoadingController.Transition owner)
+        {
+            async UniTask<bool> WaitFor(Func<Action<bool>, bool> start)
+            {
+                if (!owner.IsCurrent || !NetworkManager.Instance.IsGameDataReady) throw new OperationCanceledException();
+                var result = new UniTaskCompletionSource<bool>();
+                if (!start(ok => result.TrySetResult(ok))) return false;
+                return await result.Task.AttachExternalCancellation(owner.Token);
+            }
+
+            bool RecoverBatch(Action<bool> done) => EconomyBatchProgression.RecoverPending(done, previousSessionReplaced: true);
+            if (EconomyBatchProgression.Available && EconomyBatchProgression.HasUnresolvedBatch)
+            {
+                if (!await WaitFor(RecoverBatch)) return false;
+            }
+            else if (EconomyBatchProgression.HasUnknownResult)
+            {
+                if (!await WaitFor(done => { UserManager.Instance.RefreshFromServer(done); return true; }) ||
+                    EconomyBatchProgression.HasUnknownResult) return false;
+            }
+
+            if (!await WaitFor(StageManager.Instance.RecoverPendingMainCompletion)) return false;
+            if (EconomyBatchProgression.Available && !EconomyBatchProgression.RecoveryComplete &&
+                !await WaitFor(RecoverBatch)) return false;
+
+            var state = LocalProgression.State;
+            if (EconomyBatchProgression.SupportsMainWaveBatch &&
+                (EconomyBatchProgression.HasPendingMainCombat(state) || state.Economy.Hunts.Count != 0 ||
+                 EconomyBatchProgression.HasPendingWork) && !await WaitFor(EconomyBatchProgression.FlushBeforeWrite)) return false;
+
+            if (EconomyBatchProgression.HasUnknownResult) return false;
+            // 앱 복귀로 정산 중이면 TryClaim은 즉시 콜백을 보내므로 진행 중인 정산 자체를 기다린다.
+            if (OfflineReward != null && OfflineReward.IsBusy)
+            {
+                await UniTask.WaitUntil(() => !OfflineReward.IsBusy, cancellationToken: owner.Token);
+                return true;
+            }
+            // 기존 접속 정산은 거절 시에도 완료 콜백을 보내며, 보상창 닫기를 기다리지 않는다.
+            return OfflineReward == null || await WaitFor(done =>
+            {
+                OfflineReward.TryClaim(UserManager.Instance.GetUserCurrentStage(), () => done(true));
+                return true;
+            });
+        }
+
         #endregion
 
     }

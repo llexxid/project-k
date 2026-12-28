@@ -198,11 +198,15 @@ namespace KingdomIdle.UGUI.Editor
                 Object.Destroy(popup);
                 await Until(() => view.IsVisible, "Popup interruption did not resume");
                 Check(view.progressLabel.text == "1 / 4", "Popup resumes same unconfirmed step");
-                ui.SetLoading(true, "검증 로딩");
+                var loading = ui.Loading.BeginTransition(immediate: true);
                 await Settle();
-                Check(!view.IsVisible, "Loading hides guide");
-                ui.SetLoading(false);
+                ui.RequestBack();
+                Check(!view.IsVisible && !view.inputGroup.blocksRaycasts && loading.IsCurrent && ui.GameplayInputBlocked,
+                    "Full loading blocks back and the guide releases its input surface");
+                loading.Cancel();
                 await Until(() => view.IsVisible, "Loading did not resume");
+                Check(view.progressLabel.text == "1 / 4" && !ui.GameplayInputBlocked,
+                    "The same unconfirmed step resumes after full loading releases input");
                 ui.GuideTargets.TryGet(GameDirectTarget.Development, out development);
                 development.gameObject.SetActive(false);
                 await Settle();

@@ -84,11 +84,17 @@ namespace KingdomIdle.UGUI
             }
 
             HideLoginPopup();
-            PrepareLogin();
+            PrepareLoginAfterReveal().Forget();
         }
 
-        private void PrepareLogin()
+        private async UniTask PrepareLoginAfterReveal()
         {
+            var owner = _host.Loading?.Current;
+            if (owner != null)
+            {
+                while (owner.IsCurrent && _view != null) await UniTask.NextFrame();
+                if (owner.Token.IsCancellationRequested || _view == null) return;
+            }
             if (IsAuthenticatedSession())
             {
                 LoadMainOnce();

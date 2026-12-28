@@ -13,6 +13,7 @@ namespace Core.Stage.Action.Tasks
         private StageCameraDirector _cameraDirector;
         private float _previousTimeScale;
         private bool _ownsTimeScalePause;
+        private bool _introFinished;
 
         /// <summary>보스와 카메라 제어기를 확인한 뒤 전투 시간 정지와 연출을 시작한다.</summary>
         protected override void OnStart(StageActionContext context)
@@ -32,46 +33,59 @@ namespace Core.Stage.Action.Tasks
                 return;
             }
 
-            // 몬스터 AI와 플레이어 전투는 멈추되 Cinemachine은 unscaled time으로 계속 움직인다.
-            _previousTimeScale = Time.timeScale;
-            _ownsTimeScalePause = true;
-            Time.timeScale = 0f;
-
-            if (!_cameraDirector.TryPlayBossIntro(bossMonster.transform, HandleIntroCompleted))
+            if (!_cameraDirector.TryPlayBossIntro(bossMonster.transform, () => _introFinished = true))
             {
-                // Inspector 참조 누락 같은 구성 오류가 있어도 즉시 복구하고 전투를 계속한다.
-                RestoreTimeScale();
                 Complete();
+                return;
             }
+
+            // 전환·오프라인 정산과 배속을 공유하고, 독립 세션에서만 직접 복원한다.
+            if (context.Session.PauseBossIntro != null)
+                context.Session.PauseBossIntro(true);
+            else
+            {
+                _previousTimeScale = Time.timeScale;
+                Time.timeScale = 0f;
+            }
+            _ownsTimeScalePause = true;
         }
 
-        /// <summary>카메라가 게임플레이 시점으로 돌아오면 현재 Task를 완료한다.</summary>
-        private void HandleIntroCompleted()
+        // 카메라 복귀 직후 세션이 취소돼도 OnCancel이 실행되도록 Tick 안에서 완료한다.
+        protected override void OnUpdate(StageActionContext context, StageActionTime time)
         {
-            Complete();
+            if (_introFinished) Complete();
         }
 
         /// <summary>정상 완료 시 일시정지를 해제한 뒤 다음 전투 Task로 넘긴다.</summary>
         protected override void OnEnd(StageActionContext context)
         {
-            RestoreTimeScale();
+            RestoreTimeScale(context);
         }
 
         /// <summary>스테이지 전환이나 재시작 시 카메라 연출과 일시정지를 함께 취소한다.</summary>
         protected override void OnCancel(StageActionContext context)
         {
-            _cameraDirector?.CancelBossIntro();
-            RestoreTimeScale();
+            try
+            {
+                if (_cameraDirector != null) _cameraDirector.CancelBossIntro();
+            }
+            finally
+            {
+                RestoreTimeScale(context);
+            }
         }
 
-        /// <summary>이 Task가 변경한 Time.timeScale만 시작 전 값으로 되돌린다.</summary>
-        private void RestoreTimeScale()
+        /// <summary>이 세션의 보스 연출이 건 일시정지만 해제한다.</summary>
+        private void RestoreTimeScale(StageActionContext context)
         {
             if (!_ownsTimeScalePause)
                 return;
 
-            Time.timeScale = _previousTimeScale;
             _ownsTimeScalePause = false;
+            if (context.Session.PauseBossIntro != null)
+                context.Session.PauseBossIntro(false);
+            else
+                Time.timeScale = _previousTimeScale;
         }
     }
 }

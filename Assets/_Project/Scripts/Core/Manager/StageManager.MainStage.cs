@@ -10,7 +10,7 @@ namespace Scripts.Core.Manager
         private bool _mainStageRequestPending;
 
         /// <summary>기존 처치를 정산한 뒤 서버가 확정한 메인 위치로 이동한다.</summary>
-        private bool RequestMainStageChange(eStage target, bool loop, bool repeatBossEntry = false)
+        private bool RequestMainStageChange(eStage target, bool loop, bool repeatBossEntry = false, bool automatic = false)
         {
             var network = NetworkManager.Instance;
             var user = UserManager.Instance;
@@ -66,7 +66,7 @@ namespace Scripts.Core.Manager
                 _isLoopMode = confirmed == target ? loop : previousLoop;
                 _mainStageRequestPending = false;
                 _currentState = previousState;
-                if (!TransitionStage(confirmed))
+                if (!TransitionStage(confirmed, automatic: automatic || repeatBossEntry))
                 {
                     EndStageLoading();
                     _huntSyncFailed = true;
@@ -105,7 +105,7 @@ namespace Scripts.Core.Manager
                 // 정산 중 갱신될 수 있으므로 FromStage는 큐가 모두 끝난 뒤 읽는다.
                 fromStage = LocalProgression.State.MainStage;
                 _currentState = eStageRunState.Entering;
-                Time.timeScale = 0;
+                PauseMainBattle(ref _pauseForStage, true);
                 network.Call<OnChangeMainStageRequestDTO, OnChangeMainStageResponseDTO>(
                     new OnChangeMainStageRequestDTO
                     {

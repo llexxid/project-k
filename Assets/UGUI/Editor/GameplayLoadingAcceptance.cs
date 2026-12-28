@@ -186,6 +186,27 @@ namespace KingdomIdle.UGUI.Editor
                 var unrelated = new GameObject("AutomaticDungeonResult", typeof(RectTransform));
                 unrelated.transform.SetParent(_fixture.Host.LayerOverlays, false);
                 ModalBackHandler.Bind(unrelated, () => unrelatedCloses++);
+                var cover = _fixture.Host.Loading.BeginTransition(immediate: true);
+                _fixture.Host.RequestBack();
+                Check(shown == 1 && unrelatedCloses == 0 && cover.IsCurrent && GameplayLoading.IsInputBlocked &&
+                    !_fixture.CircleVisible, "back cannot dismiss either queued reward or the dungeon modal during full loading");
+                yield return NextFrame();
+                Check(_fixture.RaycastIsBlocked(), "rendered full cover blocks pointer input");
+                int retries = 0;
+                cover.ShowError("저장 복구 검사", () => retries++, "다시 확인");
+                _fixture.Host.RequestBack();
+                yield return NextFrame();
+                var error = _fixture.Host.LayerOverlays.GetComponentInChildren<LoadingErrorPopupView>();
+                Check(error != null && error.label.text == "다시 확인" && error.confirm.IsInteractable() &&
+                    !_fixture.Scene.indicator.gameObject.activeSelf && !_fixture.Scene.caption.gameObject.activeSelf &&
+                    _fixture.Scene.group.alpha == 1 && _fixture.RaycastHits(error.confirm.transform),
+                    "failure keeps the cover opaque and routes input to the recovery button above pending rewards");
+                ExecuteEvents.Execute(error.confirm.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+                Check(retries == 1 && !error.gameObject.activeSelf && cover.IsCurrent && _fixture.Scene.indicator.gameObject.activeSelf,
+                    "retry restores the current cover once without releasing the pending reward");
+                cover.Cancel();
+                Check(shown == 1 && GameplayLoading.IsInputBlocked && !_fixture.SceneVisible,
+                    "ending the cover restores the first result without an input gap");
                 _fixture.Host.RequestBack();
                 closeFirst();
                 Check(shown == 2 && GameplayLoading.IsInputBlocked, "closing a result hands input ownership directly to the next result");
@@ -233,7 +254,15 @@ namespace KingdomIdle.UGUI.Editor
                     Mark("delayed-success-start");
                     yield return new WaitForSecondsRealtime(.35f);
                     _fixture.Refresh();
-                    Check(_fixture.CircleVisible && !_fixture.SceneVisible, "0.3 seconds of real wait shows only circular loading");
+                    Check(_fixture.Circle.IsShowingIndicator && !_fixture.SceneVisible &&
+                        Mathf.Approximately(_fixture.Circle.dim.color.a, .3f), "delayed circular loading has a 30% black dim");
+                    // GraphicRaycaster skips newly enabled graphics until the canvas assigns a depth.
+                    var dim = _fixture.Circle.dim;
+                    bool hit = _fixture.RaycastIsBlocked();
+                    Mark($"circle-enabled hit={hit} depth={dim.depth} cull={dim.canvasRenderer.cull} target={dim.raycastTarget}");
+                    Check(dim.raycastTarget && (hit || dim.depth == -1), "a processed circular blocker receives input immediately");
+                    yield return NextFrame();
+                    Mark($"circle-rendered depth={dim.depth} cull={dim.canvasRenderer.cull}");
                     Check(_fixture.RaycastIsBlocked(), "visible circular loading intercepts pointer input");
                     yield return Capture("01-delayed-wait");
                 }
@@ -287,11 +316,14 @@ namespace KingdomIdle.UGUI.Editor
                 using (var pending = GameplayLoading.Begin("ui-fixture-scene-priority"))
                 {
                     yield return new WaitForSecondsRealtime(.35f);
-                    _fixture.Host.SetLoading(true, "Loading..."); _fixture.Host.SetLoadingProgress(.42f); _fixture.Refresh();
-                    Check(_fixture.SceneVisible && !_fixture.CircleVisible && Mathf.Approximately(_fixture.Scene.progressBar.value, .42f),
-                        "scene progress remains visible and takes precedence over circular loading");
-                    Mark("scene-progress-priority"); yield return Capture("05-scene-progress-priority");
-                    _fixture.Host.SetLoading(false); _fixture.Refresh();
+                    var owner = _fixture.Host.Loading.BeginTransition(immediate: true);
+                    Check(_fixture.SceneVisible && !_fixture.CircleVisible && _fixture.Host.GameplayInputBlocked &&
+                          _fixture.Scene.group.alpha == 1 && _fixture.Scene.indicator.frames.Length == 8,
+                        "full loading covers delayed operations and blocks input");
+                    Mark("scene-priority"); yield return Capture("05-scene-priority");
+                    var reveal = owner.RevealAsync();
+                    while (!reveal.GetAwaiter().IsCompleted) yield return null;
+                    reveal.GetAwaiter().GetResult();
                     Check(!_fixture.SceneVisible && _fixture.CircleVisible, "remaining operation resumes circular loading after scene overlay closes");
                     yield return Capture("06-operation-after-scene");
                 }
@@ -301,9 +333,9 @@ namespace KingdomIdle.UGUI.Editor
                     Time.timeScale = 0f;
                     yield return new WaitForSecondsRealtime(.35f);
                     _fixture.Refresh(); Check(_fixture.CircleVisible, "loading appears while timeScale is zero");
-                    Sprite before = _fixture.Circle.indicator.sprite;
+                    Sprite before = _fixture.Circle.indicator.image.sprite;
                     yield return new WaitForSecondsRealtime(.15f);
-                    Check(before != _fixture.Circle.indicator.sprite, "spinner changes frames while timeScale is zero");
+                    Check(before != _fixture.Circle.indicator.image.sprite, "spinner changes frames while timeScale is zero");
                     Mark("timeScale-zero-spinner"); yield return Capture("07-timescale-zero");
                 }
                 Time.timeScale = previousScale;
@@ -333,6 +365,12 @@ namespace KingdomIdle.UGUI.Editor
                     LocalProgression.AccountGeneration == previousGeneration && NetworkManager.Instance == null && UserManager.Instance == null &&
                     UIManager.Instance == null && StageManager.Instance == null, "fixture cleanup preserves unopened account, network, and scene managers");
             }
+        }
+
+        private static WaitUntil NextFrame()
+        {
+            int frame = Time.frameCount;
+            return new WaitUntil(() => Time.frameCount > frame);
         }
 
         private static IEnumerator Capture(string name)
@@ -392,8 +430,8 @@ namespace KingdomIdle.UGUI.Editor
             public Fixture()
             {
                 var catalog = AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
-                if (catalog == null || catalog.overlayLoading == null || catalog.overlayGameplayLoading == null)
-                    throw new InvalidOperationException("Both scene and gameplay loading prefabs must be serialized in UIViewCatalog.");
+                if (catalog == null || !catalog.overlayLoading || !catalog.overlayGameplayLoading || !catalog.popupLoadingError)
+                    throw new InvalidOperationException("Both overlays and the loading error popup must be serialized in UIViewCatalog.");
                 try
                 {
                 _owner = new GameObject("GameplayLoadingAcceptance_Host"); _owner.SetActive(false);
@@ -406,25 +444,38 @@ namespace KingdomIdle.UGUI.Editor
                 scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = new Vector2(1080, 1920); scaler.matchWidthOrHeight = .5f;
                 typeof(UIManager).GetField("layerOverlays", Members).SetValue(Host, (RectTransform)_canvas.transform);
-                Scene = Object.Instantiate(catalog.overlayLoading, _canvas.transform, false).GetComponent<LoadingOverlayView>();
-                Circle = Object.Instantiate(catalog.overlayGameplayLoading, _canvas.transform, false).GetComponent<GameplayLoadingOverlayView>();
-                foreach (var rect in new[] { (RectTransform)Scene.transform, (RectTransform)Circle.transform })
-                { rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero; }
-                Scene.gameObject.SetActive(false); Circle.gameObject.SetActive(false);
-                typeof(UIManager).GetField("_loading", Members).SetValue(Host, Scene);
-                typeof(UIManager).GetField("_operationLoading", Members).SetValue(Host, Circle);
+                typeof(UIManager).GetMethod("BuildOverlays", Members).Invoke(Host, null);
+                Scene = _canvas.GetComponentInChildren<LoadingOverlayView>(true);
+                Circle = _canvas.GetComponentInChildren<GameplayLoadingOverlayView>(true);
                 _camera = new GameObject("GameplayLoadingAcceptance_Camera", typeof(Camera));
                 var camera = _camera.GetComponent<Camera>(); camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = new Color(.18f, .24f, .27f); camera.transform.position = new Vector3(0, 0, -10);
                 _events = new GameObject("GameplayLoadingAcceptance_EventSystem", typeof(EventSystem));
                 _eventSystem = _events.GetComponent<EventSystem>();
-                Check(Circle.indicator != null && Circle.frames != null && Circle.frames.Length == 8, "circular prefab serializes the indicator and eight frames");
+                Check(Scene.background.GetComponent<UnityEngine.UI.Image>().color == Color.black &&
+                    Scene.GetComponentInChildren<UnityEngine.UI.Slider>(true) == null &&
+                    Scene.indicator.image != null && Circle.indicator.image != null &&
+                    Scene.indicator.frames.Length == 8 && Circle.indicator.frames.Length == 8,
+                    "full loading has a black background, no progress slider and both indicators serialize eight frames");
+                for (int i = 0; i < 8; i++)
+                    Check(Circle.indicator.frames[i] != null && Circle.indicator.frames[i] == Scene.indicator.frames[i],
+                        "independent overlays share animation frame " + i);
                 Refresh();
                 }
                 catch { Dispose(); throw; }
             }
 
             public void Refresh() => _refresh.Invoke(Host, null);
+
+            public bool RaycastHits(Transform target)
+            {
+                Canvas.ForceUpdateCanvases();
+                var hits = new List<RaycastResult>();
+                var rect = (RectTransform)target;
+                var position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                _eventSystem.RaycastAll(new PointerEventData(_eventSystem) { position = position }, hits);
+                return hits.Count > 0 && hits[0].gameObject.transform.IsChildOf(target);
+            }
 
             public bool RaycastIsBlocked()
             {
@@ -436,7 +487,7 @@ namespace KingdomIdle.UGUI.Editor
 
             public void Dispose()
             {
-                if (Host != null) Host.SetLoading(false);
+                if (Host != null) Host.Loading?.Cancel();
                 Object.DestroyImmediate(_canvas); Object.DestroyImmediate(_camera); Object.DestroyImmediate(_events);
                 typeof(UIManager).GetProperty("Instance", Members).SetValue(null, null);
                 Object.DestroyImmediate(_owner);

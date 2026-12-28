@@ -10,28 +10,23 @@ namespace KingdomIdle.UGUI.Editor
         // ═══ 로딩 오버레이 (Overlay_Loading.uxml 대응) ═══
         internal static GameObject GenerateLoading()
         {
+            const string path = PrefabGenUtil.PrefabRoot + "/Overlays/Overlay_Loading.prefab";
+            var old = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(path)?.GetComponent<LoadingOverlayView>();
             var root = F.Root("Overlay_Loading");
+            F.Stretch(root);
             var view = root.gameObject.AddComponent<LoadingOverlayView>();
-
-            var dim = F.Box(root, "Dim", UguiTheme.DimHeavy, rounded: false, raycast: true);
-            F.Stretch(dim.rectTransform);
-
-            var box = F.PixelPanel(root, "Box",
-                F.Catalog != null ? F.Catalog.kitWindow : null, F.FrameGold, 24f, baseColor: F.PanelBaseDarker);
-            F.AnchorCenter(box.rectTransform, 620f, 220f);
-            F.VLayout(box.gameObject, 18f, new RectOffset(40, 40, 34, 34), TextAnchor.MiddleCenter);
-
-            var lbl = F.Text(box.transform, "LblLoading", "Loading...", 30f, UguiTheme.TextPrimary,
-                TextAlignmentOptions.Center, bold: true);
-            F.Preferred(lbl, height: 44f);
-            view.lblLoading = lbl;
-
-            var slider = F.SimpleSlider(box.transform, "PbLoading", new Color(1f, 1f, 1f, 0.12f),
-                UguiTheme.TimerAmber, interactable: false);
-            F.Preferred((RectTransform)slider.transform, height: 24f);
-            view.progressBar = slider;
-
-            return PrefabGenUtil.SavePrefab(root.gameObject, $"{PrefabGenUtil.PrefabRoot}/Overlays/Overlay_Loading.prefab");
+            if (old != null && old.caption != null) view.messages = old.messages;
+            view.group = root.gameObject.AddComponent<CanvasGroup>();
+            view.background = F.Box(root, "Dim", Color.black, rounded: false, raycast: true).rectTransform;
+            F.AnchorCenter(view.background, 1080f, 1920f);
+            view.indicator = GameplayLoadingPreparation.CreateIndicator(root);
+            view.caption = F.Text(root, "Caption", "", 34f, Color.white, TextAlignmentOptions.Center, wrap: true);
+            view.caption.richText = false;
+            var rect = view.caption.rectTransform;
+            rect.anchorMin = new Vector2(.04f, .06f);
+            rect.anchorMax = new Vector2(.96f, .18f);
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            return PrefabGenUtil.SavePrefab(root.gameObject, path);
         }
 
         // ═══ 토스트 (레이캐스트 비대상 — 입력을 막지 않음) ═══

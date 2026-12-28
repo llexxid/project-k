@@ -31,6 +31,7 @@ namespace KingdomIdle.UGUI
             }
 
             _lm.SceneLoadFinished += OnSceneLoadFinished;
+            SceneManager.sceneLoaded += OnSceneLoaded;
 
             // 현재 활성 씬 기준으로 1회 라우팅
             RouteFromActiveScene();
@@ -38,6 +39,7 @@ namespace KingdomIdle.UGUI
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             if (_lm != null)
                 _lm.SceneLoadFinished -= OnSceneLoadFinished;
         }
@@ -66,26 +68,18 @@ namespace KingdomIdle.UGUI
             }
         }
 
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode == LoadSceneMode.Single && !_lm.IsSceneLoading) RouteFromActiveScene();
+        }
+
         private void RouteFromActiveScene()
         {
-            if (UIManager.Instance == null) return;
-
             string active = SceneManager.GetActiveScene().name;
-            if ((active == mainSceneName || active == dungeonSceneName) && !GameDataReady)
-            {
-                UIManager.Instance.ReplaceScreen(UIScreenId.Title, clearStacks: true);
-                return;
-            }
-
-            if (ignoreBootstrap && active == bootstrapSceneName)
-                return;
-
-            if (active == titleSceneName)
-                UIManager.Instance.ReplaceScreen(UIScreenId.Title, clearStacks: clearStacksOnSceneChanged);
-            else if (active == mainSceneName)
-                UIManager.Instance.ReplaceScreen(UIScreenId.Main, clearStacks: clearStacksOnSceneChanged);
-            else if (active == dungeonSceneName)
-                UIManager.Instance.ReplaceScreen(UIScreenId.Dungeon, clearStacks: clearStacksOnSceneChanged);
+            if (ignoreBootstrap && active == bootstrapSceneName) return;
+            if (active == titleSceneName) _lm.RouteActiveScene(eSceneType.title);
+            else if (active == mainSceneName) _lm.RouteActiveScene(eSceneType.main);
+            else if (active == dungeonSceneName) _lm.RouteActiveScene(eSceneType.dungeon);
         }
 
         private static bool GameDataReady => Scripts.Core.Manager.NetworkManager.Instance != null &&

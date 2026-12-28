@@ -31,6 +31,8 @@ namespace Scripts.Core
         public void SetTimeLimit(float seconds) { RemainingTime = seconds; TimerRunning = seconds > 0; }
         public StageDefinition Definition { get; }
         public bool IsRunning { get; private set; }
+        internal bool AwaitingReveal { get; set; }
+        internal Action<bool> PauseBossIntro { get; set; }
         public bool IsBattleRunning { get; private set; }
         public bool HasPendingResult { get; private set; }
         public StageRuleResult PendingResult { get; private set; }

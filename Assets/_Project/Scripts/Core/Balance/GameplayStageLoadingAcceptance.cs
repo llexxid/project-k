@@ -13,6 +13,7 @@ using PlayFab.CloudScriptModels;
 using Protocol.Message.Dto;
 using Scripts.Core;
 using Scripts.Core.Manager;
+using Scripts.Core.SO;
 using Scripts.Core.Utils;
 using UnityEngine;
 using UnityEngine.UI;
@@ -103,6 +104,8 @@ namespace KingdomIdle.Balance
 
                 fixture.Prepare(fixture.Main);
                 fixture.Set("_huntInFlight", true);
+                fixture.Check(!fixture.Manager.TryEnterDungeon(eStage.RubyDungeon1_1) && fixture.Loading == null &&
+                    fixture.Transport.Function == null, "synthetic content comparisons never enable ruby dungeon entry");
                 fixture.Check(fixture.Manager.TryEnterDungeon(fixture.Dungeon), "dungeon entry accepts the unlocked fixture dungeon");
                 yield return Checkpoint(fixture, "dungeon-enter-settlement");
                 fixture.Call("FinishHuntSettlement", false);
@@ -143,31 +146,32 @@ namespace KingdomIdle.Balance
                 fixture.CheckEnded("confirmed partial-recovery completion releases loading when no clear is pending");
 
                 fixture.Prepare(fixture.Main);
-                fixture.Check((bool)fixture.Call("TransitionStage", fixture.Previous, 0f), "same-scene resource transition is accepted");
-                yield return null;
-                fixture.CheckEnded("missing required background ends resource loading through the production failure handler");
+                var fade = fixture.CreateFade();
+                var pending = fixture.HoldRequiredResources(fixture.Previous);
+                fixture.Check((bool)fixture.Call("TransitionStage", fixture.Previous, 0f, false), "same-scene resource transition is accepted");
+                fixture.Check(fixture.Loading?.BattlefieldOnly == false && fade.IsFading, "manual resource grace does not enable automatic menu suppression");
+                pending.TrySetResult();
+                yield return fixture.CheckBattlefieldFailure(fade, "missing required background");
 
                 fixture.Prepare(fixture.Main);
-                using (var oldToken = new CancellationTokenSource())
-                using (var replacementToken = new CancellationTokenSource())
-                {
-                    fixture.Set("_token", oldToken);
-                    fixture.Set("_huntInFlight", true);
-                    fixture.Manager.TryMoveToMainStage(fixture.Previous);
-                    var obsolete = fixture.Loading;
-                    fixture.Call("EndStageLoading");
-                    fixture.Set("_token", replacementToken);
-                    fixture.Call("BeginStageLoading", "stage-loading-replacement", 0f);
-                    var replacement = fixture.Loading;
-                    fixture.Call("HandleStageLoadFailure", new InvalidOperationException("late resource fixture"), null, obsolete, oldToken);
-                    fixture.Check(ReferenceEquals(replacement, fixture.Loading) && !replacement.IsDisposed &&
-                        (eStageRunState)fixture.Get("_currentState") == eStageRunState.Running,
-                        "late resource failure cannot close or stop a newer stage scope");
-                    var ignored = (Cysharp.Threading.Tasks.UniTask)fixture.Call("PrepareStageBackground", Definitions.Definition(fixture.Previous), obsolete, oldToken);
-                    fixture.Check(ignored.GetAwaiter().IsCompleted && ReferenceEquals(replacement, fixture.Loading),
-                        "obsolete resource completion cannot prepare or close the replacement stage");
-                    fixture.Set("_token", null);
-                }
+                fade.SetClear();
+                fixture.UseStageBackground(fade);
+                var destination = StageParser.MakeStage(eStageType.Main, 2);
+                var late = fixture.HoldRequiredResources(destination);
+                fixture.Check((bool)fixture.Call("TransitionStage", destination, 0f, true), "automatic transition accepts a pending resource request");
+                var obsolete = fixture.Loading;
+                fixture.Call("EndStageLoading");
+                fixture.Call("BeginStageLoading", "stage-loading-replacement", 0f, false);
+                var replacement = fixture.Loading;
+                fixture.Set("_currentState", eStageRunState.Running);
+                late.TrySetException(new InvalidOperationException("late resource fixture"));
+                yield return null;
+                yield return null;
+                fixture.Refresh();
+                fixture.Check(obsolete.IsDisposed && obsolete.BattlefieldOnly && ReferenceEquals(replacement, fixture.Loading) &&
+                    !replacement.IsDisposed && !UIManager.Instance.GameplayInputBlocked &&
+                    (eStageRunState)fixture.Get("_currentState") == eStageRunState.Running,
+                    "late resource failure cannot open an error or close or stop a newer stage scope");
 
                 fixture.Prepare(fixture.Main);
                 fixture.Set("_huntInFlight", true);
@@ -213,7 +217,7 @@ namespace KingdomIdle.Balance
                 };
                 fixture.RememberState();
                 MainWaveProgression.ReceiveServerState(true);
-                fixture.Manager.BeginStage(fixture.Main);
+                fixture.Manager.BeginStage(fixture.Main, null);
                 fixture.Check(fixture.Transport.Function == "OnCompleteMainWave" && fixture.Loading?.Operation == "main-completion-recovery",
                     "main scene entry resumes the exact saved completion before starting a battle");
                 yield return Checkpoint(fixture, "login-main-completion-recovery");
@@ -224,7 +228,7 @@ namespace KingdomIdle.Balance
                 MainWaveProgression.ReceiveServerState(false);
 
                 fixture.Prepare(fixture.Dungeon);
-                fixture.Manager.BeginStage(fixture.Main);
+                fixture.Manager.BeginStage(fixture.Main, null);
                 fixture.Check(fixture.Transport.Function == "OnExitDungeon" && fixture.Loading?.Operation == "dungeon-exit",
                     "main scene entry exits the saved unfinished dungeon before returning to main");
                 yield return Checkpoint(fixture, "login-dungeon-recovery");
@@ -234,14 +238,24 @@ namespace KingdomIdle.Balance
 
                 fixture.Prepare(fixture.Main);
                 var destination = StageParser.MakeStage(eStageType.Main, 2);
+                var fade = fixture.CreateFade();
+                fixture.UseStageBackground(fade);
                 var resources = fixture.HoldRequiredResources(destination);
-                fixture.Check((bool)fixture.Call("TransitionStage", destination, 0f), "resource-group transition enters the real LoadManager path");
+                fixture.Call("BeginStageLoading", "prior-settlement", 0f, true);
+                var prior = fixture.Loading;
+                yield return Checkpoint(fixture, "prior-settlement");
+                float start = Time.realtimeSinceStartup;
+                fixture.Check((bool)fixture.Call("TransitionStage", destination, 0f, false), "resource-group transition enters the real LoadManager path");
                 fixture.Check(fixture.Loading != null && !resources.Task.GetAwaiter().IsCompleted,
                     "required monster resources remain pending in the production stage resource cache");
-                yield return Checkpoint(fixture, "stage-required-resources");
+                fixture.Refresh();
+                fixture.Check(prior.IsDisposed && !fixture.Overlay.gameObject.activeSelf &&
+                    fixture.Loading.Operation == "stage-resources" && !fixture.Loading.BattlefieldOnly,
+                    "resource grace resets prior server wait while manual movement retains menu presentation");
+                yield return Checkpoint(fixture, "stage-required-resources", start + .7f);
+                fixture.Check(fade.IsDark && GameplayLoading.HasVisibleScope(true), "manual loading remains visible behind an open menu");
                 resources.TrySetException(new InvalidOperationException("stage acceptance required resource unavailable"));
-                yield return null;
-                fixture.CheckEnded("required resource failure releases loading through the real LoadStage failure callback");
+                yield return fixture.CheckBattlefieldFailure(fade, "required resource failure");
                 fixture.Check(fixture.Transport.Unexpected == 0 && LocalProgression.AccountKey == null &&
                     LocalProgression.AccountGeneration == fixture.AccountGeneration,
                     "additional evidence opens no account, sends no external HTTP and writes no progression file");
@@ -458,15 +472,15 @@ namespace KingdomIdle.Balance
             finally { client.SetValue(null, previousClient); Time.timeScale = previousTime; }
         }
 
-        private static Fixture CreateFixture(bool activeNetwork = false)
+        internal static Fixture CreateFixture(bool activeNetwork = false)
         {
             if (!Application.isPlaying || LocalProgression.IsReady || NetworkManager.Instance != null || UserManager.Instance != null ||
                 StageManager.Instance != null || UIManager.Instance != null || MonsterSpawner.Instance != null || LoadManager.Instance != null ||
                 CameraFade.Instance != null || UnityEngine.Object.FindFirstObjectByType<StageBackgroundController>() != null)
                 throw new InvalidOperationException("Stage loading acceptance requires empty signed-out PlayMode.");
             var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
-            if (catalog == null || catalog.overlayGameplayLoading == null)
-                throw new InvalidOperationException("Stage loading acceptance requires the production circular overlay catalog reference.");
+            if (catalog == null || !catalog.overlayGameplayLoading || !catalog.overlayLoading || !catalog.popupLoadingError)
+                throw new InvalidOperationException("Stage loading acceptance requires both loading overlays and the error popup.");
             return new Fixture(catalog, activeNetwork);
         }
 
@@ -476,7 +490,8 @@ namespace KingdomIdle.Balance
             float until = Mathf.Max(Time.realtimeSinceStartup, notBefore) + GameplayLoading.DelaySeconds + .05f;
             while (Time.realtimeSinceStartup < until) { fixture.Refresh(); yield return null; }
             fixture.Refresh();
-            fixture.Check(GameplayLoading.IsVisible && fixture.Overlay.gameObject.activeSelf, name + " displays the real circular overlay after the delay");
+            fixture.Check(GameplayLoading.IsVisible && fixture.Overlay.gameObject.activeSelf && fixture.Overlay.IsShowingIndicator,
+                name + " displays the real circular overlay after the delay");
             _continue = false;
             WaitingForCapture = true;
             while (PauseAtCheckpoints && !_continue) { fixture.Refresh(); yield return null; }
@@ -487,7 +502,7 @@ namespace KingdomIdle.Balance
         private static FieldInfo Field(Type type, string name) => type.GetField(name, Flags) ?? throw new MissingFieldException(type.Name, name);
         private static object Invoke(Type type, object target, string name, params object[] args) => type.GetMethod(name, Flags).Invoke(target, args);
 
-        private sealed class Fixture : IDisposable
+        internal sealed class Fixture : IDisposable
         {
             public readonly List<string> Checks = new();
             public readonly long AccountGeneration = LocalProgression.AccountGeneration;
@@ -510,7 +525,9 @@ namespace KingdomIdle.Balance
             private readonly NetworkManager _network;
             private readonly MonsterSpawner _spawner;
             private readonly UIManager _ui;
+            private readonly UIViewCatalog _catalog;
             private LoadManager _loader;
+            private GameObject _camera;
             private CancellationTokenSource _resourceToken;
             private UniTaskCompletionSource _resourceSource;
             private string _before;
@@ -537,7 +554,10 @@ namespace KingdomIdle.Balance
                 _canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
                 var scaler = _canvas.GetComponent<CanvasScaler>(); scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = new Vector2(1080, 1920); scaler.matchWidthOrHeight = .5f;
-                Field(typeof(UIManager), "catalog").SetValue(_ui, catalog);
+                // 비활성 검사 호스트에서는 토스트의 숨김 코루틴을 실행할 수 없다.
+                _catalog = UnityEngine.Object.Instantiate(catalog);
+                _catalog.overlayToast = null;
+                Field(typeof(UIManager), "catalog").SetValue(_ui, _catalog);
                 Field(typeof(UIManager), "layerOverlays").SetValue(_ui, (RectTransform)_canvas.transform);
                 Invoke(typeof(UIManager), _ui, "BuildOverlays");
                 Overlay = _canvas.GetComponentInChildren<GameplayLoadingOverlayView>(true);
@@ -575,11 +595,43 @@ namespace KingdomIdle.Balance
                 _before = JsonConvert.SerializeObject(state); Time.timeScale = 1f; Refresh();
             }
 
+            public CameraFade CreateFade()
+            {
+                _camera = new GameObject("StageAcceptanceCamera", typeof(Camera), typeof(CameraFade));
+                return _camera.GetComponent<CameraFade>();
+            }
+
+            public void UseStageBackground(CameraFade fade)
+            {
+                var database = UnityEditor.AssetDatabase.LoadAssetAtPath<StageDatabaseSO>("Assets/_Project/Resources/StageDatabaseSO.asset");
+                Check(database != null, "local stage definitions are available for background preparation");
+                Set("_stageDatabaseSO", database);
+                Set("_provider", new StageDefinitionProvider(database));
+                fade.gameObject.AddComponent<StageBackgroundController>();
+            }
+
+            public IEnumerator CheckBattlefieldFailure(CameraFade fade, string reason)
+            {
+                float deadline = Time.realtimeSinceStartup + 3f;
+                while (Loading != null && Time.realtimeSinceStartup < deadline) yield return null;
+                CheckEnded(reason + " releases the stage scope without changing progression");
+                var error = _canvas.GetComponentInChildren<LoadingErrorPopupView>();
+                _ui.RequestBack();
+                Check(fade.IsDark && _ui.Loading.Current == null && _ui.GameplayInputBlocked &&
+                    error != null && error.gameObject.activeInHierarchy && error.confirm.IsInteractable() &&
+                    (eStageRunState)Get("_currentState") == eStageRunState.None,
+                    reason + " leaves the battlefield dark and keeps the recovery button available after back");
+                _ui.Loading.Cancel();
+            }
+
             public UniTaskCompletionSource HoldRequiredResources(eStage target)
             {
-                _loader = _owner.AddComponent<LoadManager>(); LoadManager.Instance = _loader;
-                _resourceToken = new CancellationTokenSource();
-                Field(typeof(LoadManager), "_loadStageToken").SetValue(_loader, _resourceToken);
+                if (_loader == null)
+                {
+                    _loader = _owner.AddComponent<LoadManager>(); LoadManager.Instance = _loader;
+                    _resourceToken = new CancellationTokenSource();
+                    Field(typeof(LoadManager), "_loadStageToken").SetValue(_loader, _resourceToken);
+                }
                 var cacheType = typeof(LoadManager).GetNestedType("StageResourceCache", BindingFlags.NonPublic);
                 object cache = Activator.CreateInstance(cacheType, true);
                 _resourceSource = new UniTaskCompletionSource();
@@ -611,13 +663,16 @@ namespace KingdomIdle.Balance
 
             public void Dispose()
             {
+                _ui.Loading?.Dispose();
                 Call("EndStageLoading"); Transport.Discard(); GameplayLoading.Reset();
                 CancelStageToken();
                 _resourceSource?.TrySetCanceled();
                 _resourceToken?.Cancel(); _resourceToken?.Dispose();
                 if (_loader != null) Field(typeof(LoadManager), "_loadStageToken").SetValue(_loader, null);
+                if (_camera != null) UnityEngine.Object.DestroyImmediate(_camera);
                 if (_networkOwner != _owner) UnityEngine.Object.DestroyImmediate(_networkOwner);
                 UnityEngine.Object.DestroyImmediate(_canvas); UnityEngine.Object.DestroyImmediate(_owner);
+                UnityEngine.Object.DestroyImmediate(_catalog);
                 NetworkManager.Instance = null; UserManager.Instance = null; StageManager.Instance = null; LoadManager.Instance = null;
                 typeof(UIManager).GetProperty("Instance").SetValue(null, null);
                 Field(typeof(LocalProgression), "_state").SetValue(null, _state);
@@ -634,7 +689,7 @@ namespace KingdomIdle.Balance
                 1, Array.Empty<StageMonsterEntry>(), null, nextDifficultyId: id == eStage.GoldDungeon1_1 ? eStage.GoldDungeon2_1 : null);
         }
 
-        private sealed class IsolatedHttp : ITransportPlugin
+        internal sealed class IsolatedHttp : ITransportPlugin
         {
             public bool IsInitialized => true;
             public int Unexpected;

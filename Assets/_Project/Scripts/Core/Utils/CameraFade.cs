@@ -16,6 +16,7 @@ namespace Scripts.Core.Utils
         private SpriteRenderer _fadeRenderer;
         private float _alpha;
         private bool _fading;
+        private Action _onCancelled;
         private Camera _cam;
 
         private void Awake()
@@ -32,6 +33,8 @@ namespace Scripts.Core.Utils
             go.transform.SetParent(transform);
 
             _fadeRenderer = go.AddComponent<SpriteRenderer>();
+            // 레이어가 정렬 순서보다 우선하므로 몸체와 투사체까지 덮는 전투 최상단에 둔다.
+            _fadeRenderer.sortingLayerName = "CombatVFX";
             _fadeRenderer.sortingOrder = 30000;
 
             var tex = new Texture2D(1, 1);
@@ -71,47 +74,63 @@ namespace Scripts.Core.Utils
             HpBarManager.Instance?.SetBattlefieldOpacity(1f - _alpha);
         }
 
+        internal int Revision { get; private set; }
+
+        private void CancelFade()
+        {
+            Revision++;
+            StopAllCoroutines();
+            _fading = false;
+            var cancelled = _onCancelled;
+            _onCancelled = null;
+            cancelled?.Invoke();
+        }
+
+        private void OnDisable() => CancelFade();
+
         public bool IsFading => _fading;
         public bool IsDark => _alpha >= 1f;
 
         public void SetDark()
         {
+            CancelFade();
             _alpha = 1f;
             ApplyAlpha();
         }
 
         public void SetClear()
         {
+            CancelFade();
             _alpha = 0f;
             ApplyAlpha();
         }
 
         public void FadeOut(float duration, Action onComplete = null)
         {
-            StopAllCoroutines();
+            CancelFade();
             StartCoroutine(FadeRoutine(_alpha, 1f, duration, onComplete));
         }
 
         public void FadeIn(float duration, Action onComplete = null)
         {
-            StopAllCoroutines();
+            CancelFade();
             StartCoroutine(FadeRoutine(1f, 0f, duration, onComplete));
         }
 
-        public void FadeOutIn(float outDuration, float inDuration, Action onDark = null, Action onComplete = null)
+        public void FadeOutIn(float outDuration, float inDuration, Action onDark = null, Action onComplete = null, Action onCancelled = null)
         {
-            StopAllCoroutines();
+            CancelFade();
+            _onCancelled = onCancelled;
             StartCoroutine(FadeOutInRoutine(outDuration, inDuration, onDark, onComplete));
         }
 
         private IEnumerator FadeRoutine(float from, float to, float duration, Action onComplete)
         {
             _fading = true;
-            float t = 0f;
-            while (t < duration)
+            float start = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - start < duration)
             {
-                t += Time.unscaledDeltaTime;
-                _alpha = Mathf.Lerp(from, to, t / duration);
+                _alpha = Mathf.Lerp(from, to, (Time.realtimeSinceStartup - start) / duration);
                 ApplyAlpha();
                 yield return null;
             }
@@ -136,7 +155,9 @@ namespace Scripts.Core.Utils
             _alpha = 1f;
             ApplyAlpha();
 
+            int revision = Revision;
             onDark?.Invoke();
+            if (revision != Revision) yield break;
 
             t = 0f;
             while (t < inDur)
@@ -150,6 +171,7 @@ namespace Scripts.Core.Utils
             ApplyAlpha();
 
             _fading = false;
+            _onCancelled = null;
             onComplete?.Invoke();
         }
 

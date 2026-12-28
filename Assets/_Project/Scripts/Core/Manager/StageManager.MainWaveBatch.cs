@@ -19,7 +19,8 @@ namespace Scripts.Core.Manager
         private bool _mainBatchClearAccepted, _mainBatchAdvanceStarted, _mainBatchShowResult, _mainBatchRollback;
         private float _mainBatchPresentAfter;
         private bool _repeatSetEnded, _repeatFadeActive;
-        private bool _pauseForRepeat, _pauseForOffline;
+        private bool _pauseForRepeat, _pauseForOffline, _pauseForBossIntro;
+        private bool MainBattlePaused => _pauseForRepeat || _pauseForOffline || _pauseForStage || _pauseForBossIntro;
         private float _beforeMainPause;
         private eStage? _bossAfterRepeat;
         internal bool IsMainWaveBatchActive => _currentSession?.UsesMainWaveBatch == true;
@@ -66,7 +67,7 @@ namespace Scripts.Core.Manager
         {
             if (this == null || _currentSession?.UsesMainWaveBatch != true) return;
             _mainBatchRollback = true;
-            Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForStage, true);
         }
 
         private void PumpMainWaveBatch()
@@ -82,7 +83,7 @@ namespace Scripts.Core.Manager
                 _mainBatchRollback = false;
                 _defeatPopupActive = false;
                 OnDefeatPopupHide?.Invoke();
-                if (!TransitionStage((eStage)LocalProgression.State.MainStage))
+                if (!TransitionStage((eStage)LocalProgression.State.MainStage, automatic: true))
                     StopMainSettlement("확정된 메인 위치를 열지 못했습니다. 재접속해 주세요.");
                 return;
             }
@@ -129,9 +130,10 @@ namespace Scripts.Core.Manager
             if (sameOrdinaryField)
             {
                 SetCurrentStage(next);
-                StartPreparedStage(nextDefinition, speculative: !_mainBatchClearAccepted);
+                if (StartPreparedStage(nextDefinition, speculative: !_mainBatchClearAccepted) == null)
+                    FailStageEntry("다음 웨이브를 준비하지 못했습니다.");
             }
-            else if (!TransitionStage(next, _mainBatchPresentAfter))
+            else if (!TransitionStage(next, _mainBatchPresentAfter, automatic: true))
                 StopMainSettlement("확정된 메인 위치를 열지 못했습니다. 재접속해 주세요.");
         }
 
@@ -163,25 +165,34 @@ namespace Scripts.Core.Manager
                 ReferenceEquals(NetworkManager.Instance, network) &&
                 (network == null || network.AccountGeneration == networkGeneration);
 
+            var fade = CameraFade.Instance;
             _repeatFadeActive = true;
+            void CancelSet()
+            {
+                if (this != null && _currentSession == session && ReferenceEquals(_token, token)) EndRepeatFade();
+            }
             void RebuildSet()
             {
-                if (!IsCurrent()) return;
+                if (!IsCurrent()) { CancelSet(); return; }
                 PauseMainBattle(ref _pauseForRepeat, true);
                 RestorePartyFormation();
                 if (session.RestartHunt(StageActionSequenceFactory.Create(session, _locationSO)))
                     session.Tick(0f, 0f);
+                if (session.RemainingMonsterCount == 0 && (_currentSession == null || IsCurrent()))
+                {
+                    if (fade != null) fade.SetDark();
+                    FailStageEntry("반복 사냥의 몬스터를 배치하지 못했습니다.");
+                }
             }
             void ResumeBattle()
             {
-                if (!IsCurrent() || !_repeatFadeActive) return;
+                if (!IsCurrent() || !_repeatFadeActive) { CancelSet(); return; }
                 EndRepeatFade();
                 _currentState = eStageRunState.Running;
                 OnWaveChanged?.Invoke(_currentStageNumber, _currentWaveNumber, false);
                 RubyProgression.OnWaveCleared(session.Definition);
             }
-            var fade = CameraFade.Instance;
-            if (fade != null) fade.FadeOutIn(RepeatFadeOutSeconds, RepeatFadeInSeconds, RebuildSet, ResumeBattle);
+            if (fade != null) fade.FadeOutIn(RepeatFadeOutSeconds, RepeatFadeInSeconds, RebuildSet, ResumeBattle, CancelSet);
             else { RebuildSet(); ResumeBattle(); }
         }
 
@@ -193,13 +204,14 @@ namespace Scripts.Core.Manager
         }
 
         internal void PauseMainBattleForOfflineClaim(bool paused) => PauseMainBattle(ref _pauseForOffline, paused);
+        private void PauseMainBattleForBossIntro(bool paused) => PauseMainBattle(ref _pauseForBossIntro, paused);
 
         private void PauseMainBattle(ref bool owner, bool paused)
         {
             if (owner == paused) return;
-            bool wasPaused = _pauseForRepeat || _pauseForOffline;
+            bool wasPaused = MainBattlePaused;
             owner = paused;
-            bool isPaused = _pauseForRepeat || _pauseForOffline;
+            bool isPaused = MainBattlePaused;
             if (!wasPaused && isPaused)
             {
                 _beforeMainPause = Time.timeScale;

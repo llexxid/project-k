@@ -105,6 +105,7 @@ namespace KingdomIdle.UGUI.Editor
 
             catalog.overlayLoading = Load($"{p}/Overlays/Overlay_Loading.prefab");
             catalog.overlayGameplayLoading = Load(GameplayLoadingPreparation.PrefabPath);
+            catalog.popupLoadingError = Load(GameplayLoadingPreparation.ErrorPath);
             catalog.overlayToast = Load($"{p}/Overlays/Overlay_Toast.prefab");
             catalog.overlaySettings = Load($"{p}/Overlays/Overlay_Settings.prefab");
 

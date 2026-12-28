@@ -23,7 +23,8 @@ public partial class Player
 
     private void LateUpdate()
     {
-        if (!Combatant.Health.IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
+        if (Scripts.Core.Manager.StageManager.Instance?.BattleHeld != true &&
+            !Combatant.Health.IsDead && !IsInAttackAnimation && !playerOrder.IsAbort && (Combatant.Effects.Restrictions & ControlRestriction.Move) == 0)
         {
             Vector2 feet = VfxFootPosition;
             Vector2 delta = CombatMotion.Clamp(feet + CombatMotion.Separate(this, feet, CombatMotion.PlayerRadius, 1.2f)) - feet;

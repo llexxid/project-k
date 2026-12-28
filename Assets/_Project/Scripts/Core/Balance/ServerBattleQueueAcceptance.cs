@@ -351,6 +351,8 @@ namespace KingdomIdle.Balance
 
         public static object Run()
         {
+            if (NetworkManager.Instance != null || StageManager.Instance != null || UserManager.Instance != null || LocalProgression.IsReady)
+                throw new InvalidOperationException("Battle queue acceptance requires an empty signed-out context.");
             const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
             const BindingFlags statics = BindingFlags.Static | BindingFlags.NonPublic;
             var stateField = typeof(LocalProgression).GetField("_state", statics);
@@ -558,9 +560,9 @@ namespace KingdomIdle.Balance
                         "invalid server stage projection leaves the entire state untouched");
                 }
                 Set("_huntSyncFailed", false); Set("_mainStageRequestPending", true);
-                Check(!(bool)Call("TransitionStage", Main(1, 1), 0f), "pending server movement blocks another local transition");
+                Check(!(bool)Call("TransitionStage", Main(1, 1), 0f, false), "pending server movement blocks another local transition");
                 Set("_mainStageRequestPending", false); Set("_dungeonRequestPending", true);
-                Check(!(bool)Call("TransitionStage", Main(1, 1), 0f), "pending dungeon request blocks a local main transition");
+                Check(!(bool)Call("TransitionStage", Main(1, 1), 0f, false), "pending dungeon request blocks a local main transition");
                 Set("_dungeonRequestPending", false); Set("_currentSession", null); Empty();
 
                 const string mainRun = "1234567890abcdef1234567890abcdef";
@@ -734,20 +736,23 @@ namespace KingdomIdle.Balance
                 MainWaveProgression.ReceiveServerState(false);
                 Empty();
 
-                var automaticMethod = typeof(StageManager).GetMethod("IsAutomaticMainClearTransition", statics);
-                var fadeMethod = typeof(StageManager).GetMethod("StageFadeOutSeconds", statics);
-                bool automaticFade = (bool)automaticMethod.Invoke(null, new object[] { Definition(Main(1, 2)), Definition(Main(1, 3)), 100f });
+                var mainSource = Definition(Main(1, 2));
+                var boss = new StageDefinition(Main(2, 11), eStageFlowType.BossChallenge,
+                    eEnvironmentId.MainField2, 1, Array.Empty<StageMonsterEntry>(), null);
+                var gold = Definition(eStage.GoldDungeon1_1);
+                Check(!StageManager.ChangesContent(null, mainSource) &&
+                    !StageManager.ChangesContent(mainSource, Definition(Main(1, 3))) &&
+                    !StageManager.ChangesContent(mainSource, boss) &&
+                    !StageManager.ChangesContent(gold, Definition(eStage.GoldDungeon2_1)),
+                    "first entry, chapter, resource, battle rule and difficulty changes do not request another full cover");
+                Check(StageManager.ChangesContent(mainSource, gold) && StageManager.ChangesContent(gold, mainSource) &&
+                    StageManager.ChangesContent(gold, Definition(eStage.RubyDungeon1_1)),
+                    "content type alone selects full cover, including two synthetic non-main definitions");
+                float Seconds(string name) => (float)typeof(StageManager).GetField(name, statics).GetRawConstantValue();
+                Check(Seconds("MainWaveClearHoldSeconds") == .9f && Seconds("StageFadeSeconds") == .3f &&
+                    Seconds("BlackScreenGrace") == .4f && Seconds("RepeatFadeOutSeconds") == .3f &&
+                    Seconds("RepeatFadeInSeconds") == .2f, "clear hold and repeat fades remain separate from battlefield fade and grace");
                 Set("_currentSession", null);
-                Check(automaticFade && (float)fadeMethod.Invoke(null, new object[] { Main(1, 2), Definition(Main(1, 3)), automaticFade }) == .1f,
-                    "captured automatic-clear context keeps its short same-resource fade after source session teardown or hold");
-                Check(!(bool)automaticMethod.Invoke(null, new object[] { Definition(Main(1, 2)), Definition(Main(1, 3)), 0f }) &&
-                    (float)fadeMethod.Invoke(null, new object[] { Main(1, 2), Definition(Main(1, 3)), false }) == .3f,
-                    "manual same-resource movement keeps the previous fade duration");
-                Check((float)fadeMethod.Invoke(null, new object[] { Main(1, 11), Definition(Main(2, 1)), true }) == .4f &&
-                    (float)fadeMethod.Invoke(null, new object[] { (eStage)dungeon, Definition((eStage)dungeon), true }) == .3f,
-                    "resource changes and dungeon transitions retain their previous fades");
-                float clearHold = (float)typeof(StageManager).GetField("MainWaveClearHoldSeconds", statics).GetRawConstantValue();
-                Check(Math.Abs(clearHold + .1f - 1f) < .0001f, "automatic main hold and short fade preserve an approximately one-second minimum");
                 var originalToken = (CancellationTokenSource)Get("_token");
                 using (var heldToken = new CancellationTokenSource())
                 using (var replacementToken = new CancellationTokenSource())
@@ -777,10 +782,8 @@ namespace KingdomIdle.Balance
                 Set("_huntInFlight", true); Set("_onHuntsSettled", (Action<bool>)(_ => callbacks++));
                 Set("_dungeonRequestPending", true); Set("_retryDungeon", (Action)(() => callbacks++));
                 Set("_mainStageRequestPending", true);
-                // Block scene loading; only BeginStage's fresh-session reset is under test.
-                Set("_currentState", eStageRunState.Transitioning);
-                fixture.ActiveDungeon = null;
-                manager.BeginStage((eStage)main);
+                // BeginStage now enters the destination even when the previous state was Transitioning.
+                Call("ResetHuntTransport");
                 Check(Count() == 0 && buffer.Count == 0 && saturated.Count == 0 && !(bool)Get("_huntInFlight") && !(bool)Get("_huntSyncFailed"),
                     "fresh begin clears old queue, buffers, saturation and failure state");
                 Check(Get("_onHuntsSettled") == null && Get("_retryDungeon") == null && !(bool)Get("_dungeonRequestPending") &&
