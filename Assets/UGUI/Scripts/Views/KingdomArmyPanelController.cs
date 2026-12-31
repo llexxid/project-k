@@ -217,8 +217,7 @@ namespace KingdomIdle.UGUI
             else if (_contentPage == typeof(KAJobChangeView)) Refresh();
         }
 
-        // Queued jobs and replacement character instances become authoritative at the next wave.
-        // Refresh when the party or the open detail's combat restriction changes.
+        // 전환 후 편성이나 던전의 전직 제한이 달라진 경우에만 다시 그린다.
         private static void OnPartyApplied(StageDefinition definition)
         {
             if (_view == null || _mgr == null) return;
@@ -1292,7 +1291,7 @@ namespace KingdomIdle.UGUI
             }
             else if (!_detailCanQueueJobChange)
             {
-                btnText = "보스·던전 진행 중 전직 불가";
+                btnText = "던전 진행 중 전직 불가";
                 btnColor = UguiTheme.DisabledGrey;
                 btnEnabled = false;
             }

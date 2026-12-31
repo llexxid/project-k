@@ -192,7 +192,12 @@ namespace KingdomIdle.UGUI.Editor
                     "queued single claim blocks duplicate row clicks without transmitting early");
                 var single = Send();
                 var singleTarget = single.Commands.Single().QuestClaim.Targets.Single();
+                var cover = ui.Loading.BeginTransition(immediate: true);
                 Resolve(single, new() { Target(singleTarget, Dto.EconomyCommandStatus.Applied, Reward(eCurrency.Gold, 123)) }, Board(goldClaimed: true), 123, 30);
+                ui.RequestBack();
+                Check(cover.IsCurrent && !initialPopup.closeButton.IsInteractable() && Popups().Single() == initialPopup,
+                    "full loading protects the pending quest result from back and button input during confirmation");
+                cover.Cancel();
                 Check(Popups().Single() == initialPopup && Slot(initialPopup).quantity.text == NumberNotation.Format(123),
                     "a confirmed dynamic gold amount updates the existing popup");
                 Click(initialPopup.closeButton);

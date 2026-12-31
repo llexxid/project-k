@@ -37,12 +37,12 @@ namespace Core.Stage.Action
             return new StageActionSequence(context, tasks);
         }
 
-        /// <summary>현재 스테이지 데이터에 보스 단계로 지정된 몬스터가 있는지 확인한다.</summary>
+        /// <summary>실제 스폰과 같은 기준으로 보스가 배치되는지 확인한다.</summary>
         private static bool HasBossSpawnEntry(StageDefinition definition)
         {
             foreach (StageMonsterEntry entry in definition.MonsterEntries)
             {
-                if (entry.SpawnPhase == eMonsterSpawnPhase.Boss && entry.Count > 0)
+                if (entry.IsBoss && entry.Count > 0)
                     return true;
             }
 

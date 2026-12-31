@@ -9,14 +9,14 @@ namespace Reincarnation
 {
     /// <summary>
     /// 환생은 서버(OnReincarnation)가 즉시 판정·적용한다. 클라이언트는 요청을 보내고 응답의 환생 상태·현재 스테이지·골드 강화·재화를
-    /// 플레이어 상태에 그대로 쓴 뒤 1-1로 전환한다. 로컬 조건 검사는 안내용이고 최종 판정은 서버다.
+    /// 플레이어 상태에 그대로 쓴 뒤 서버가 확정한 시작 지점으로 전환한다. 로컬 조건 검사는 안내용이고 최종 판정은 서버다.
     /// </summary>
     public class ReincarnationService
     {
         public event Action<ReincarnationState> ReincarnationStateChanged;
         /// <summary>서버 응답 처리 결과. ok=true면 message는 성공 안내, false면 거절·실패 문구다.</summary>
         public event Action<bool, string> OnReincarnationCompleted;
-        private bool _isBusy, _battlePaused;
+        private bool _isBusy;
         private string _requestId;
         private long _requestGeneration = -1;
         private StageManager _pausedStage;
@@ -67,7 +67,7 @@ namespace Reincarnation
             if (network == null || !network.IsGameDataReady) return ReincarnationExecutionResult.StorageUnavailable;
             _requestGeneration = LocalProgression.AccountGeneration;
             _isBusy = true;
-            _battlePaused = false;
+            _pausedStage = null;
             long generation = _requestGeneration;
             bool flushFailed = false;
             var manager = StageManager.Instance;
@@ -84,8 +84,7 @@ namespace Reincarnation
                 }
                 // 정산 후에도 새 처치가 생기지 않게 환생 결과를 받을 때까지 전투를 멈춘다.
                 _pausedStage = manager;
-                _battlePaused = true;
-                manager.PauseForRealm(true);
+                manager.PauseMainBattleForReincarnation(true);
                 var request = new OnReincarnationRequestDTO();
                 if (LocalProgression.State.Realm != null)
                 {
@@ -217,12 +216,12 @@ namespace Reincarnation
         private void FinishRequest()
         {
             _isBusy = false;
-            if (_battlePaused && _pausedStage != null && _requestGeneration == LocalProgression.AccountGeneration) _pausedStage.PauseForRealm(false);
+            if (_pausedStage != null && _requestGeneration == LocalProgression.AccountGeneration)
+                _pausedStage.PauseMainBattleForReincarnation(false);
             _pausedStage = null;
-            _battlePaused = false;
         }
 
-        /// <summary>플레이어 상태의 메인 스테이지가 현재 전투와 다르면 그 스테이지로 전환한다(환생 뒤 1-1).</summary>
+        /// <summary>플레이어 상태의 메인 스테이지가 현재 전투와 다르면 그 스테이지로 전환한다.</summary>
         private static void MoveToServerStage()
         {
             var manager = StageManager.Instance;

@@ -97,11 +97,7 @@ namespace KingdomIdle.UGUI
             return true;
         }
 
-        private static void Exit()
-        {
-            StageManager.Instance?.ReturnToMainStage();
-            Hide();
-        }
+        private static void Exit() => StageManager.Instance?.ReturnToMainStage();
 
         private static void SetAutoAdvance(bool enabled)
         {
@@ -109,7 +105,7 @@ namespace KingdomIdle.UGUI
             if (stage != null) stage.AutoAdvanceDungeon = enabled && stage.CanAdvanceDungeonResult;
         }
 
-        // Keep actions available if the server rejects entry. StageEntered dismisses the result on success.
+        // 입장 거절 시 다시 선택할 수 있도록 다음 전장 배치가 성공할 때까지 결과창을 유지한다.
         private static void Next() => StageManager.Instance?.ContinueDungeon();
         private static void Retry() => StageManager.Instance?.RestartDungeon();
 

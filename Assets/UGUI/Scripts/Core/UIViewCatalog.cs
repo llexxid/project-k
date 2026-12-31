@@ -120,6 +120,7 @@ namespace KingdomIdle.UGUI
         [Header("Overlays")]
         public GameObject overlayLoading;
         public GameObject overlayGameplayLoading;
+        public GameObject popupLoadingError;
         public GameObject overlayToast;
         public GameObject overlaySettings;
         public GameObject overlayFeatureGuide; // TutorialManager가 소유하는 공통 기능 안내 View

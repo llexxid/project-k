@@ -1,6 +1,8 @@
+using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using KingdomIdle.UGUI;
+using Scripts.Core;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
@@ -20,18 +22,18 @@ namespace KingdomIdle.Combat
         private int _sequence;
         internal static async UniTask PrepareAsync(CancellationToken cancellationToken)
         {
-            if (_instance != null) return;
+            if (_instance != null)
+            {
+                RequirePalette(_instance._palette);
+                return;
+            }
             var handle = Addressables.LoadAssetAsync<CombatAudioPalette>(nameof(CombatAudioPalette));
             bool adopted = false;
             try
             {
-                var palette = await handle.Task;
+                var palette = await handle.WithCancellation(cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (palette == null)
-                {
-                    Debug.LogWarning("[CombatAudio] The shared combat palette could not be loaded.");
-                    return;
-                }
+                RequirePalette(palette);
                 _instance = new GameObject(nameof(CombatAudio)).AddComponent<CombatAudio>();
                 _instance._palette = palette;
                 _instance._paletteHandle = handle;
@@ -43,6 +45,13 @@ namespace KingdomIdle.Combat
                 if (!adopted && handle.IsValid()) Addressables.Release(handle);
             }
         }
+        internal static void RequirePalette(CombatAudioPalette palette)
+        {
+            if (palette == null) throw new InvalidOperationException("Missing combat audio palette.");
+            foreach (CombatSoundCue cue in Enum.GetValues(typeof(CombatSoundCue)))
+                SFXManager.RequireClip(palette.Clip(cue), cue.ToString());
+        }
+
         private void Awake()
         {
             for(int i=0;i<_voices.Length;i++)

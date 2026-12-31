@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || LOBBY_DEVICE_QA
+#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -16,7 +16,6 @@ namespace KingdomIdle.Balance
 {
     public static class OfflineRewardAdAcceptance
     {
-#if UNITY_EDITOR
         /// <summary>빈 씬 PlayMode에서 계정·파일·광고를 열지 않고 실제 지급 실패/조회/팝업 경로를 검사한다.</summary>
         public static Dictionary<string, object> RunFailureRecovery()
         {
@@ -50,6 +49,7 @@ namespace KingdomIdle.Balance
             }
             var owner = new GameObject("OfflineFailureRecovery_Managers"); owner.SetActive(false);
             GameObject canvas = null;
+            UIViewCatalog testCatalog = null;
             RewardStatus completed = RewardStatus.NotReady;
             int completedCount = 0;
             void Completed(OfflineRewardClaimResult result, RewardStatus status, string message) { completed = status; completedCount++; }
@@ -71,7 +71,10 @@ namespace KingdomIdle.Balance
                 var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
                 Check(catalog != null && catalog.popupOfflineReward != null && catalog.popupRewardInfo != null && catalog.itemRewardSlot != null,
                     "실제 오프라인·보상 팝업 카탈로그 참조가 연결됨");
-                Field(typeof(UIManager), "catalog").SetValue(host, catalog);
+                // 비활성 검사 호스트에서는 토스트의 숨김 코루틴을 실행할 수 없다.
+                testCatalog = UnityEngine.Object.Instantiate(catalog);
+                testCatalog.overlayToast = null;
+                Field(typeof(UIManager), "catalog").SetValue(host, testCatalog);
                 canvas = new GameObject("OfflineFailureRecovery_Canvas", typeof(RectTransform), typeof(Canvas));
                 canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
                 var popups = new GameObject("LayerPopups", typeof(RectTransform));
@@ -84,10 +87,8 @@ namespace KingdomIdle.Balance
                 Field(popupType, "_view").SetValue(null, view);
                 Field(popupType, "_choice").SetValue(null, null);
                 Field(popupType, "_resultView").SetValue(null, null);
-                var loadingRoot = new GameObject("PayoutLoading", typeof(RectTransform));
-                loadingRoot.transform.SetParent(host.layerOverlays, false);
-                var loading = loadingRoot.AddComponent<GameplayLoadingOverlayView>();
-                Field(typeof(UIManager), "_operationLoading").SetValue(host, loading);
+                typeof(UIManager).GetMethod("BuildOverlays", flags).Invoke(host, null);
+                var loading = host.layerOverlays.GetComponentInChildren<GameplayLoadingOverlayView>(true);
                 OfflineRewardManager.AdBonusCompleted += Completed;
                 var choiceType = popupType.GetNestedType("RewardChoice", BindingFlags.NonPublic);
                 object Prepare()
@@ -118,7 +119,7 @@ namespace KingdomIdle.Balance
                     object choice = Prepare(); int requests = transport.Calls;
                     Call(managerType, null, "RejectAdBonus", OfflineRewardManager.LastClaimResult, error);
                     Check(transport.Calls == requests + 1 && transport.Pending != null && OfflineRewardManager.AdBonusBusy &&
-                        loading.gameObject.activeSelf && completedCount == 0 && (bool)Field(choiceType, "Busy").GetValue(choice),
+                        loading.IsShowingIndicator && completedCount == 0 && (bool)Field(choiceType, "Busy").GetValue(choice),
                         error.Error + ": 실제 상태 조회 응답 전 지급 로딩과 중복 입력 잠금을 유지함");
                     var request = transport.Pending;
                     transport.Fail();
@@ -166,6 +167,7 @@ namespace KingdomIdle.Balance
                 Property(managerType, "AdBonusBusy").SetValue(null, savedBusy);
                 Property(managerType, "LastClaimResult").SetValue(null, savedClaim);
                 if (canvas != null) UnityEngine.Object.DestroyImmediate(canvas);
+                if (testCatalog != null) UnityEngine.Object.DestroyImmediate(testCatalog);
                 UnityEngine.Object.DestroyImmediate(owner);
                 NetworkManager.Instance = null; UserManager.Instance = null;
                 Property(typeof(UIManager), "Instance").SetValue(null, null);
@@ -207,7 +209,7 @@ namespace KingdomIdle.Balance
             public void SimplePostCall(string url, byte[] payload, Action<byte[]> success, Action<string> error) => Block();
             private void Block() { UnexpectedCalls++; throw new InvalidOperationException("HTTP fixture blocks external requests."); }
         }
-#endif
+
         public static Dictionary<string, object> Run()
         {
             if (Application.isPlaying || NetworkManager.Instance != null || UserManager.Instance != null ||
@@ -267,17 +269,15 @@ namespace KingdomIdle.Balance
                 var host = owner.AddComponent<UIManager>();
                 Property(typeof(UIManager), "Instance").SetValue(null, host);
                 Field(typeof(UIManager), "catalog").SetValue(host, testCatalog);
-                host.layerOverlays = Child<RectTransform>("LayerOverlays");
-                var loading = Child<LoadingOverlayView>("Loading");
-                loading.transform.SetParent(host.layerOverlays, false);
-                loading.lblLoading = Child<TextMeshProUGUI>("LoadingLabel");
-                loading.progressBar = Child<Slider>("LoadingProgress");
-                loading.gameObject.SetActive(false);
-                Field(typeof(UIManager), "_loading").SetValue(host, loading);
-                var operationLoading = Child<GameplayLoadingOverlayView>("PayoutLoading");
-                operationLoading.transform.SetParent(host.layerOverlays, false);
-                operationLoading.gameObject.SetActive(false);
-                Field(typeof(UIManager), "_operationLoading").SetValue(host, operationLoading);
+                var overlays = Child<RectTransform>("Overlays");
+                Field(typeof(UIManager), "layerOverlays").SetValue(host, overlays);
+                var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<UIViewCatalog>("Assets/UGUI/UIViewCatalog.asset");
+                testCatalog.overlayLoading = catalog.overlayLoading;
+                testCatalog.overlayGameplayLoading = catalog.overlayGameplayLoading;
+                testCatalog.popupLoadingError = catalog.popupLoadingError;
+                typeof(UIManager).GetMethod("BuildOverlays", flags).Invoke(host, null);
+                var loading = overlays.GetComponentInChildren<LoadingOverlayView>(true);
+                var operationLoading = overlays.GetComponentInChildren<GameplayLoadingOverlayView>(true);
                 Field(popupType, "_view").SetValue(null, view);
                 Field(popupType, "_choice").SetValue(null, null);
                 Field(popupType, "_resultView").SetValue(null, null);
@@ -318,22 +318,21 @@ namespace KingdomIdle.Balance
                 Property(managerType, "AdBonusBusy").SetValue(null, true);
                 Check(operationLoading.gameObject.activeSelf && !loading.gameObject.activeSelf,
                     "시청 완료 지급 대기는 기존 로딩 오버레이를 표시함");
-                host.SetLoading(true, "테스트 씬 로딩");
-                host.SetLoadingProgress(0.7f);
+                host.Loading.BeginTransition(immediate: true);
                 Property(managerType, "AdBonusBusy").SetValue(null, true);
                 Call(popupType, null, "CompleteChoice", oldChoice, RewardStatus.SaveFailed, null);
-                Check(loading.gameObject.activeSelf && loading.lblLoading.text == "테스트 씬 로딩" &&
+                Check(loading.gameObject.activeSelf && loading.group.alpha == 1 &&
                     (bool)Field(oldChoice.GetType(), "Earned").GetValue(oldChoice) &&
                     LocalProgression.State.Revision == beforeLoading && LocalProgression.Balance(eCurrency.Gold) == 223,
                     "지급 오류는 시청 완료와 기존 지급을 보존하고 씬 로딩을 종료하지 않음");
                 Property(managerType, "AdBonusBusy").SetValue(null, false);
-                Check(loading.gameObject.activeSelf && Mathf.Approximately(loading.progressBar.value, 0.7f),
-                    "지급 대기 종료는 진행 중인 씬 로딩과 진행률을 보존함");
-                host.SetLoading(false);
+                Check(loading.gameObject.activeSelf && loading.group.alpha == 1,
+                    "지급 대기 종료는 진행 중인 씬 로딩과 암전을 보존함");
+                host.Loading.Cancel();
                 Check(!loading.gameObject.activeSelf && !operationLoading.gameObject.activeSelf, "마지막 로딩이 끝나면 입력 차단을 해제함");
                 Property(managerType, "AdBonusBusy").SetValue(null, true);
-                host.SetLoading(true, "테스트 씬 로딩");
-                host.SetLoading(false);
+                host.Loading.BeginTransition(immediate: true);
+                host.Loading.Cancel();
                 Check(operationLoading.gameObject.activeSelf && !loading.gameObject.activeSelf,
                     "씬 로딩 완료는 진행 중인 지급 로딩을 종료하지 않음");
                 OfflineRewardPopupController.Hide();

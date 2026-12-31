@@ -67,9 +67,10 @@ namespace Scripts.Core.Manager
                 return false;
             }
             var battle = LocalProgression.State.MainBattle;
-            if (speculative && EconomyBatchProgression.SupportsMainWaveBatch && battle != null &&
+            bool validRun = battle != null && MainWaveProgression.ValidSaved(battle);
+            if (validRun && speculative && EconomyBatchProgression.SupportsMainWaveBatch &&
                 battle.Stage < (long)definition.Id) return true;
-            if (battle == null || battle.Stage != (long)definition.Id)
+            if (!validRun || battle.Stage != (long)definition.Id)
             {
                 StopMainSettlement("서버의 메인 회차를 확인하지 못했습니다. 재접속해 주세요.");
                 return false;
@@ -123,15 +124,13 @@ namespace Scripts.Core.Manager
 
         private void StopMainSettlement(string message)
         {
-            EndStageLoading();
             _huntInFlight = false;
-            _huntSyncFailed = true;
             _nextHuntSendAt = 0f;
-            FinishHuntSettlement(false);
-            Time.timeScale = 0f;
+            FailHuntSettlement();
             Debug.LogError("[MainWave] " + message);
-            KingdomIdle.UGUI.UIManager.Instance?.ShowToast(message);
-            FinishMainCompletionRecovery(false);
+            if (FinishMainCompletionRecovery(false) || _currentState == eStageRunState.Transitioning) return;
+            if (_entryTransition != null) FailStageEntry("미확정 메인 전투 정산을 확인하지 못했습니다.");
+            else KingdomIdle.UGUI.UIManager.Instance?.ShowToast(message);
         }
 
         /// <summary>로그인 복구에서 원래 완료 ID를 확인하고 전투 시작은 호출자에게 맡긴다.</summary>
@@ -155,9 +154,15 @@ namespace Scripts.Core.Manager
             _onMainCompletionRecovered = null;
             _recoveringMainCompletion = false;
             EndStageLoading();
-            if (success) Time.timeScale = _beforeMainCompletionRecovery;
+            RestoreMainCompletionSpeed();
             callback(success);
             return true;
+        }
+
+        private void RestoreMainCompletionSpeed()
+        {
+            // 실패해도 복구 대기는 여기서 끝난다. 재시도가 정지 배속을 다시 저장하지 않게 한다.
+            if (!NetworkManager.ContentStopped && Time.timeScale == 0f) Time.timeScale = _beforeMainCompletionRecovery;
         }
 
         private bool ResumePendingMainCompletion()
@@ -167,7 +172,8 @@ namespace Scripts.Core.Manager
             BeginStageLoading("main-completion-recovery");
             EndSession();
             _currentState = eStageRunState.Resolving;
-            Time.timeScale = 0f;
+            if (_onMainCompletionRecovered == null) PauseMainBattle(ref _pauseForStage, true);
+            else Time.timeScale = 0f;
             if (!MainWaveProgression.Available)
             {
                 StopMainSettlement("미확정 메인 정산을 확인할 서버 연결이 필요합니다. 재접속해 주세요.");
@@ -405,10 +411,9 @@ namespace Scripts.Core.Manager
             var user = UserManager.Instance;
             long generation = LocalProgression.AccountGeneration, networkGeneration = network != null ? network.AccountGeneration : -1;
             var token = _token;
-            float previousTimeScale = Time.timeScale;
             BeginStageLoading("main-state-recovery");
             _huntInFlight = true;
-            Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForHunt, true);
             if (user == null) { StopMainSettlement("메인 정산 상태를 조회하지 못했습니다. 재접속해 주세요."); return; }
             user.RefreshFromServer(ok =>
             {
@@ -427,7 +432,7 @@ namespace Scripts.Core.Manager
                     { StopMainSettlement("부분 정산을 확인하지 못해 기존 요청을 보존했습니다. 재접속해 주세요."); return; }
                     Dequeue(item);
                     _nextHuntSendAt = 0f;
-                    ResumeMainHuntAfterRefresh(previousTimeScale);
+                    ResumeMainHuntAfterRefresh();
                     return;
                 }
                 // 과거 요청으로 현재 잔액·위치를 되돌리지 않고 조회로 확정한 서버 상태를 사용한다.
@@ -435,6 +440,8 @@ namespace Scripts.Core.Manager
                 { StopMainSettlement("확정된 메인 상태를 저장하지 못했습니다. 재접속해 주세요."); return; }
                 _huntOutbox.Clear(); _huntBuffer.Clear(); _saturatedTypes.Clear();
                 _recoveringMainCompletion = false; _mainRunForSession = null; _nextHuntSendAt = 0f;
+                // 서버가 확정한 다른 회차로 넘어갈 때는 정산 전 배속을 전장 공개까지 보존한다.
+                if (_onMainCompletionRecovered == null) PauseMainBattle(ref _pauseForStage, true);
                 FinishHuntSettlement(false);
                 _huntSyncFailed = false;
                 _currentState = eStageRunState.Resolving;
@@ -443,10 +450,14 @@ namespace Scripts.Core.Manager
             });
         }
 
-        private void ResumeMainHuntAfterRefresh(float previousTimeScale)
+        private void ResumeMainHuntAfterRefresh()
         {
-            if (_onHuntsSettled == null && !_huntOutbox.Any(item => item.IsClear)) EndStageLoading();
-            Time.timeScale = _onHuntsSettled != null ? 0f : previousTimeScale;
+            if (_onHuntsSettled == null)
+            {
+                if (!_huntOutbox.Any(item => item.IsClear)) EndStageLoading();
+                PauseMainBattle(ref _pauseForHunt, false);
+            }
+            else Time.timeScale = 0f;
             TrySendNextHunt();
         }
     }

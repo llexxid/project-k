@@ -80,7 +80,11 @@ namespace KingdomIdle.Balance
         public static int Milestone(ProgressionState s)
         {
             if (s.Realm?.Version is not >= 3) return 5;
-            long stage = Math.Max(s.MainStage, s.CycleFrontierStage);
+            return MilestoneAt(Math.Max(s.MainStage, s.CycleFrontierStage));
+        }
+
+        internal static int MilestoneAt(long stage)
+        {
             return stage >= 0x200050005 ? 5 : stage >= 0x200040005 ? 4 : stage >= 0x200030005 ? 3 :
                 stage >= 0x200020005 ? 2 : stage >= 0x200010005 ? 1 : 0;
         }

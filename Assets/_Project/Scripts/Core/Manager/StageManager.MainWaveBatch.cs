@@ -1,9 +1,7 @@
 using Core.Stage;
-using Core.Stage.Action;
 using Cysharp.Threading.Tasks;
 using KingdomIdle.Balance;
 using Protocol.Message.Dto;
-using Scripts.Core.Utils;
 using UnityEngine;
 using ClearAction = Protocol.Message.Data.eStageClearAction;
 
@@ -12,15 +10,15 @@ namespace Scripts.Core.Manager
     public partial class StageManager
     {
         private const int MaxPendingMainCompletions = 3;
-        private const float RepeatFadeOutSeconds = .3f;
-        private const float RepeatFadeInSeconds = .2f;
 
         private StageSession _mainBatchClear;
         private ClearAction _mainBatchAction;
         private bool _mainBatchClearAccepted, _mainBatchAdvanceStarted, _mainBatchShowResult, _mainBatchRollback;
         private float _mainBatchPresentAfter;
-        private bool _repeatSetEnded, _repeatFadeActive;
-        private bool _pauseForRepeat, _pauseForOffline, _pauseForRaid, _pauseForRealm;
+        private bool _repeatSetEnded;
+        private bool _pauseForOffline, _pauseForBossIntro, _pauseForReincarnation, _pauseForRealm, _pauseForRaid;
+        private bool MainBattlePaused => _pauseForOffline || _pauseForStage || _pauseForBossIntro || _pauseForHunt ||
+            _pauseForReincarnation || _pauseForRealm || _pauseForRaid;
         private float _beforeMainPause;
         private eStage? _bossAfterRepeat;
         internal bool IsMainWaveBatchActive => _currentSession?.UsesMainWaveBatch == true;
@@ -67,12 +65,12 @@ namespace Scripts.Core.Manager
         {
             if (this == null || _currentSession?.UsesMainWaveBatch != true) return;
             _mainBatchRollback = true;
-            Time.timeScale = 0f;
+            PauseMainBattle(ref _pauseForStage, true);
         }
 
         internal bool CanPauseForRealm => CurrentDefinition?.Type == eStageType.Main && CurrentRunState == eStageRunState.Running &&
-            !_mainStageRequestPending && !_dungeonRequestPending && !_repeatFadeActive && !_repeatSetEnded &&
-            !_mainBatchRollback && !_mainBatchAdvanceStarted && !_pauseForRealm && !_pauseForRaid && !_pauseForOffline && !_pauseForRepeat && Time.timeScale > 0 &&
+            !_mainStageRequestPending && !_dungeonRequestPending && !_repeatSetEnded &&
+            !_mainBatchRollback && !_mainBatchAdvanceStarted && !BattleHeld && Time.timeScale > 0 &&
             GameManager.Instance?.OfflineReward?.IsBusy != true;
 
         internal bool RaidPaused => _pauseForRaid;
@@ -89,6 +87,8 @@ namespace Scripts.Core.Manager
 
             if (_mainBatchRollback)
             {
+                // 진행 중인 페이드가 로딩 소유권을 반납한 뒤 확정 위치로 복귀한다.
+                if (_currentState == eStageRunState.Transitioning || session.AwaitingReveal && _stageLoading != null) return;
                 _mainBatchRollback = false;
                 _defeatPopupActive = false;
                 OnDefeatPopupHide?.Invoke();
@@ -105,7 +105,7 @@ namespace Scripts.Core.Manager
                     if (!RequestMainStageChange(boss, false, repeatBossEntry: true)) _repeatSetEnded = true;
                     return;
                 }
-                StartRepeatFade(session);
+                PresentStage(session.Definition, session).Forget();
                 return;
             }
             if (!_mainBatchAdvanceStarted || Time.realtimeSinceStartup < _mainBatchPresentAfter) return;
@@ -129,20 +129,14 @@ namespace Scripts.Core.Manager
             }
             bool chainOrdinary = CanChainMainWaves(definition, nextDefinition);
             if (!_mainBatchClearAccepted && (_mainBatchAction == ClearAction.Repeat || !chainOrdinary ||
-                UnlocksMainContent(definition) || RubyProgression.WaitingForWave ||
+                UnlocksMainContent(definition, nextDefinition, LocalProgression.State) || RubyProgression.WaitingForWave ||
                 EconomyBatchProgression.PendingMainCompletions >= MaxPendingMainCompletions))
                 return;
 
             _mainBatchAdvanceStarted = false;
             if (chainOrdinary)
-            {
-                SetCurrentStage(next);
-                StartPreparedStage(nextDefinition, speculative: !_mainBatchClearAccepted);
-                if (definition.Encounter.EnvironmentPoolId != nextDefinition.Encounter.EnvironmentPoolId &&
-                    _currentSession?.Definition.Id == next)
-                    RefreshWaveField(nextDefinition);
-            }
-            else if (!TransitionStage(next, _mainBatchPresentAfter))
+                PresentStage(nextDefinition, session).Forget();
+            else if (!TransitionStage(next))
                 StopMainSettlement("확정된 메인 위치를 열지 못했습니다. 재접속해 주세요.");
         }
 
@@ -155,28 +149,12 @@ namespace Scripts.Core.Manager
                 !string.IsNullOrEmpty(current.Encounter.FixedPresetId) || !string.IsNullOrEmpty(next.Encounter.FixedPresetId);
         }
 
-        // 특수 배경만 교체할 때는 전투의 선행 진행과 정산 콜백을 끊지 않는다.
-        private void RefreshWaveField(StageDefinition target)
+        internal static bool UnlocksMainContent(StageDefinition definition, StageDefinition next, ProgressionState state)
         {
-            var background = FindFirstObjectByType<StageBackgroundController>();
-            if (background == null) return;
-            var token = _token;
-            // 로드가 늦더라도 다음 일반 웨이브가 같은 배경을 쓰면 복원을 마친다.
-            bool Current() => this != null && _token == token && !_mainBatchRollback &&
-                _currentSession?.UsesMainWaveBatch == true &&
-                _currentSession.Definition.ResourceGroupId == target.ResourceGroupId &&
-                _currentSession.Definition.Encounter.EnvironmentPoolId == target.Encounter.EnvironmentPoolId &&
-                _currentSession.Definition.Encounter.FixedPresetId == target.Encounter.FixedPresetId;
-            background.ApplyAsync(target, _stageDatabaseSO, Current).Forget(error =>
-            {
-                if (Current()) Debug.LogWarning($"[Stage] 이전 배경을 유지합니다. {error.Message}");
-            });
-        }
-
-        private static bool UnlocksMainContent(StageDefinition definition)
-        {
+            // 회차 해금은 영구 최초 클리어와 별개다. 자동 편성 전에 서버가 진입을 확정해야 한다.
+            if (RealmProgression.MilestoneAt((long)next.Id) > RealmProgression.Milestone(state)) return true;
             var reward = definition.Encounter.FirstClear;
-            return (long)definition.Id > LocalProgression.State.HighestMainClear && reward.Defined &&
+            return (long)definition.Id > state.HighestMainClear && reward.Defined &&
                 (!string.IsNullOrEmpty(reward.Unlocks) || reward.UnlockSkillId >= 0);
         }
 
@@ -190,54 +168,16 @@ namespace Scripts.Core.Manager
                 _bossAfterRepeat = boss;
         }
 
-        private void StartRepeatFade(StageSession session)
-        {
-            var token = _token;
-            long generation = LocalProgression.AccountGeneration;
-            var network = NetworkManager.Instance;
-            long networkGeneration = network?.AccountGeneration ?? -1;
-            bool IsCurrent() => this != null && !NetworkManager.ContentStopped && ReferenceEquals(_token, token) && _currentSession == session &&
-                generation == LocalProgression.AccountGeneration && !_mainBatchRollback &&
-                ReferenceEquals(NetworkManager.Instance, network) &&
-                (network == null || network.AccountGeneration == networkGeneration);
-
-            _repeatFadeActive = true;
-            void RebuildSet()
-            {
-                if (!IsCurrent()) return;
-                PauseMainBattle(ref _pauseForRepeat, true);
-                RestorePartyFormation();
-                if (session.RestartHunt(StageActionSequenceFactory.Create(session, _locationSO)))
-                    session.Tick(0f, 0f);
-            }
-            void ResumeBattle()
-            {
-                if (!IsCurrent() || !_repeatFadeActive) return;
-                EndRepeatFade();
-                _currentState = eStageRunState.Running;
-                OnWaveChanged?.Invoke(_currentStageNumber, _currentWaveNumber, false);
-                RubyProgression.OnWaveCleared(session.Definition);
-            }
-            var fade = CameraFade.Instance;
-            if (fade != null) fade.FadeOutIn(RepeatFadeOutSeconds, RepeatFadeInSeconds, RebuildSet, ResumeBattle);
-            else { RebuildSet(); ResumeBattle(); }
-        }
-
-        private void EndRepeatFade()
-        {
-            PauseMainBattle(ref _pauseForRepeat, false);
-            _repeatFadeActive = false;
-            _repeatSetEnded = false;
-        }
-
         internal void PauseMainBattleForOfflineClaim(bool paused) => PauseMainBattle(ref _pauseForOffline, paused);
+        internal void PauseMainBattleForReincarnation(bool paused) => PauseMainBattle(ref _pauseForReincarnation, paused);
+        private void PauseMainBattleForBossIntro(bool paused) => PauseMainBattle(ref _pauseForBossIntro, paused);
 
         private void PauseMainBattle(ref bool owner, bool paused)
         {
             if (owner == paused) return;
-            bool wasPaused = _pauseForRepeat || _pauseForOffline || _pauseForRaid || _pauseForRealm;
+            bool wasPaused = MainBattlePaused;
             owner = paused;
-            bool isPaused = _pauseForRepeat || _pauseForOffline || _pauseForRaid || _pauseForRealm;
+            bool isPaused = MainBattlePaused;
             if (!wasPaused && isPaused)
             {
                 _beforeMainPause = Time.timeScale;

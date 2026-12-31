@@ -75,6 +75,24 @@ namespace Scripts.Core
                         throw new InvalidOperationException($"Missing stage {chapter}-{wave}");
                     if (previous != null && StageManager.CanChainMainWaves(previous, stage) != (wave < 11))
                         throw new InvalidOperationException($"Unexpected server wait boundary {chapter}-{wave}");
+                    if (wave == 5 && chapter <= 6)
+                    {
+                        var state = new ProgressionState
+                        {
+                            Realm = new Protocol.Message.Dto.RealmStateDTO { Version = 3 },
+                            HighestMainClear = (long)stage.Id, MainStage = (long)previous.Id,
+                            CycleFrontierStage = (long)previous.Id
+                        };
+                        check(StageManager.UnlocksMainContent(previous, stage, state) == (chapter <= 5),
+                            $"New cycle waits only at a new preset unlock {chapter}-5");
+                        state.CycleFrontierStage = (long)stage.Id;
+                        check(!StageManager.UnlocksMainContent(previous, stage, state),
+                            $"Confirmed cycle unlock permits chaining {chapter}-5");
+                        state.CycleFrontierStage = state.MainStage;
+                        state.Realm.Version = 2;
+                        check(!StageManager.UnlocksMainContent(previous, stage, state),
+                            $"Legacy progression keeps its original wait policy {chapter}-5");
+                    }
                     previous = stage;
                     var encounter = stage.Encounter;
                     var pool = template.Encounter.EnvironmentPoolId;

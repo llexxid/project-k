@@ -140,6 +140,7 @@ namespace Scripts.Monster
 
 		void Update()
 		{
+			if (Scripts.Core.Manager.StageManager.Instance?.BattleHeld == true) return;
 			if (!AdvanceCombat()) return;
 			ApplyKnockbackMovement();
             TickCombat();

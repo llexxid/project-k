@@ -40,12 +40,6 @@ namespace Scripts.Core
 		//SFX DataStore
 		private Dictionary<eSFXType, AudioClip> _AudioCache;
 		private Dictionary<eSFXType, AsyncOperationHandle<AudioClip>> _Handles;
-		//각 스테이지 / 씬에 어떤 SFX리소스가 존재하는지에 대한 딕셔너리.
-		//현재는 구현안되어있지만 이후 Preload하는 등 새로 캐시를 불러올때 해당 딕셔너리에 추가할 예정
-		private Dictionary<ulong, HashSet<eSFXType>> _BatchLoadedSfxIds; 
-
-
-		private Dictionary<ulong, AsyncOperationHandle<IList<AudioClip>>> _BatchHandles;
 
 		private void Awake()
 		{
@@ -74,35 +68,20 @@ namespace Scripts.Core
 			_activeMusic = _bgmSource;
 
 			_AudioCache = new Dictionary<eSFXType, AudioClip>();
-			_BatchHandles = new Dictionary<ulong, AsyncOperationHandle<IList<AudioClip>>>();
 			_Handles = new Dictionary<eSFXType, AsyncOperationHandle<AudioClip>>();
 
 			//AudioSource는 어딜가든 초기화 x
 			_AudioSourcePool = new ObjectPool<SFXEntity>();
 			_AudioSourcePool.Init(24, _sfxParents, _sfxPrefab);
 		}
-		public AsyncOperationHandle<IList<AudioClip>> PreLoadSFX(ulong groupId, eSFXType[] clipsId)
-		{
-			if (clipsId.Length == 0)
-			{
-				CustomLogger.LogWarning("Clips Id List is Empty");
-				return default;
-			}
-			// Configured streaming playlists replace the legacy music Addressables.
-			clipsId = Array.FindAll(clipsId, id => !HasConfiguredMusic(id));
-			if (clipsId.Length == 0) return default;
-			//Clip들 로딩
-			AsyncOperationHandle<IList<AudioClip>> ret;
-			bool IsRequested = _BatchHandles.TryGetValue((ulong)groupId, out ret);
-			if (IsRequested)
-			{
-				return ret;
-			}
+		internal void CacheClip(eSFXType id, AudioClip clip) => _AudioCache[id] = clip;
 
-			LoadClipsAsync(groupId, clipsId);
-			_BatchHandles.TryGetValue((ulong)groupId, out ret);
-			return ret;
+		internal static void RequireClip(AudioClip clip, string name)
+		{
+			if (clip == null || clip.loadState == AudioDataLoadState.Failed)
+				throw new InvalidOperationException($"Invalid audio clip: {name}");
 		}
+
 		public void GetSFX(eSFXType Id, Vector3 pos, Quaternion rotation, Action<SFXEntity> OnLoaded)
 		{
 			AudioClip clip;
@@ -131,12 +110,7 @@ namespace Scripts.Core
 			{
 				Addressables.Release(handle);
 			}
-			foreach (var handle in _BatchHandles.Values)
-			{
-				Addressables.Release(handle);
-			}
 			_Handles.Clear();
-			_BatchHandles.Clear();
 		}
 		private async UniTask LoadClipAsync(eSFXType Id, Vector3 pos, Quaternion rotation, Action<SFXEntity> OnLoaded)
 		{
@@ -170,66 +144,23 @@ namespace Scripts.Core
 				CustomLogger.LogError($"[SFXManager] AudioClip loading failed: {Id}\n{ex}");
 			}
 		}
-		/// <summary>
-		/// 필요한 SFX들 로드하는 함수
-		/// </summary>
-		/// <param name="groupId"></param>
-		/// <param name="clipsId"></param>
-		public async UniTask LoadClipsAsync(ulong groupId, eSFXType[] clipsId)
+		internal void ClearBatchCache() => _AudioCache.Clear();
+
+		private AudioClip[] Playlist(eSFXType id) => id == eSFXType.TITLE ? _lobbyMusic :
+			(id == eSFXType.BGM || id == eSFXType.MainBGM ? _combatMusic : null);
+
+		internal bool HasConfiguredMusic(eSFXType id)
 		{
-			bool IsLoaded = _BatchHandles.TryGetValue(groupId, out var handle);
-			IList<AudioClip> clips;
-			if (IsLoaded)
-			{
-				CustomLogger.LogWarning("You requested to load SFX while the system was already in a loading state.");
-				return;
-			}
-
-			IList<string> keys = Array.ConvertAll(clipsId, (id) => id.ToString());
-			handle = Addressables.LoadAssetsAsync<AudioClip>(keys, (loaded) => { }, Addressables.MergeMode.Union);
-			_BatchHandles.Add((ulong)groupId, handle);
-
-			clips = await handle.Task;
-			foreach (AudioClip clip in clips)
-			{
-				if (Enum.TryParse(clip.name, out eSFXType key) && !_AudioCache.ContainsKey(key))
-					_AudioCache.Add(key, clip);
-			}
+			var playlist = Playlist(id);
+			if (playlist == null || playlist.Length == 0) return false;
+			// 스트리밍 음악은 전체 음원을 디코딩하지 않고 연결된 클립만 확인한다.
+			for (int i = 0; i < playlist.Length; i++) RequireClip(playlist[i], $"{id}[{i}]");
+			return true;
 		}
-
-		public void unloadSFXBatch(ulong groupId)
-		{
-			bool flag;
-			flag = _BatchHandles.TryGetValue(groupId, out var handle);
-			if (flag)
-			{
-				Addressables.Release(handle);
-				_BatchHandles.Remove(groupId);
-			}
-		}
-
-		/// <summary> 전체 SFX 리소스를 정리하는 메서드</summary>
-		public void unloadSFXBatch()
-		{
-			_AudioCache.Clear();
-			
-			foreach (var handle in _BatchHandles.Values)
-			{
-				if (handle.IsValid())
-					Addressables.Release(handle);
-			}
-
-			_BatchHandles.Clear();
-		}
-
-		bool HasConfiguredMusic(eSFXType id) =>
-			(id == eSFXType.TITLE && _lobbyMusic != null && _lobbyMusic.Length > 0) ||
-			((id == eSFXType.BGM || id == eSFXType.MainBGM) && _combatMusic != null && _combatMusic.Length > 0);
 
 		public void PlayBGM(eSFXType id)
 		{
-			var playlist = id == eSFXType.TITLE ? _lobbyMusic :
-				(id == eSFXType.BGM || id == eSFXType.MainBGM ? _combatMusic : null);
+			var playlist = Playlist(id);
 			if (playlist != null && playlist.Length > 0)
 			{
 				if (_playlistRoutine != null && _musicId == id) return;
