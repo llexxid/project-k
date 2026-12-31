@@ -148,6 +148,9 @@ namespace KingdomIdle.UGUI.Editor
             Check(original.Distinct().Count() > 1 && full.indicator.frames.Length == 8 &&
                 full.indicator.frames.All(s => s != null) && full.indicator.frames.SequenceEqual(dim.indicator.frames),
                 "shared eight frames and serialized messages");
+            var baked = new HashSet<uint>(full.caption.font.characterTable.Select(c => c.unicode));
+            Check(string.Concat(original).Where(c => c >= '가' && c <= '힣').All(c => baked.Contains(c)),
+                "loading captions need no dynamic Hangul glyphs");
             full.messages = new[] { "", " " };
             ui.Loading.BeginTransition(true);
             Check(!full.caption.gameObject.activeSelf && full.indicator.isActiveAndEnabled, "empty messages");
@@ -286,6 +289,22 @@ namespace KingdomIdle.UGUI.Editor
                 { position = outside, button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
             ui.RequestBack();
             var button = (RectTransform)error.confirm.transform;
+            var window = (RectTransform)error.transform.Find("Window");
+            var overlays = ui.layerOverlays;
+            var originalSize = overlays.sizeDelta;
+            var originalScale = window.localScale;
+            overlays.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 340f);
+            await UniTask.WaitForEndOfFrame();
+            Check(Inside(overlays, window) && Inside(overlays, button) &&
+                Hit(button.TransformPoint(button.rect.center)).transform.IsChildOf(button), "short viewport retry reachable");
+            overlays.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, window.rect.height + 80f);
+            overlays.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, window.rect.width * .5f);
+            Check(Inside(overlays, window) && Mathf.Approximately(window.localScale.x, .5f), "narrow error window");
+            overlays.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, window.rect.width + 60f);
+            Check(window.localScale == Vector3.one, "full size error window");
+            overlays.sizeDelta = originalSize;
+            await UniTask.WaitForEndOfFrame();
+            Check(Inside(overlays, window) && window.localScale == originalScale, "error window restored after resize");
             var point = (Vector2)button.TransformPoint(button.rect.center);
             var target = Hit(point);
             Check(retries == 0 && error.isActiveAndEnabled && error.label.text == "다시 확인" && error.confirm.IsInteractable() &&

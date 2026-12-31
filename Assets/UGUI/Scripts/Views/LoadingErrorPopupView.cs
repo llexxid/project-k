@@ -14,7 +14,16 @@ namespace KingdomIdle.UGUI
         private void OnEnable() => OnRectTransformDimensionsChange();
         private void OnRectTransformDimensionsChange()
         {
-            if (isActiveAndEnabled) LoadingOverlayView.FitBackground(transform.Find("Backdrop") as RectTransform);
+            if (!isActiveAndEnabled) return;
+            LoadingOverlayView.FitBackground(transform.Find("Backdrop") as RectTransform);
+
+            // 가로로 넓은 창에서도 닫기·재시도 버튼은 안전 영역 안에 둔다.
+            if (transform.Find("Window") is not RectTransform window) return;
+            var area = ((RectTransform)transform).rect;
+            var size = window.rect;
+            if (area.width <= 0 || area.height <= 0 || size.width <= 0 || size.height <= 0) return;
+            float scale = Mathf.Min(1f, Mathf.Min(area.width / size.width, area.height / size.height));
+            window.localScale = new Vector3(scale, scale, 1f);
         }
 
         internal void Show(string text, Action retry, string retryLabel)
